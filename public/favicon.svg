@@ -1,0 +1,9 @@
+<svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="50" cy="50" r="48" fill="#0b3d91" />
+  <circle cx="50" cy="50" r="45" stroke="#d4af37" stroke-width="3" />
+  <path d="M30 30 H70 V52 C70 66 50 78 50 78 C50 78 30 66 30 52 Z" fill="#ffffff" stroke="#d4af37" stroke-width="2"/>
+  <path d="M40 40 L50 35 L60 40 L50 45 Z" fill="#0b3d91"/>
+  <rect x="46" y="47" width="8" height="15" fill="#ca8a04"/>
+  <text x="50" y="90" text-anchor="middle" fill="#d4af37" font-size="8" font-weight="bold" font-family="sans-serif">UNDC</text>
+</svg>
+

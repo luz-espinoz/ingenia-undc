@@ -1,0 +1,147 @@
+<svg viewBox="0 0 400 400" width="400" height="400" xmlns="http://www.w3.org/2000/svg">
+  <!-- Definición de gradientes y sombras -->
+  <defs>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="50%" stop-color="#eab308" />
+      <stop offset="100%" stop-color="#ca8a04" />
+    </linearGradient>
+    <linearGradient id="blueGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#145da0" />
+      <stop offset="100%" stop-color="#0b3d91" />
+    </linearGradient>
+    <linearGradient id="shieldBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde047" />
+      <stop offset="50%" stop-color="#ca8a04" />
+      <stop offset="100%" stop-color="#854d0e" />
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-opacity="0.35" />
+    </filter>
+    <path id="textArcTop" d="M 50 115 A 155 155 0 0 1 350 115" fill="none" />
+  </defs>
+
+  <!-- Fondo circular sutil -->
+  <circle cx="200" cy="200" r="195" fill="#f8fafc" stroke="#d4af37" stroke-width="2" />
+
+  <!-- 1. Cinta superior arqueada amarilla con texto UNIVERSIDAD NACIONAL DE CAÑETE -->
+  <path d="M 35 110 Q 200 45 365 110 L 350 135 Q 200 75 50 135 Z" fill="url(#goldGrad)" stroke="#a16207" stroke-width="2" filter="url(#shadow)" />
+  <!-- Puntas de la cinta -->
+  <path d="M 35 110 L 15 125 L 50 135 Z" fill="#ca8a04" stroke="#a16207" stroke-width="1.5" />
+  <path d="M 365 110 L 385 125 L 350 135 Z" fill="#ca8a04" stroke="#a16207" stroke-width="1.5" />
+  
+  <text font-family="'Times New Roman', Georgia, serif" font-size="16" font-weight="900" fill="#0b3d91" letter-spacing="3.5">
+    <textPath href="#textArcTop" startOffset="50%" text-anchor="middle">
+      UNIVERSIDAD NACIONAL DE CAÑETE
+    </textPath>
+  </text>
+
+  <!-- 2. Dos ramas de laurel verdes cruzadas en la base rodeando el escudo -->
+  <g id="laurel-left" stroke="#15803d" stroke-width="1.5" fill="#16a34a">
+    <!-- Tallo izquierdo -->
+    <path d="M 190 355 C 100 340 70 240 85 160" fill="none" stroke="#15803d" stroke-width="3.5" />
+    <!-- Hojas izquierdas -->
+    <ellipse cx="85" cy="170" rx="9" ry="5" transform="rotate(-30 85 170)" />
+    <ellipse cx="78" cy="195" rx="10" ry="5.5" transform="rotate(-15 78 195)" />
+    <ellipse cx="74" cy="225" rx="11" ry="6" transform="rotate(5 74 225)" />
+    <ellipse cx="76" cy="255" rx="11" ry="6" transform="rotate(25 76 255)" />
+    <ellipse cx="86" cy="285" rx="12" ry="6.5" transform="rotate(45 86 285)" />
+    <ellipse cx="106" cy="310" rx="12" ry="6.5" transform="rotate(60 106 310)" />
+    <ellipse cx="135" cy="330" rx="12" ry="6.5" transform="rotate(75 135 330)" />
+    <ellipse cx="165" cy="345" rx="11" ry="6" transform="rotate(85 165 345)" />
+  </g>
+
+  <g id="laurel-right" stroke="#15803d" stroke-width="1.5" fill="#16a34a">
+    <!-- Tallo derecho -->
+    <path d="M 210 355 C 300 340 330 240 315 160" fill="none" stroke="#15803d" stroke-width="3.5" />
+    <!-- Hojas derechas -->
+    <ellipse cx="315" cy="170" rx="9" ry="5" transform="rotate(30 315 170)" />
+    <ellipse cx="322" cy="195" rx="10" ry="5.5" transform="rotate(15 322 195)" />
+    <ellipse cx="326" cy="225" rx="11" ry="6" transform="rotate(-5 326 225)" />
+    <ellipse cx="324" cy="255" rx="11" ry="6" transform="rotate(-25 324 255)" />
+    <ellipse cx="314" cy="285" rx="12" ry="6.5" transform="rotate(-45 314 285)" />
+    <ellipse cx="294" cy="310" rx="12" ry="6.5" transform="rotate(-60 294 310)" />
+    <ellipse cx="265" cy="330" rx="12" ry="6.5" transform="rotate(-75 265 330)" />
+    <ellipse cx="235" cy="345" rx="11" ry="6" transform="rotate(-85 235 345)" />
+  </g>
+
+  <!-- Lazo en la base del laurel -->
+  <path d="M 185 345 Q 200 360 215 345 Q 200 340 185 345 Z" fill="#dc2626" stroke="#991b1b" stroke-width="1.5" />
+  <path d="M 185 345 Q 170 365 165 375 Q 180 365 195 352 Z" fill="#dc2626" />
+  <path d="M 215 345 Q 230 365 235 375 Q 220 365 205 352 Z" fill="#dc2626" />
+
+  <!-- 3. Escudo central dividido en 4 cuarteles -->
+  <!-- Silueta exterior del escudo con reborde dorado -->
+  <g filter="url(#shadow)">
+    <!-- Reborde exterior dorado -->
+    <path d="M 115 140 H 285 V 230 C 285 285 200 325 200 325 C 200 325 115 285 115 230 Z" fill="url(#shieldBorder)" stroke="#78350f" stroke-width="3" />
+    <!-- Interior del escudo -->
+    <path d="M 120 145 H 280 V 230 C 280 280 200 318 200 318 C 200 318 120 280 120 230 Z" fill="#ffffff" />
+  </g>
+
+  <!-- CUARTEL 1: Superior Blanco con corona dorada de tres puntas y cruz -->
+  <clipPath id="shieldClip">
+    <path d="M 120 145 H 280 V 230 C 280 280 200 318 200 318 C 200 318 120 280 120 230 Z" />
+  </clipPath>
+
+  <g clip-path="url(#shieldClip)">
+    <!-- Cuartel Superior (Blanco de 145 a 200) -->
+    <rect x="120" y="145" width="160" height="55" fill="#ffffff" />
+    
+    <!-- Corona dorada de tres puntas con cruz -->
+    <!-- Cruz sobre la corona -->
+    <rect x="198" y="152" width="4" height="12" fill="#ca8a04" />
+    <rect x="194" y="155" width="12" height="3" fill="#ca8a04" />
+    <!-- Corona de 3 puntas -->
+    <path d="M 175 180 L 175 167 L 187 174 L 200 162 L 213 174 L 225 167 L 225 180 Z" fill="url(#goldGrad)" stroke="#a16207" stroke-width="1.5" />
+    <rect x="173" y="178" width="54" height="5" fill="#a16207" rx="1.5" />
+    <!-- Joyas de la corona -->
+    <circle cx="182" cy="180.5" r="1.5" fill="#dc2626" />
+    <circle cx="200" cy="180.5" r="2" fill="#2563eb" />
+    <circle cx="218" cy="180.5" r="1.5" fill="#dc2626" />
+
+    <!-- Línea divisoria horizontal 1 -->
+    <line x1="120" y1="200" x2="280" y2="200" stroke="#d4af37" stroke-width="3" />
+
+    <!-- CUARTEL 2: Izquierdo Verde con bandera blanca con asta -->
+    <rect x="120" y="200" width="80" height="50" fill="#15803d" />
+    <!-- Asta de bandera izquierda -->
+    <line x1="140" y1="242" x2="175" y2="208" stroke="#fef08a" stroke-width="2.5" stroke-linecap="round" />
+    <!-- Bandera blanca ondeante -->
+    <path d="M 175 208 Q 165 214 155 210 Q 148 218 160 224 L 168 216 Z" fill="#ffffff" stroke="#94a3b8" stroke-width="1" />
+
+    <!-- CUARTEL 3: Derecho Rojo con bandera blanca con asta -->
+    <rect x="200" y="200" width="80" height="50" fill="#b91c1c" />
+    <!-- Asta de bandera derecha -->
+    <line x1="260" y1="242" x2="225" y2="208" stroke="#fef08a" stroke-width="2.5" stroke-linecap="round" />
+    <!-- Bandera blanca ondeante -->
+    <path d="M 225 208 Q 235 214 245 210 Q 252 218 240 224 L 232 216 Z" fill="#ffffff" stroke="#94a3b8" stroke-width="1" />
+
+    <!-- Línea divisoria vertical entre cuartel 2 y 3 -->
+    <line x1="200" y1="200" x2="200" y2="250" stroke="#d4af37" stroke-width="3" />
+
+    <!-- Línea divisoria horizontal 2 -->
+    <line x1="120" y1="250" x2="280" y2="250" stroke="#d4af37" stroke-width="3" />
+
+    <!-- CUARTEL 4: Inferior Azul Marino con globo terráqueo y lema -->
+    <path d="M 120 250 H 280 V 230 C 280 280 200 318 200 318 C 200 318 120 280 120 230 Z" fill="url(#blueGrad)" />
+
+    <!-- Globo Terráqueo Blanco -->
+    <circle cx="200" cy="275" r="15" fill="none" stroke="#ffffff" stroke-width="1.8" />
+    <ellipse cx="200" cy="275" rx="7" ry="15" fill="none" stroke="#ffffff" stroke-width="1.2" />
+    <line x1="185" y1="275" x2="215" y2="275" stroke="#ffffff" stroke-width="1.2" />
+    <path d="M 189 268 Q 200 270 211 268" fill="none" stroke="#ffffff" stroke-width="1" />
+    <path d="M 189 282 Q 200 280 211 282" fill="none" stroke="#ffffff" stroke-width="1" />
+
+    <!-- Lema en letras blancas: PRINCIPIO ACTIVO INNOVADOR Y HUMANISTA -->
+    <text x="200" y="300" text-anchor="middle" fill="#ffffff" font-family="'Times New Roman', Georgia, serif" font-size="5.2" font-weight="bold" letter-spacing="0.4">
+      PRINCIPIO ACTIVO
+    </text>
+    <text x="200" y="307" text-anchor="middle" fill="#ffffff" font-family="'Times New Roman', Georgia, serif" font-size="5.2" font-weight="bold" letter-spacing="0.4">
+      INNOVADOR Y HUMANISTA
+    </text>
+  </g>
+
+  <!-- Brillo y resplandor final -->
+  <path d="M 120 145 H 280 V 160 C 220 160 170 180 120 200 Z" fill="#ffffff" opacity="0.08" clip-path="url(#shieldClip)" />
+</svg>
