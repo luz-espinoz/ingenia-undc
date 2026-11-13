@@ -19,7 +19,7 @@ export interface MetadatosActividad {
   responsable: string;
   recursoRegla: string;
   pasoCodigo: string; // e.g. "Paso T1", "Actividad MP1", "Actividad UI-1", etc.
-  estado: 'COMPLETADO' | 'EN_CURSO' | 'PENDIENTE' | 'OBSERVADO';
+  estado: 'COMPLETADO' | 'EN_CURSO' | 'PENDIENTE' | 'OBSERVADO' | 'FIRMADO_Y_EMITIDO' | 'FIRMADO Y EMITIDO';
 }
 
 interface FlujoActividadCardProps {
@@ -48,6 +48,14 @@ export const FlujoActividadCard: React.FC<FlujoActividadCardProps> = ({
 
   const getStatusBadge = () => {
     switch (estado) {
+      case 'FIRMADO_Y_EMITIDO':
+      case 'FIRMADO Y EMITIDO':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 border-2 border-emerald-400 shadow-xs">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            FIRMADO Y EMITIDO
+          </span>
+        );
       case 'COMPLETADO':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-xs">
@@ -82,6 +90,9 @@ export const FlujoActividadCard: React.FC<FlujoActividadCardProps> = ({
 
   const getCardBorder = () => {
     switch (estado) {
+      case 'FIRMADO_Y_EMITIDO':
+      case 'FIRMADO Y EMITIDO':
+        return 'border-l-4 border-l-emerald-600 border-slate-200 bg-emerald-50/10 ring-1 ring-emerald-400/40';
       case 'COMPLETADO':
         return 'border-l-4 border-l-emerald-500 border-slate-200';
       case 'EN_CURSO':

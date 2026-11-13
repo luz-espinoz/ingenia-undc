@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   LayoutDashboard,
   CheckCircle2,
@@ -131,6 +131,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const miExp = expedientes[0];
   const etapaActual = miExp?.etapa_actual || 4;
 
+  const [, setDbVersion] = useState(0);
+  useEffect(() => {
+    const unsub = dbService.subscribe(() => setDbVersion(v => v + 1));
+    return () => unsub();
+  }, []);
+
   const handleStepClick = (stepId: string) => {
     if (onSelectStepId) {
       onSelectStepId(stepId);
@@ -185,6 +191,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (item.id === 'paso-t10') {
         if (etapaActual < 7) return 'BLOQUEADO';
         return 'ACTUAL';
+      }
+    }
+
+    if (currentUserRole === 'Decanato') {
+      const decanatoFirmas = dbService.getResolucionesFirmadasDecanato();
+      const d1Firmado = !!decanatoFirmas['paso-d1'] || !!miExp?.resolucion_asesor_data;
+      const d2Firmado = !!decanatoFirmas['paso-d2'];
+      const d3Firmado = !!decanatoFirmas['paso-d3'];
+      const d4Firmado = !!decanatoFirmas['paso-d4'];
+      const d5Firmado = !!decanatoFirmas['paso-d5'];
+
+      if (item.id === 'paso-d1') {
+        return 'COMPLETADO';
+      }
+      if (item.id === 'paso-d2') {
+        return d2Firmado ? 'COMPLETADO' : 'ACTUAL';
+      }
+      if (item.id === 'paso-d3') {
+        return d3Firmado ? 'COMPLETADO' : 'ACTUAL';
+      }
+      if (item.id === 'paso-d4') {
+        if (d4Firmado) return 'COMPLETADO';
+        // Desbloquea el paso 04 cuando se firma la RD del paso 03
+        return d3Firmado ? 'ACTUAL' : 'BLOQUEADO';
+      }
+      if (item.id === 'paso-d5') {
+        return d5Firmado ? 'COMPLETADO' : 'ACTUAL';
       }
     }
 

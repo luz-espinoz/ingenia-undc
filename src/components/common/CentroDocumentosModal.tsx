@@ -11,7 +11,8 @@ import {
   Search,
   ExternalLink,
   ShieldCheck,
-  FolderOpen
+  FolderOpen,
+  CheckCircle2
 } from 'lucide-react';
 import { DocumentViewerModal, TipoDocumentoOficial } from './DocumentViewerModal';
 import { ExpedienteTitulacion, FeriaFinfoLogistica } from '../../types';
@@ -236,18 +237,54 @@ export const CentroDocumentosModal: React.FC<CentroDocumentosModalProps> = ({
   const ferias = dbService.getFerias();
   const feria = ferias[0];
 
+  // Documentos resolutivos firmados dinámicamente por Decanato
+  const resolucionesFirmadas = dbService.getResolucionesFirmadasDecanato();
+  const resolucionesLista = Object.values(resolucionesFirmadas);
+
+  const documentosEmitidosFirmados: DocumentoCatalogo[] = resolucionesLista.map((rf, idx) => ({
+    id: 18 + idx + 1,
+    tipo: rf.tipo,
+    titulo: `${rf.titulo} (${rf.codigoResolucion})`,
+    subtitulo: `FIRMADO Y EMITIDO • ${rf.fechaHoraFirma}`,
+    proceso: rf.proceso,
+    emisor: 'Decanato de Facultad (Dr. Fernando Morales)',
+    codigoMuestra: rf.codigoResolucion,
+    descripcion: `Documento resolutivo oficial firmado digitalmente por el Decano de la Facultad de Ingeniería el ${rf.fechaHoraFirma}. Registrado con validez legal plena en STD (Hash: ${rf.hashDigital}).`
+  }));
+
+  const catalogoCompleto = [...DOCUMENTOS_OFICIALES_CATALOGO, ...documentosEmitidosFirmados];
+
   const handleVerDocumento = (doc: DocumentoCatalogo) => {
     setDocumentoSeleccionado(doc);
   };
 
   const getDocumentoData = (doc: DocumentoCatalogo) => {
+    const resFirmada = resolucionesLista.find(rf => rf.codigoResolucion === doc.codigoMuestra);
+    if (resFirmada) {
+      if (resFirmada.proceso === 'FINFO') {
+        return {
+          ...feria,
+          numero_resolucion: resFirmada.codigoResolucion,
+          fecha_emision: resFirmada.fechaEmision,
+          firma_decano: resFirmada.firmadoPor
+        };
+      }
+      return {
+        ...exp,
+        numero_resolucion: resFirmada.codigoResolucion,
+        fecha_emision: resFirmada.fechaEmision,
+        asesor_nombre: resFirmada.docentesAsignados || exp.asesor_nombre,
+        firma_decano: resFirmada.firmadoPor
+      };
+    }
+
     if (doc.proceso === 'FINFO') {
       return feria;
     }
     return exp;
   };
 
-  const documentosFiltrados = DOCUMENTOS_OFICIALES_CATALOGO.filter(doc => {
+  const documentosFiltrados = catalogoCompleto.filter(doc => {
     const matchProceso = filtroProceso === 'TODOS' || doc.proceso === filtroProceso;
     const matchBusqueda =
       doc.titulo.toLowerCase().includes(busqueda.toLowerCase()) ||
@@ -256,6 +293,10 @@ export const CentroDocumentosModal: React.FC<CentroDocumentosModalProps> = ({
       doc.codigoMuestra.toLowerCase().includes(busqueda.toLowerCase());
     return matchProceso && matchBusqueda;
   });
+
+  const totalTodos = catalogoCompleto.length;
+  const totalTitulacion = catalogoCompleto.filter(d => d.proceso === 'TITULACION').length;
+  const totalFinfo = catalogoCompleto.filter(d => d.proceso === 'FINFO').length;
 
   return (
     <>
@@ -273,7 +314,7 @@ export const CentroDocumentosModal: React.FC<CentroDocumentosModalProps> = ({
                     Centro Generador de Documentos Oficiales
                   </h3>
                   <span className="px-2 py-0.5 text-[10px] font-black bg-undc-accent text-slate-950 rounded-full">
-                    18 Recursos Oficiales
+                    {totalTodos} Recursos Oficiales {resolucionesLista.length > 0 && `(${resolucionesLista.length} Emitidos con Firma)`}
                   </span>
                 </div>
                 <p className="text-xs text-blue-200">
@@ -322,7 +363,7 @@ export const CentroDocumentosModal: React.FC<CentroDocumentosModalProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Todos (18)
+                  Todos ({totalTodos})
                 </button>
                 <button
                   onClick={() => setFiltroProceso('TITULACION')}
@@ -332,7 +373,7 @@ export const CentroDocumentosModal: React.FC<CentroDocumentosModalProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Titulación (12)
+                  Titulación ({totalTitulacion})
                 </button>
                 <button
                   onClick={() => setFiltroProceso('FINFO')}
@@ -342,7 +383,7 @@ export const CentroDocumentosModal: React.FC<CentroDocumentosModalProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  FINFO (6)
+                  FINFO ({totalFinfo})
                 </button>
               </div>
             </div>
@@ -357,10 +398,18 @@ export const CentroDocumentosModal: React.FC<CentroDocumentosModalProps> = ({
                   className="bg-white rounded-xl border border-slate-200 hover:border-undc-primary hover:shadow-lg transition-all p-4 flex flex-col justify-between group"
                 >
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-blue-50 text-undc-primary border border-blue-200">
-                        Documento #{doc.id}
-                      </span>
+                    <div className="flex items-center justify-between gap-1 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-blue-50 text-undc-primary border border-blue-200">
+                          Documento #{doc.id}
+                        </span>
+                        {doc.id > 18 && (
+                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1 shadow-2xs">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            FIRMADO Y EMITIDO
+                          </span>
+                        )}
+                      </div>
                       <span
                         className={`text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded border ${
                           doc.proceso === 'TITULACION'
@@ -395,10 +444,12 @@ export const CentroDocumentosModal: React.FC<CentroDocumentosModalProps> = ({
                   <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-2">
                     <button
                       onClick={() => handleVerDocumento(doc)}
-                      className="w-full py-2 px-3 bg-undc-primary hover:bg-undc-primaryDark text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 shadow-sm transition-all group-hover:scale-[1.02]"
+                      className={`w-full py-2 px-3 text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 shadow-sm transition-all group-hover:scale-[1.02] ${
+                        doc.id > 18 ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-undc-primary hover:bg-undc-primaryDark'
+                      }`}
                     >
-                      <FileText className="w-3.5 h-3.5 text-undc-accent" />
-                      <span>Generar / Ver Documento</span>
+                      <FileText className={`w-3.5 h-3.5 ${doc.id > 18 ? 'text-emerald-200' : 'text-undc-accent'}`} />
+                      <span>{doc.id > 18 ? 'Ver / Descargar PDF Firmado' : 'Generar / Ver Documento'}</span>
                     </button>
                   </div>
                 </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Users,
   ChevronDown,
@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { Usuario, RolUsuario } from '../../types';
 import { NotificationDropdown } from '../notifications/NotificationDropdown';
+import { dbService } from '../../services/db';
 
 interface HeaderProps {
   currentUser: Usuario;
@@ -52,6 +53,14 @@ export const Header: React.FC<HeaderProps> = ({
   onLogout
 }) => {
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+  const [docsCount, setDocsCount] = useState<number>(() => dbService.getContadorTotalDocumentos());
+
+  useEffect(() => {
+    const unsub = dbService.subscribe(() => {
+      setDocsCount(dbService.getContadorTotalDocumentos());
+    });
+    return () => unsub();
+  }, []);
 
   // Short name for user pill
   const shortName = currentUser.nombre.split(' ').slice(0, 3).join(' ');
@@ -164,16 +173,16 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        {/* 2. Botón Compacto Docs (18) con Ícono de Certificado (h-9 px-2.5 text-xs) */}
+        {/* 2. Botón Compacto Docs con Ícono de Certificado (h-9 px-2.5 text-xs) */}
         {onOpenCentroDocumentos && (
           <button
             type="button"
             onClick={onOpenCentroDocumentos}
             className="h-9 px-2.5 text-xs font-bold flex items-center gap-1.5 rounded-lg bg-undc-accent hover:bg-undc-accentHover text-slate-950 shadow-sm transition-all hover:scale-105 whitespace-nowrap flex-shrink-0"
-            title="Generador y Visor de los 18 Documentos Oficiales Imprimibles (PDF)"
+            title={`Generador y Visor de los ${docsCount} Documentos Oficiales Imprimibles (PDF)`}
           >
             <Award className="w-3.5 h-3.5 text-slate-950 flex-shrink-0" />
-            <span>Docs (18)</span>
+            <span>Docs ({docsCount})</span>
           </button>
         )}
 

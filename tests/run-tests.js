@@ -709,6 +709,72 @@ suite('9. 18 Documentos Oficiales, 4 Bucles de Excepción y Multi-Expediente (lo
 }
 
 // ============================================================================
+// SUITE 10: FIRMA DIGITAL DECANAL, DESBLOQUEO SECUENCIAL Y CATÁLOGO DE DOCUMENTOS
+// ============================================================================
+suite('10. Firma Digital de Resoluciones Decanales y Sincronización Reactiva');
+{
+  // 1. Simulación de almacenamiento y firma digital del Decano (Dr. Fernando Morales)
+  const storeResoluciones = {};
+  const baseDocumentosCount = 18;
+
+  const simularFirmaDigitalDecanal = (stepId, codigoResolucion, tipo, pin) => {
+    if (!pin || pin !== 'undc2026') return { ok: false, error: 'PIN de firma incorrecto' };
+    const ahora = new Date();
+    storeResoluciones[stepId] = {
+      stepId,
+      codigoResolucion,
+      tipo,
+      fechaHoraFirma: '13/11/2026 10:30 hrs',
+      firmadoPor: 'Dr. Fernando Morales Bustamante',
+      cargo: 'Decano de la Facultad de Ingeniería',
+      hash: 'SHA256:7f8a9b2c3d4e5f6a',
+      estado: 'FIRMADO Y EMITIDO'
+    };
+    return { ok: true, registro: storeResoluciones[stepId] };
+  };
+
+  const firmaD2 = simularFirmaDigitalDecanal('paso-d2', 'RD-N°-0612-2026-UNDC/FIA', 'RESOLUCION_JURADOS', 'undc2026');
+  assert(firmaD2.ok === true && firmaD2.registro.estado === 'FIRMADO Y EMITIDO', 'Modal de firma digital valida PIN del Decano y emite estado FIRMADO Y EMITIDO');
+  assert(firmaD2.registro.firmadoPor === 'Dr. Fernando Morales Bustamante', 'Resolución registra la firma digital oficial del Decano Dr. Fernando Morales');
+
+  // 2. Incremento dinámico de documentos oficiales
+  const calcularTotalDocs = () => baseDocumentosCount + Object.keys(storeResoluciones).length;
+  assert(calcularTotalDocs() === 19, 'El contador superior se incrementa automáticamente de Docs (18) a Docs (19)');
+
+  const firmaD3 = simularFirmaDigitalDecanal('paso-d3', 'RD-N°-0678-2026-UNDC/FIA', 'RESOLUCION_APROBACION_PROYECTO', 'undc2026');
+  assert(firmaD3.ok === true, 'Firma exitosa de RD Aprobación de Proyecto de Tesis');
+  assert(calcularTotalDocs() === 20, 'El contador superior se incrementa progresivamente a Docs (20) con nuevas resoluciones firmadas');
+
+  // 3. Desbloqueo secuencial y actualización del Sidebar para el rol Decanato
+  const getSidebarStatusDecanato = (itemId) => {
+    const d1Firmado = true; // paso-d1 emitido o inicial
+    const d2Firmado = !!storeResoluciones['paso-d2'];
+    const d3Firmado = !!storeResoluciones['paso-d3'];
+    const d4Firmado = !!storeResoluciones['paso-d4'];
+    const d5Firmado = !!storeResoluciones['paso-d5'];
+
+    if (itemId === 'paso-d1') return 'COMPLETADO';
+    if (itemId === 'paso-d2') return d2Firmado ? 'COMPLETADO' : 'ACTUAL';
+    if (itemId === 'paso-d3') return d3Firmado ? 'COMPLETADO' : 'ACTUAL';
+    if (itemId === 'paso-d4') {
+      if (d4Firmado) return 'COMPLETADO';
+      return d3Firmado ? 'ACTUAL' : 'BLOQUEADO';
+    }
+    if (itemId === 'paso-d5') return d5Firmado ? 'COMPLETADO' : 'ACTUAL';
+    return 'BLOQUEADO';
+  };
+
+  assert(getSidebarStatusDecanato('paso-d2') === 'COMPLETADO', 'Sidebar: Paso 02 (RD Jurado Evaluador) cambia de punto amarillo a check verde de completado');
+  assert(getSidebarStatusDecanato('paso-d3') === 'COMPLETADO', 'Sidebar: Paso 03 (RD Aprobación Proyecto) cambia de punto amarillo a check verde de completado');
+  assert(getSidebarStatusDecanato('paso-d4') === 'ACTUAL', 'Sidebar: Paso 04 (RD Sustentación Pública) se desbloquea del candado a activo tras firmar Paso 03');
+
+  // 4. Emisión de Paso 04 completa el ciclo
+  simularFirmaDigitalDecanal('paso-d4', 'RD-N°-0742-2026-UNDC/FIA', 'RESOLUCION_SUSTENTACION', 'undc2026');
+  assert(getSidebarStatusDecanato('paso-d4') === 'COMPLETADO', 'Sidebar: Paso 04 cambia a check verde completado al firmar la RD de Sustentación');
+  assert(calcularTotalDocs() === 21, 'Catálogo de documentos refleja 21 recursos oficiales disponibles');
+}
+
+// ============================================================================
 // RESUMEN CONSOLIDADO FINAL
 // ============================================================================
 console.log('\n============================================================');

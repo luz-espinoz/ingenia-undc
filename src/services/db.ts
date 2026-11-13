@@ -26,7 +26,8 @@ import {
   TdrFinfoData,
   OrdenServicioData,
   ConformidadLogisticaData,
-  SiafExpedienteData
+  SiafExpedienteData,
+  TipoDocumentoOficial
 } from '../types';
 import {
   INITIAL_USERS,
@@ -50,8 +51,33 @@ const STORAGE_KEYS = {
   SUSTENTACIONES: 'gedipi_undc_sustentaciones_v1',
   NOTIFICACIONES: 'gedipi_undc_notificaciones_v1',
   FERIAS: 'gedipi_undc_ferias_v1',
-  SOLICITUDES_USUARIO: 'gedipi_undc_solicitudes_usuario_v1'
+  SOLICITUDES_USUARIO: 'gedipi_undc_solicitudes_usuario_v1',
+  DECANATO_RESOLUCIONES_FIRMADAS: 'undc_decanato_resoluciones_firmadas_v1'
 };
+
+export interface ResolucionFirmadaRegistro {
+  stepId: string; // 'paso-d1' | 'paso-d2' | 'paso-d3' | 'paso-d4' | 'paso-d5'
+  codigoResolucion: string; // e.g. 'RD-N°-0589-2026-UNDC/FIA'
+  tipo: TipoDocumentoOficial;
+  tipoResolucion: 'DESIGNACION_ASESOR' | 'OFICIALIZACION_JURADO' | 'APROBACION_PROYECTO' | 'SUSTENTACION' | 'FINFO';
+  titulo: string;
+  subtitulo: string;
+  descripcion: string;
+  proceso: 'TITULACION' | 'FINFO';
+  fechaEmision: string; // "13 de noviembre de 2026"
+  fechaHoraFirma: string; // "13/11/2026 11:30 hrs"
+  firmadoPor: string; // "Dr. Fernando Morales Bustamante"
+  cargo: string; // "Decano de la Facultad de Ingeniería"
+  pinUtilizado: string; // "undc2026"
+  hashDigital: string; // "SHA256:7f8a9b..."
+  qrAutenticacion: string;
+  tesistaNombre: string;
+  docentesAsignados: string;
+  fundamentoTecnico: string;
+  codigoStd: string;
+  expedienteId?: string;
+  feriaId?: string;
+}
 
 export const matchesRol = (targetRol?: string, userRol?: string): boolean => {
   if (!targetRol || !userRol) return false;
@@ -112,7 +138,33 @@ class DBService {
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.SOLICITUDES_USUARIO)) {
       localStorage.setItem(STORAGE_KEYS.SOLICITUDES_USUARIO, JSON.stringify(INITIAL_SOLICITUDES_USUARIO));
     }
+    if (forceReset) {
+      localStorage.removeItem(STORAGE_KEYS.DECANATO_RESOLUCIONES_FIRMADAS);
+    }
     this.notify();
+  }
+
+  // --- Resoluciones Decanales Firmadas (Decanato) ---
+  public getResolucionesFirmadasDecanato(): Record<string, ResolucionFirmadaRegistro> {
+    const raw = localStorage.getItem(STORAGE_KEYS.DECANATO_RESOLUCIONES_FIRMADAS);
+    if (!raw) return {};
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return {};
+    }
+  }
+
+  public guardarResolucionFirmadaDecanato(registro: ResolucionFirmadaRegistro) {
+    const actuales = this.getResolucionesFirmadasDecanato();
+    actuales[registro.stepId] = registro;
+    localStorage.setItem(STORAGE_KEYS.DECANATO_RESOLUCIONES_FIRMADAS, JSON.stringify(actuales));
+    this.notify();
+  }
+
+  public getContadorTotalDocumentos(): number {
+    const firmadas = Object.keys(this.getResolucionesFirmadasDecanato()).length;
+    return 18 + firmadas;
   }
 
   // --- Users & Current Auth ---
