@@ -8,10 +8,12 @@ import {
   CheckCircle,
   Inbox,
   ArrowRight,
-  Info
+  Info,
+  Lock
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
 import { dbService } from '../../services/db';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
 import { NotificacionPlazo15DiasPanel } from './NotificacionPlazo15DiasPanel';
 import { DictamenJuradoIndividualForm } from './DictamenJuradoIndividualForm';
 import { SubsanacionObservacionesPanel } from './SubsanacionObservacionesPanel';
@@ -77,9 +79,12 @@ export const Etapa3Workflow: React.FC<Etapa3WorkflowProps> = ({
 
   const dicts = expedienteActivo?.dictamenes_detallados;
   const juradosEmitieron =
-    dicts?.presidente?.sentido !== 'PENDIENTE' &&
-    dicts?.secretario?.sentido !== 'PENDIENTE' &&
-    dicts?.vocal?.sentido !== 'PENDIENTE';
+    Boolean(dicts?.presidente && dicts?.presidente?.sentido !== 'PENDIENTE') &&
+    Boolean(dicts?.secretario && dicts?.secretario?.sentido !== 'PENDIENTE') &&
+    Boolean(dicts?.vocal && dicts?.vocal?.sentido !== 'PENDIENTE');
+  const hayObservacionesPendientes =
+    expedienteActivo?.estado_expediente === 'OBSERVADO' ||
+    [dicts?.presidente?.sentido, dicts?.secretario?.sentido, dicts?.vocal?.sentido].includes('OBSERVADO');
 
   const pasosEtapa3 = [
     {
@@ -98,13 +103,16 @@ export const Etapa3Workflow: React.FC<Etapa3WorkflowProps> = ({
       numero: 3,
       titulo: '3.3 Subsanación Observaciones',
       rol: 'Tesista',
-      completado: Boolean(expedienteActivo?.proyecto_subsanado_url) || !dicts?.presidente?.observaciones?.length
+      completado: Boolean(expedienteActivo?.proyecto_subsanado_url) || (Boolean(juradosEmitieron) && !hayObservacionesPendientes)
     },
     {
       numero: 4,
       titulo: '3.4 RD Aprobación Proyecto',
       rol: 'Decanato',
-      completado: Boolean(expedienteActivo?.resolucion_aprobacion_proyecto_data) || expedienteActivo?.etapa_actual >= 4
+      completado:
+        Boolean(expedienteActivo?.resolucion_aprobacion_proyecto_data) ||
+        Boolean(expedienteActivo?.resolucion_aprobacion_proyecto) ||
+        expedienteActivo?.etapa_actual >= 4
     },
     {
       numero: 5,
@@ -175,6 +183,11 @@ export const Etapa3Workflow: React.FC<Etapa3WorkflowProps> = ({
         )}
       </div>
 
+      {/* Banner de Turno y Responsable Actual */}
+      {expedienteActivo && (
+        <TurnoEstadoBanner currentUser={currentUser} expediente={expedienteActivo} />
+      )}
+
       {/* Sub-stepper interactivo de las 5 actividades de Etapa 3 */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
         <div className="flex items-center justify-between mb-3 px-1">
@@ -187,16 +200,21 @@ export const Etapa3Workflow: React.FC<Etapa3WorkflowProps> = ({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-          {pasosEtapa3.map(paso => {
+          {pasosEtapa3.map((paso, idx) => {
             const isActivo = actividadIndex === paso.numero;
             const isCompletado = paso.completado;
+            const isLocked = idx > 0 && !pasosEtapa3[idx - 1].completado && !isCompletado;
 
             return (
               <button
                 key={paso.numero}
-                onClick={() => setActividadIndex(paso.numero)}
+                disabled={isLocked}
+                title={isLocked ? 'Bloqueado (Requiere paso anterior)' : paso.titulo}
+                onClick={() => !isLocked && setActividadIndex(paso.numero)}
                 className={`p-3 rounded-xl text-left border transition-all relative ${
-                  isActivo
+                  isLocked
+                    ? 'border-slate-200 bg-slate-100 opacity-55 cursor-not-allowed'
+                    : isActivo
                     ? 'border-undc-primary bg-blue-50/70 shadow-sm ring-2 ring-undc-primary/20'
                     : isCompletado
                     ? 'border-emerald-200 bg-emerald-50/40 hover:bg-emerald-50/80'
@@ -206,14 +224,16 @@ export const Etapa3Workflow: React.FC<Etapa3WorkflowProps> = ({
                 <div className="flex items-center justify-between mb-1">
                   <span
                     className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${
-                      isCompletado
+                      isLocked
+                        ? 'bg-slate-300 text-slate-600'
+                        : isCompletado
                         ? 'bg-emerald-600 text-white'
                         : isActivo
                         ? 'bg-undc-primary text-white'
                         : 'bg-slate-200 text-slate-700'
                     }`}
                   >
-                    {isCompletado ? '✓' : paso.numero}
+                    {isLocked ? <Lock className="w-3 h-3" /> : isCompletado ? '✓' : paso.numero}
                   </span>
                   <span className="text-[9px] text-slate-500 font-medium">{paso.rol}</span>
                 </div>
@@ -224,6 +244,11 @@ export const Etapa3Workflow: React.FC<Etapa3WorkflowProps> = ({
                 >
                   {paso.titulo}
                 </p>
+                {isLocked && (
+                  <span className="text-[8px] font-bold text-amber-700 block mt-0.5 truncate">
+                    Bloqueado (Paso anterior)
+                  </span>
+                )}
               </button>
             );
           })}

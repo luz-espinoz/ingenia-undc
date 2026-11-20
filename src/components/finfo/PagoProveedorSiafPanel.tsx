@@ -74,9 +74,14 @@ export const PagoProveedorSiafPanel: React.FC<PagoProveedorSiafPanelProps> = ({
     };
 
     setTimeout(() => {
-      dbService.procesarFaseSiafFinfo(feria.id, 'PAGADO', updatedSiaf);
-      setLoading(false);
-      onUpdate();
+      try {
+        dbService.procesarFaseSiafFinfo(feria.id, 'PAGADO', updatedSiaf);
+        onUpdate();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setLoading(false);
+      }
     }, 700);
   };
 

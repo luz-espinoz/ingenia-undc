@@ -72,9 +72,14 @@ export const ConformidadRecepcionUIPanel: React.FC<ConformidadRecepcionUIPanelPr
     };
 
     setTimeout(() => {
-      dbService.emitirConformidadTecnicaFinfo(feria.id, confData);
-      setLoading(false);
-      onUpdate();
+      try {
+        dbService.emitirConformidadTecnicaFinfo(feria.id, confData);
+        onUpdate();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setLoading(false);
+      }
     }, 600);
   };
 

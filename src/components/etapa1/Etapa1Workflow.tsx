@@ -13,10 +13,12 @@ import {
   ArrowRight,
   ShieldCheck,
   Building,
-  UserCheck
+  UserCheck,
+  Lock
 } from 'lucide-react';
 import { Usuario, ExpedienteTitulacion } from '../../types';
 import { dbService } from '../../services/db';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
 import { SolicitudUsuarioGedipiModal } from './SolicitudUsuarioGedipiModal';
 import { AprobacionUsuarioGedipiModal } from './AprobacionUsuarioGedipiModal';
 import { RegistroPropuestaForm } from './RegistroPropuestaForm';
@@ -43,8 +45,8 @@ export const Etapa1Workflow: React.FC<Etapa1WorkflowProps> = ({
     expedientes.find(e => e.id === 'exp-undc-2026-004') ||
     expedientes[0];
 
-  const [activeSubStep, setActiveSubStep] = useState<number>(() => {
-    switch (targetExp.subactividad_etapa1) {
+  const getStepFromSubactividad = (exp: ExpedienteTitulacion): number => {
+    switch (exp.subactividad_etapa1) {
       case 'SOLICITUD_USUARIO':
         return 1;
       case 'REGISTRO_PROPUESTA':
@@ -52,18 +54,23 @@ export const Etapa1Workflow: React.FC<Etapa1WorkflowProps> = ({
       case 'VERIFICACION_BOT':
         return 3;
       case 'INGRESADO_STD':
+      case 'PENDIENTE_DERIVACION_STD':
         return 5;
       case 'DERIVADO_UNIDAD':
+      case 'EN_EVALUACION_ASESOR_UI':
         return 6;
       case 'INFORME_TECNICO_EMITIDO':
+      case 'PENDIENTE_RD_ASESOR':
         return 7;
       case 'RESOLUCION_EMITIDA':
       case 'NOTIFICADO_ETAPA2':
         return 8;
       default:
-        return 2;
+        return exp.etapa_actual >= 2 ? 8 : 4;
     }
-  });
+  };
+
+  const [activeSubStep, setActiveSubStep] = useState<number>(() => getStepFromSubactividad(targetExp));
 
   const [solicitudUserModalOpen, setSolicitudUserModalOpen] = useState(false);
   const [aprobacionUserModalOpen, setAprobacionUserModalOpen] = useState(false);
@@ -183,6 +190,9 @@ export const Etapa1Workflow: React.FC<Etapa1WorkflowProps> = ({
         </div>
       </div>
 
+      {/* Banner de Turno y Responsable Actual */}
+      <TurnoEstadoBanner currentUser={currentUser} expediente={currentExpediente} />
+
       {/* Stepper Horizontal de las 8 Actividades de Etapa 1 */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
         <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
@@ -191,40 +201,48 @@ export const Etapa1Workflow: React.FC<Etapa1WorkflowProps> = ({
             Flujo de Actividades Reglamentarias (Etapa 1):
           </span>
           <span className="text-xs text-slate-400">
-            Haga clic en cualquier actividad para visualizar o intervenir en el paso
+            Los pasos futuros se desbloquean secuencialmente al aprobar el paso anterior
           </span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
           {activities.map(act => {
+            const maxUnlocked = Math.max(4, getStepFromSubactividad(currentExpediente));
+            const isLocked = act.num > maxUnlocked;
             const isCurrent = activeSubStep === act.num;
-            const isCompleted = activeSubStep > act.num;
+            const isCompleted = !isLocked && maxUnlocked > act.num;
             const Icon = act.icon;
 
             return (
               <button
                 key={act.num}
-                onClick={() => setActiveSubStep(act.num)}
+                disabled={isLocked}
+                title={isLocked ? 'Bloqueado (Requiere paso anterior)' : act.titulo}
+                onClick={() => !isLocked && setActiveSubStep(act.num)}
                 className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between group ${
-                  isCurrent
+                  isLocked
+                    ? 'bg-slate-100 border-slate-200 opacity-55 cursor-not-allowed'
+                    : isCurrent
                     ? 'bg-blue-50/80 border-undc-primary ring-2 ring-undc-primary/30 shadow-sm'
                     : isCompleted
                     ? 'bg-emerald-50/40 border-emerald-200 hover:bg-emerald-50'
-                    : 'bg-slate-50 border-slate-200 hover:bg-slate-100/80 opacity-80 hover:opacity-100'
+                    : 'bg-slate-50 border-slate-200 hover:bg-slate-100/80'
                 }`}
               >
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <div
                       className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs font-black ${
-                        isCurrent
+                        isLocked
+                          ? 'bg-slate-300 text-slate-600'
+                          : isCurrent
                           ? 'bg-undc-primary text-white'
                           : isCompleted
                           ? 'bg-emerald-600 text-white'
                           : 'bg-slate-200 text-slate-600'
                       }`}
                     >
-                      {isCompleted ? '✓' : act.num}
+                      {isLocked ? <Lock className="w-3 h-3" /> : isCompleted ? '✓' : act.num}
                     </div>
                     <Icon className={`w-3.5 h-3.5 ${isCurrent ? 'text-undc-primary' : 'text-slate-400'}`} />
                   </div>
@@ -232,6 +250,11 @@ export const Etapa1Workflow: React.FC<Etapa1WorkflowProps> = ({
                   <p className={`text-[11px] font-bold leading-tight ${isCurrent ? 'text-undc-primary font-black' : 'text-slate-800'}`}>
                     {act.titulo}
                   </p>
+                  {isLocked && (
+                    <span className="text-[8px] font-bold text-amber-700 block mt-0.5">
+                      Bloqueado (Requiere paso anterior)
+                    </span>
+                  )}
                 </div>
 
                 <div className="mt-2 pt-1 border-t border-slate-200/50">

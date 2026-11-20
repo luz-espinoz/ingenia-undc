@@ -13,8 +13,9 @@ import {
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario, ActaComiteData } from '../../types';
 import { CATALOGO_DOCENTES_UNDC, DocenteInvestigador } from '../../data/docentesCatalog';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface SesionComiteTernaFormProps {
   expediente: ExpedienteTitulacion;
@@ -64,6 +65,7 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
   const [showActaModal, setShowActaModal] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
 
+  const permisoProponer = validarPermisoYPrecondicion('E2_PROPONER_TERNA_COMITE', currentUser.rol, expediente);
   const yaSesionado =
     Boolean(expediente.acta_comite_data) ||
     expediente.subactividad_etapa2 === 'RESOLUCION_DECANATO_JURADOS' ||
@@ -410,6 +412,10 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
             </div>
           )}
 
+          {!yaSesionado && !permisoProponer.permitido && (
+            <CandadoAccionAlert permiso={permisoProponer} />
+          )}
+
           {/* Botones de acción */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
             <button
@@ -424,8 +430,8 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
             {!yaSesionado ? (
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                disabled={isSubmitting || !permisoProponer.permitido}
+                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Send className="w-4 h-4 text-undc-accent" />
                 <span>

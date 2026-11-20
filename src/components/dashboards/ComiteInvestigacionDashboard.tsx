@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileCheck2,
   CheckCircle,
@@ -13,8 +13,11 @@ import {
   LayoutDashboard
 } from 'lucide-react';
 import { Usuario, ExpedienteTitulacion, JuradosAsignados } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { FlujoActividadCard } from '../common/FlujoActividadCard';
+import { DashboardKpiGrid } from '../common/AnalyticsCharts';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
+import { AdminBandejaPendientes } from './AdminBandejaPendientes';
 
 interface ComiteInvestigacionDashboardProps {
   currentUser: Usuario;
@@ -36,15 +39,28 @@ export const ComiteInvestigacionDashboard: React.FC<ComiteInvestigacionDashboard
   activeStepId,
   onSelectStepId
 }) => {
-  const expedientes = dbService.getExpedientes();
+  const [expedientes, setExpedientes] = useState<ExpedienteTitulacion[]>(() => dbService.getExpedientes());
   const expEtapa2 = expedientes.find(e => e.etapa_actual === 2) || expedientes[2] || expedientes[0];
   const [selectedExp, setSelectedExp] = useState<ExpedienteTitulacion>(expEtapa2);
 
+  useEffect(() => {
+    const unsub = dbService.subscribe(() => {
+      const fresh = dbService.getExpedientes();
+      setExpedientes(fresh);
+      setSelectedExp(prev => fresh.find(e => e.id === prev?.id) || fresh[0]);
+    });
+    return () => unsub();
+  }, []);
+
   const [lineaPertinente, setLineaPertinente] = useState(true);
+  const [esPosgrado, setEsPosgrado] = useState(selectedExp.nivel_academico === 'POSGRADO');
   const [presidente, setPresidente] = useState('Dr. Roberto Carlos Flores Díaz');
   const [secretario, setSecretario] = useState('Mg. Ana Belén Solano Vera');
   const [vocal, setVocal] = useState('Dr. Jorge Luis Carrión Prado');
+  const [vocal2, setVocal2] = useState('Dra. Elizabeth Ramos Huamán');
+  const [vocal3, setVocal3] = useState('Dr. Víctor Raúl Sánchez Paredes');
   const [accesitario, setAccesitario] = useState('Dr. Renzo David Candela Arias');
+  const [accesitario2, setAccesitario2] = useState('Mg. Carmen Rosa Quispe Flores');
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const showFeedback = (msg: string) => {
@@ -54,6 +70,23 @@ export const ComiteInvestigacionDashboard: React.FC<ComiteInvestigacionDashboard
 
   const handleProponerTerna = (e: React.FormEvent) => {
     e.preventDefault();
+    const check = validarPermisoYPrecondicion('E2_PROPONER_TERNA_COMITE', currentUser.rol, selectedExp, {
+      actaData: {
+        numero_acta: `ACTA-CI-${selectedExp.codigo_std}`,
+        fecha_sesion: new Date().toISOString().substring(0, 10),
+        expediente_id: selectedExp.id,
+        presidente: { id: 'user-jurado-pres', nombre: presidente, categoria: 'Principal', renacyt: true },
+        secretario: { id: 'user-jurado-sec', nombre: secretario, categoria: 'Asociado', renacyt: true },
+        vocal: { id: 'user-jurado-voc', nombre: vocal, categoria: 'Principal', renacyt: true },
+        accesitario: { id: 'doc-005', nombre: accesitario, categoria: 'Asociado', renacyt: false },
+        acuerdo: 'Propuesta reglamentaria de terna',
+        firma_presidente_comite: currentUser.nombre
+      }
+    });
+    if (!check.permitido) {
+      alert(check.motivo);
+      return;
+    }
 
     const juradoData: JuradosAsignados = {
       expediente_id: selectedExp.id,
@@ -63,13 +96,20 @@ export const ComiteInvestigacionDashboard: React.FC<ComiteInvestigacionDashboard
       secretario_nombre: secretario,
       vocal_id: 'user-jurado-voc',
       vocal_nombre: vocal,
+      vocal_2_nombre: esPosgrado ? vocal2 : undefined,
+      vocal_3_nombre: esPosgrado ? vocal3 : undefined,
+      accesitario_1_nombre: accesitario,
+      accesitario_2_nombre: esPosgrado ? accesitario2 : undefined,
+      es_jurado_posgrado: esPosgrado,
       resolucion_jurado: 'PENDIENTE_RD_DECANATO',
       dictamen_presidente: 'PENDIENTE',
       dictamen_secretario: 'PENDIENTE',
       dictamen_vocal: 'PENDIENTE',
       fecha_asignacion: new Date().toISOString().substring(0, 10),
       observaciones: [
-        `Terna oficial propuesta por el Comité de Investigación FIA. Presidente: ${presidente}, Secretario: ${secretario}, Vocal: ${vocal}, Accesitario: ${accesitario}.`
+        esPosgrado
+          ? `Jurado Posgrado (5 titulares + 2 accesitarios) propuesto: Pres: ${presidente}, Sec: ${secretario}, Voc1: ${vocal}, Voc2: ${vocal2}, Voc3: ${vocal3}, Acc1: ${accesitario}, Acc2: ${accesitario2}.`
+          : `Terna oficial propuesta por el Comité de Investigación FIA. Presidente: ${presidente}, Secretario: ${secretario}, Vocal: ${vocal}, Accesitario: ${accesitario}.`
       ]
     };
 
@@ -167,6 +207,23 @@ export const ComiteInvestigacionDashboard: React.FC<ComiteInvestigacionDashboard
         </div>
       </div>
 
+      <TurnoEstadoBanner currentUser={currentUser} expediente={selectedExp} />
+
+      {isResumen && (
+        <>
+          <AdminBandejaPendientes currentUser={currentUser} onOpenSTDBandeja={onOpenSTDBandeja} />
+
+          <DashboardKpiGrid
+            items={[
+              { label: 'Expediente en Revisión', value: selectedExp.codigo_std, sublabel: selectedExp.tesista_nombre, tone: 'primary' },
+              { label: 'Pertinencia Temática', value: lineaPertinente ? 'APROBADA' : 'EN REVISIÓN', sublabel: selectedExp.linea_investigacion, tone: 'emerald' },
+              { label: 'Incompatibilidad Art. 42', value: 'VALIDADA', sublabel: 'Asesor excluido de terna', tone: 'emerald' },
+              { label: 'Accesitario Suplente', value: accesitario.split(' ').slice(0, 3).join(' '), sublabel: 'Respaldo Art. 25 UNDC', tone: 'amber' }
+            ]}
+          />
+        </>
+      )}
+
       {feedback && (
         <div className="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold rounded-xl flex items-center gap-2 animate-in fade-in shadow-xs">
           <CheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
@@ -259,6 +316,27 @@ export const ComiteInvestigacionDashboard: React.FC<ComiteInvestigacionDashboard
             }}
           >
             <form onSubmit={handleProponerTerna} className="space-y-3">
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                <span className="font-bold text-slate-700">
+                  Conformación Reglamentaria (RCU N° 068-2026):
+                </span>
+                <div className="inline-flex rounded-lg bg-white border border-slate-300 p-0.5 font-bold text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setEsPosgrado(false)}
+                    className={`px-2.5 py-1 rounded ${!esPosgrado ? 'bg-undc-primary text-white' : 'text-slate-600'}`}
+                  >
+                    Pregrado (3 Titulares + 1 Acc.)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEsPosgrado(true)}
+                    className={`px-2.5 py-1 rounded ${esPosgrado ? 'bg-undc-primary text-white' : 'text-slate-600'}`}
+                  >
+                    Posgrado (5 Titulares + 2 Acc.)
+                  </button>
+                </div>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">1. Presidente de Jurado:</label>
@@ -294,7 +372,7 @@ export const ComiteInvestigacionDashboard: React.FC<ComiteInvestigacionDashboard
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">4. Miembro Accesitario:</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">4. Accesitario 1:</label>
                   <input
                     type="text"
                     required
@@ -303,6 +381,41 @@ export const ComiteInvestigacionDashboard: React.FC<ComiteInvestigacionDashboard
                     className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-600"
                   />
                 </div>
+
+                {esPosgrado && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">5. Vocal 2 (Posgrado):</label>
+                      <input
+                        type="text"
+                        required
+                        value={vocal2}
+                        onChange={e => setVocal2(e.target.value)}
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">6. Vocal 3 (Posgrado):</label>
+                      <input
+                        type="text"
+                        required
+                        value={vocal3}
+                        onChange={e => setVocal3(e.target.value)}
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">7. Accesitario 2 (Posgrado):</label>
+                      <input
+                        type="text"
+                        required
+                        value={accesitario2}
+                        onChange={e => setAccesitario2(e.target.value)}
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-600"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="pt-2 flex justify-end">

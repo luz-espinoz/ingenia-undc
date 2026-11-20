@@ -10,8 +10,9 @@ import {
   Download
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario, ResolucionDecanalData } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface ResolucionAprobacionProyectoFormProps {
   expediente: ExpedienteTitulacion;
@@ -39,13 +40,19 @@ export const ResolucionAprobacionProyectoForm: React.FC<ResolucionAprobacionProy
   const [showDocModal, setShowDocModal] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
 
+  const permisoRDProyecto = validarPermisoYPrecondicion('E3_EMITIR_RD_APROBACION_PROYECTO', currentUser.rol, expediente);
   const yaEmitida =
     Boolean(expediente.resolucion_aprobacion_proyecto_data) ||
+    Boolean(expediente.resolucion_aprobacion_proyecto) ||
     expediente.subactividad_etapa3 === 'PASE_ETAPA4' ||
     expediente.etapa_actual >= 4;
 
   const handleEmitirResolucion = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoRDProyecto.permitido) {
+      alert(permisoRDProyecto.motivo);
+      return;
+    }
     setIsSubmitting(true);
 
     const resolucionData: ResolucionDecanalData = {
@@ -169,6 +176,10 @@ export const ResolucionAprobacionProyectoForm: React.FC<ResolucionAprobacionProy
             </div>
           )}
 
+          {!yaEmitida && !permisoRDProyecto.permitido && (
+            <CandadoAccionAlert permiso={permisoRDProyecto} />
+          )}
+
           {/* Acciones */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
             <button
@@ -183,8 +194,8 @@ export const ResolucionAprobacionProyectoForm: React.FC<ResolucionAprobacionProy
             {!yaEmitida ? (
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                disabled={isSubmitting || !permisoRDProyecto.permitido}
+                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <FileCheck className="w-4 h-4 text-undc-accent" />
                 <span>

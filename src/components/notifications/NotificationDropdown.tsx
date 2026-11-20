@@ -106,27 +106,33 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
   };
 
   return (
-    <>
-      {/* Botón Circular con Tooltip y Contador Dinámico Real */}
+    <div className="relative flex-shrink-0">
+      {/* Botón Circular con Tooltip y Badge Numérico Visible */}
       <button
         type="button"
         onClick={() => setIsOpen(prev => !prev)}
         className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-all hover:scale-105 border border-white/15 relative flex-shrink-0 focus:outline-none focus:ring-2 focus:ring-undc-accent"
-        title={`Centro de Notificaciones GEDIPI (${unreadIncomingCount} pendientes)`}
+        title={`Notificaciones y Bandeja STD (${unreadIncomingCount} pendientes)`}
         aria-label="Centro de Notificaciones"
       >
         <Bell className="w-4 h-4 text-undc-accent" />
-        {unreadIncomingCount > 0 && (
-          <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] px-0.5">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-4 min-w-[16px] px-1 bg-rose-600 text-white text-[9px] font-black items-center justify-center leading-none shadow">
-              {unreadIncomingCount > 9 ? '9+' : unreadIncomingCount}
-            </span>
+        <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px]">
+          {unreadIncomingCount > 0 && (
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+          )}
+          <span
+            className={`relative inline-flex rounded-full h-4 min-w-[16px] px-1 text-[9px] font-black items-center justify-center leading-none shadow ${
+              unreadIncomingCount > 0
+                ? 'bg-rose-600 text-white'
+                : 'bg-amber-400 text-slate-950'
+            }`}
+          >
+            {unreadIncomingCount > 9 ? '9+' : unreadIncomingCount}
           </span>
-        )}
+        </span>
       </button>
 
-      {/* Panel Flotante Desacoplado del Header */}
+      {/* Panel Flotante Alineado hacia Adentro (right-0) */}
       {isOpen && (
         <>
           {/* Backdrop Transparente para cerrar al hacer clic afuera */}
@@ -136,7 +142,7 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
           />
 
           {/* Panel de Notificaciones */}
-          <div className="fixed top-[72px] right-4 z-[9999] w-[420px] max-w-[95vw] max-h-[82vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150 font-sans">
+          <div className="absolute right-0 top-full mt-2 z-[9999] w-[380px] sm:w-[420px] max-w-[calc(100vw-2rem)] max-h-[80vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150 font-sans">
             {/* Header del Panel */}
             <div className="bg-[#0b3d91] text-white p-3.5 border-b-2 border-undc-accent">
               <div className="flex items-center justify-between">
@@ -391,6 +397,6 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
           </div>
         </>
       )}
-    </>
+    </div>
   );
 };

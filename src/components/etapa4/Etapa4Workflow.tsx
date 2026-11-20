@@ -16,6 +16,7 @@ import { dbService } from '../../services/db';
 import { TarjetaInformeParcial } from './TarjetaInformeParcial';
 import { ContenedorHabilitacionInformeFinal } from './ContenedorHabilitacionInformeFinal';
 import { TrazabilidadEtapa4Table } from './TrazabilidadEtapa4Table';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
 
 interface Etapa4WorkflowProps {
   currentUser: Usuario;
@@ -175,6 +176,11 @@ export const Etapa4Workflow: React.FC<Etapa4WorkflowProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Banner de Turno y Responsable Actual */}
+      {expedienteActivo && (
+        <TurnoEstadoBanner currentUser={currentUser} expediente={expedienteActivo} informes={informes} />
+      )}
 
       {/* Línea de Tiempo de los 3 Plazos (90, 180, 270 días) */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">

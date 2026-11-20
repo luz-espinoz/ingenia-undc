@@ -101,9 +101,14 @@ export const CotizacionOrdenServicioPanel: React.FC<CotizacionOrdenServicioPanel
     };
 
     setTimeout(() => {
-      dbService.generarOrdenServicioFinfo(feria.id, ordenData);
-      setLoadingEmitir(false);
-      onUpdate();
+      try {
+        dbService.generarOrdenServicioFinfo(feria.id, ordenData);
+        onUpdate();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setLoadingEmitir(false);
+      }
     }, 700);
   };
 

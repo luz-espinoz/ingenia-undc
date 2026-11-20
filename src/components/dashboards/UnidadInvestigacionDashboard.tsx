@@ -1,32 +1,49 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Building2,
   FileText,
-  Users,
   Award,
   Sparkles,
   Send,
   CheckCircle,
   FileCheck,
   Search,
-  ExternalLink,
-  ShieldCheck,
-  ChevronRight,
   UserPlus,
   Mail,
-  Download,
   Eye,
   Inbox,
-  Clock,
+  ArrowLeft,
   ArrowRight,
   AlertCircle,
-  AlertTriangle
+  AlertTriangle,
+  LayoutDashboard
 } from 'lucide-react';
-import { Usuario, ExpedienteTitulacion } from '../../types';
+import { Usuario, ExpedienteTitulacion, FeriaFinfoLogistica } from '../../types';
 import { dbService } from '../../services/db';
 import { FlujoActividadCard } from '../common/FlujoActividadCard';
 import { AprobacionUsuarioGedipiModal } from '../etapa1/AprobacionUsuarioGedipiModal';
 import { IndicadorPlazosTrimestrales } from '../common/IndicadorPlazosTrimestrales';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
+import { AdminBandejaPendientes } from './AdminBandejaPendientes';
+import {
+  DashboardKpiGrid,
+  BottleneckBarChartSVG,
+  OriginalityGaugeSVG
+} from '../common/AnalyticsCharts';
+import { emitAppToast } from '../common/ToastContainer';
+
+const STEPS_UI = [
+  { id: 'actividad-ui-1', codigo: 'UI-1', titulo: 'Informe Técnico de Asesor' },
+  { id: 'actividad-ui-2', codigo: 'UI-2', titulo: 'Notificar Resolución de Asesor' },
+  { id: 'actividad-ui-3', codigo: 'UI-3', titulo: 'Derivar al Comité de Investigación' },
+  { id: 'actividad-ui-4', codigo: 'UI-4', titulo: 'Recepción de Resolución de Jurados' },
+  { id: 'actividad-ui-5', codigo: 'UI-5', titulo: 'Enviar Proyecto a Jurados' },
+  { id: 'actividad-ui-6', codigo: 'UI-6', titulo: 'Monitoreo Informes 90 días' },
+  { id: 'actividad-ui-7', codigo: 'UI-7', titulo: 'Derivar Sustentación a Decanato' },
+  { id: 'actividad-ui-8', codigo: 'UI-8', titulo: 'Registro y Custodia de Acta' },
+  { id: 'actividad-ui-9', codigo: 'UI-9', titulo: 'Hoja de Levantamiento de Observaciones' },
+  { id: 'actividad-ui-10', codigo: 'UI-10', titulo: 'Constancia de Entrega Final' }
+];
 
 interface UnidadInvestigacionDashboardProps {
   currentUser: Usuario;
@@ -46,95 +63,106 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
   onSelectStepId
 }) => {
   const [activeTab, setActiveTab] = useState<'titulacion' | 'finfo'>('titulacion');
-  const [expedientes, setExpedientes] = useState<ExpedienteTitulacion[]>(dbService.getExpedientes());
+  const [expedientes, setExpedientes] = useState<ExpedienteTitulacion[]>(() => dbService.getExpedientes());
+  const [ferias, setFerias] = useState<FeriaFinfoLogistica[]>(() => dbService.getFeriasFinfo());
   const [selectedExpId, setSelectedExpId] = useState(expedientes[0]?.id || '');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [aprobacionModalOpen, setAprobacionModalOpen] = useState(false);
+  const [radarTitulo, setRadarTitulo] = useState('');
+  const [radarLinea, setRadarLinea] = useState('Inteligencia Artificial y Agricultura de Precisión en la Costa Sur');
+  const [radarEscuela, setRadarEscuela] = useState('Ingeniería de Sistemas');
+  const [radarDesc, setRadarDesc] = useState('');
+  const [, setDbVersion] = useState(0);
+
+  useEffect(() => {
+    const unsub = dbService.subscribe(() => {
+      setExpedientes(dbService.getExpedientes());
+      setFerias(dbService.getFeriasFinfo());
+      setDbVersion(v => v + 1);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (activeStepId && activeStepId.startsWith('actividad-ui-')) {
+      setActiveTab('titulacion');
+    }
+  }, [activeStepId]);
 
   const selectedExp = expedientes.find(e => e.id === selectedExpId) || expedientes[0];
   const solicitudesPendientes = dbService.getSolicitudesUsuario().filter(s => s.estado === 'PENDIENTE').length;
-  const ferias = dbService.getFerias();
-  const feriaActual = ferias[0];
+  const feriaActual = ferias[0] || dbService.getFerias()[0];
   const sustentaciones = dbService.getSustentaciones();
-  const sust = sustentaciones.find(s => s.expediente_id === selectedExp.id);
+  const sust = sustentaciones.find(s => s.expediente_id === selectedExp?.id);
+  const informesExp = selectedExp ? dbService.getInformesByExpediente(selectedExp.id) : [];
+  const informesAprobadosCount = informesExp.filter(i => i.conformidad_asesor === 'APROBADO').length;
   const informeFinalObservado = sust?.aptitud_jurado === 'NO_APTO' || (sust?.observaciones_aptitud && sust.observaciones_aptitud.length > 0);
 
-  const showFeedback = (msg: string) => {
+  const isResumen = !activeStepId || activeStepId === 'resumen';
+  const activeStepIndex = STEPS_UI.findIndex(s => s.id === activeStepId);
+  const currentStep = activeStepIndex >= 0 ? STEPS_UI[activeStepIndex] : STEPS_UI[0];
+  const prevStep = activeStepIndex > 0 ? STEPS_UI[activeStepIndex - 1] : null;
+  const nextStep = activeStepIndex >= 0 && activeStepIndex < STEPS_UI.length - 1 ? STEPS_UI[activeStepIndex + 1] : null;
+
+  const navigateStep = (stepId: string | null) => {
+    onSelectStepId?.(stepId);
+  };
+
+  const showFeedback = (msg: string, variant: 'success' | 'warning' = 'success') => {
     setFeedback(msg);
+    emitAppToast({ title: variant === 'success' ? 'Operación Registrada' : 'Validación Normativa', message: msg, variant });
     setTimeout(() => setFeedback(null), 4000);
   };
 
   // UI-1: Emitir Informe Técnico
   const handleEmitirInformeTecnico = () => {
-    const num = Math.floor(10 + Math.random() * 90);
-    dbService.agregarNotificacion({
-      expediente_id: selectedExp.id,
-      codigo_std: selectedExp.codigo_std,
-      origen_rol: 'Unidad de Investigación',
-      origen_nombre: currentUser.nombre,
-      destino_rol: 'Decanato',
-      tipo_documento: 'INFORME_TECNICO',
-      canal: 'Ambos',
-      asunto: `Informe Técnico N° 0${num}-2026-UI-FIA: Procedencia de Asesoría de Tesis`,
-      mensaje: `La Unidad de Investigación concluye que la propuesta de asesoría para el tesista ${selectedExp.tesista_nombre} cumple con las líneas de investigación. Se solicita emisión de la Resolución Decanal.`,
-      leido: false,
-      prioridad: 'ALTA'
-    });
-    showFeedback(`Informe Técnico N° 0${num} emitido y derivado a Decanato vía STD.`);
+    const num = Math.floor(100 + Math.random() * 899);
+    try {
+      dbService.emitirInformeTecnico(selectedExp.id, {
+        numero_informe: `INF-TEC-UI-${num}-2026`,
+        fecha_emision: new Date().toISOString().substring(0, 10),
+        expediente_id: selectedExp.id,
+        pronunciamiento: 'PROCEDENTE',
+        analisis_viabilidad: 'Tema pertinente con las líneas de investigación UNDC y carga de asesor conforme.',
+        verificacion_renacyt: true,
+        linea_pertinencia: true,
+        resolucion_propuesta: 'Se recomienda emisión de RD de designación de asesor.',
+        firma_directora: currentUser.nombre
+      });
+      showFeedback(`Informe Técnico N° INF-TEC-UI-${num}-2026 emitido y derivado a Decanato vía STD.`);
+    } catch (err: any) {
+      showFeedback(err.message, 'warning');
+    }
   };
 
-  // UI-2: Recibir resolución y notificar
+  // UI-2: Recibir resolución y notificar (pase Etapa 2)
   const handleNotificarResolucionAsesor = () => {
-    dbService.agregarNotificacion({
-      expediente_id: selectedExp.id,
-      codigo_std: selectedExp.codigo_std,
-      origen_rol: 'Unidad de Investigación',
-      origen_nombre: currentUser.nombre,
-      destino_rol: 'Tesista',
-      tipo_documento: 'RESOLUCION',
-      canal: 'Correo Electrónico',
-      asunto: `Notificación de RD de Designación de Asesor (${selectedExp.codigo_std})`,
-      mensaje: `Estimado(a) ${selectedExp.tesista_nombre}, se le notifica la ${selectedExp.resolucion_asesor_data?.numero_resolucion || 'RD-0589-2026-UNDC/FIA'} que designa formalmente al ${selectedExp.asesor_nombre}.`,
-      leido: false,
-      prioridad: 'NORMAL'
-    });
-    showFeedback('Resolución de Decanato notificada al Asesor y al Tesista por correo.');
+    try {
+      dbService.notificarResolucionYPasarEtapa2(selectedExp.id);
+      showFeedback(`Resolución de Asesor notificada. ${selectedExp.codigo_std} habilitado en Etapa 2.`);
+    } catch (err: any) {
+      showFeedback(err.message, 'warning');
+    }
   };
 
   // UI-3: Derivar al Comité de Investigación
   const handleDerivarAlComite = () => {
-    dbService.agregarNotificacion({
-      expediente_id: selectedExp.id,
-      codigo_std: selectedExp.codigo_std,
-      origen_rol: 'Unidad de Investigación',
-      origen_nombre: currentUser.nombre,
-      destino_rol: 'Comité de Investigación',
-      tipo_documento: 'OFICIO',
-      canal: 'STD',
-      asunto: `Derivación de Expediente ${selectedExp.codigo_std} para propuesta de Terna de Jurados`,
-      mensaje: `Se remite el proyecto de tesis para que el Comité proponga los 3 miembros del jurado evaluador.`,
-      leido: false,
-      prioridad: 'ALTA'
-    });
-    showFeedback(`Expediente ${selectedExp.codigo_std} derivado al Comité de Investigación.`);
+    try {
+      dbService.derivarComiteInvestigacionSTD(selectedExp.id);
+      showFeedback(`Expediente ${selectedExp.codigo_std} derivado al Comité de Investigación.`);
+    } catch (err: any) {
+      showFeedback(err.message, 'warning');
+    }
   };
 
-  // UI-5: Enviar proyecto a jurados
+  // UI-5: Enviar proyecto a jurados y pasar a Etapa 3
   const handleEnviarProyectoAJurados = () => {
-    dbService.agregarNotificacion({
-      expediente_id: selectedExp.id,
-      codigo_std: selectedExp.codigo_std,
-      origen_rol: 'Unidad de Investigación',
-      origen_nombre: currentUser.nombre,
-      destino_rol: 'Jurado Evaluador',
-      tipo_documento: 'OFICIO',
-      canal: 'Correo Electrónico',
-      asunto: `Remisión de Proyecto de Tesis para Evaluación y Dictamen (${selectedExp.codigo_std})`,
-      mensaje: `Estimados miembros del Jurado Evaluador, se remite de oficio el ejemplar del proyecto del tesista ${selectedExp.tesista_nombre} para emisión de dictamen reglamentario.`,
-      leido: false,
-      prioridad: 'ALTA'
-    });
-    showFeedback('Proyecto remitido formalmente a los 3 miembros del jurado evaluador.');
+    try {
+      dbService.recepcionarResolucionJuradoYPasarEtapa3(selectedExp.id);
+      showFeedback(`Proyecto remitido a los 3 Jurados Evaluadores. ${selectedExp.codigo_std} avanzó a Etapa 3.`);
+    } catch (err: any) {
+      showFeedback(err.message, 'warning');
+    }
   };
 
   // UI-7: Derivar a Decanato para fecha
@@ -157,20 +185,36 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
 
   // UI-10: Emitir Constancia de Entrega Final
   const handleEmitirConstanciaFinal = () => {
-    dbService.agregarNotificacion({
-      expediente_id: selectedExp.id,
-      codigo_std: selectedExp.codigo_std,
-      origen_rol: 'Unidad de Investigación',
-      origen_nombre: currentUser.nombre,
-      destino_rol: 'Tesista',
-      tipo_documento: 'CONSTANCIA',
-      canal: 'Ambos',
-      asunto: `Emisión de Constancia de Entrega Final de Tesis - ${selectedExp.codigo_std}`,
-      mensaje: `Se emite la Constancia Oficial de Entrega Final para que el tesista ${selectedExp.tesista_nombre} tramite su diploma de Título Profesional.`,
-      leido: false,
-      prioridad: 'NORMAL'
-    });
-    showFeedback(`Constancia de Entrega Final emitida exitosamente.`);
+    const repoData = selectedExp.constancia_repositorio_data;
+    if (repoData) {
+      try {
+        const ceif = `CEIF-2026-${Math.floor(1000 + Math.random() * 8999)}`;
+        dbService.emitirConstanciaEntregaFinalYConcluir(selectedExp.id, {
+          numero_constancia: ceif,
+          fecha_emision: new Date().toISOString().substring(0, 10),
+          expediente_id: selectedExp.id,
+          codigo_std: selectedExp.codigo_std,
+          tesista_nombre: selectedExp.tesista_nombre,
+          tesista_codigo: '202010452',
+          tesista_dni: '74125896',
+          facultad: selectedExp.facultad,
+          escuela: selectedExp.escuela_profesional,
+          titulo_tesis: selectedExp.titulo,
+          asesor_nombre: selectedExp.asesor_nombre,
+          numero_constancia_repositorio: repoData.numero_constancia,
+          directora_unidad_nombre: currentUser.nombre,
+          resolucion_expediente_concluido: selectedExp.resolucion_aprobacion_proyecto || 'RD-CONCLUS-2026',
+          qr_validacion: `QR-${ceif}`,
+          codigo_barras: ceif
+        });
+        showFeedback(`Constancia de Entrega Final ${ceif} emitida y expediente concluido.`);
+        return;
+      } catch (err: any) {
+        showFeedback(err.message, 'warning');
+        return;
+      }
+    }
+    showFeedback('Constancia CEIF pendiente de publicación previa en Biblioteca Central (Etapa 7).', 'warning');
   };
 
   return (
@@ -196,30 +240,33 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {solicitudesPendientes > 0 && (
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {solicitudesPendientes > 0 ? (
               <button
+                type="button"
                 onClick={() => setAprobacionModalOpen(true)}
-                className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl text-xs shadow-md transition-all flex items-center gap-1.5 animate-bounce"
+                className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-xl text-xs shadow-md transition-all flex items-center gap-1.5"
               >
                 <UserPlus className="w-4 h-4" />
                 <span>{solicitudesPendientes} Solicitud(es) de Acceso</span>
               </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-xs font-bold whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span>Supervisión Activa</span>
+              </span>
             )}
-            <button
-              onClick={onOpenSTDBandeja}
-              className="px-3.5 py-2 bg-undc-secondary hover:bg-undc-secondary/90 text-white font-bold rounded-xl text-xs border border-white/20 transition-all flex items-center gap-1.5"
-            >
-              <Inbox className="w-4 h-4 text-undc-accent" />
-              <span>Bandeja STD</span>
-            </button>
           </div>
         </div>
 
         {/* Selector de Pestañas de Flujo */}
-        <div className="mt-6 flex items-center gap-2 border-t border-white/10 pt-4">
+        <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-white/10 pt-4">
           <button
-            onClick={() => setActiveTab('titulacion')}
+            type="button"
+            onClick={() => {
+              setActiveTab('titulacion');
+              if (!isResumen) navigateStep('resumen');
+            }}
             className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 ${
               activeTab === 'titulacion'
                 ? 'bg-undc-accent text-slate-950 shadow-md ring-2 ring-undc-accent/50'
@@ -231,7 +278,11 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
           </button>
 
           <button
-            onClick={() => setActiveTab('finfo')}
+            type="button"
+            onClick={() => {
+              setActiveTab('finfo');
+              if (!isResumen) navigateStep('resumen');
+            }}
             className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 ${
               activeTab === 'finfo'
                 ? 'bg-amber-500 text-white shadow-md ring-2 ring-amber-400'
@@ -252,11 +303,202 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
       )}
 
       {/* ========================================================================= */}
+      {/* PESTAÑA 1: RESUMEN / TITULACIÓN (OCULTA CLUTTER SI HAY PASO ACTIVO O FINFO) */}
+      {/* ========================================================================= */}
+      {activeTab === 'titulacion' && !isResumen && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-xs shadow-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigateStep('resumen')}
+              className="text-slate-600 dark:text-slate-300 hover:text-undc-primary font-bold flex items-center gap-1 flex-shrink-0"
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              <span>Ver Todos los Módulos</span>
+            </button>
+            <span className="text-slate-300">/</span>
+            <span className="font-mono font-black text-undc-primary bg-blue-50 px-2 py-0.5 rounded flex-shrink-0">
+              {currentStep.codigo}
+            </span>
+            <span className="font-bold text-slate-800 dark:text-white truncate">{currentStep.titulo}</span>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              disabled={!prevStep}
+              onClick={() => prevStep && navigateStep(prevStep.id)}
+              className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold disabled:opacity-40 inline-flex items-center gap-1"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Anterior</span>
+            </button>
+            <button
+              type="button"
+              disabled={!nextStep}
+              onClick={() => nextStep && navigateStep(nextStep.id)}
+              className="px-2.5 py-1 rounded-lg bg-undc-primary text-white font-bold disabled:opacity-40 inline-flex items-center gap-1"
+            >
+              <span>Siguiente</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'titulacion' && selectedExp && (
+        <TurnoEstadoBanner
+          currentUser={currentUser}
+          expediente={selectedExp}
+          jurado={dbService.getJuradoByExpedienteId(selectedExp.id)}
+          informes={informesExp}
+          sust={sust}
+        />
+      )}
+
+      {activeTab === 'titulacion' && isResumen && (
+        <>
+          <AdminBandejaPendientes currentUser={currentUser} onOpenSTDBandeja={onOpenSTDBandeja} />
+
+          {/* Selector de Expediente Activo */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <Search className="w-4 h-4 text-undc-primary flex-shrink-0" />
+              <span className="font-black text-slate-700 dark:text-slate-200 uppercase">Expediente en Supervisión:</span>
+            </div>
+            <select
+              value={selectedExp?.id || ''}
+              onChange={e => setSelectedExpId(e.target.value)}
+              className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold text-xs flex-1 max-w-xl"
+            >
+              {expedientes.map(ex => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.codigo_std} — {ex.tesista_nombre} (Etapa {ex.etapa_actual}/7)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Panel Analítico Ejecutivo de la Unidad de Investigación */}
+          <DashboardKpiGrid
+            items={[
+              {
+                label: 'Expedientes Activos',
+                value: expedientes.length,
+                sublabel: 'Titulación FIA-UNDC',
+                tone: 'primary',
+                onClick: () => onOpenEtapa(selectedExp?.etapa_actual || 1),
+                title: 'Ir a la etapa actual del expediente'
+              },
+              {
+                label: 'Solicitudes GEDIPI',
+                value: solicitudesPendientes,
+                sublabel: 'Gestionar accesos pendientes',
+                tone: solicitudesPendientes > 0 ? 'amber' : 'emerald',
+                onClick: () => setAprobacionModalOpen(true),
+                title: 'Abrir gestión de solicitudes de usuario'
+              },
+              {
+                label: 'Similitud BOT Activa',
+                value: `${selectedExp?.validacion_bot_duplicidad?.similitud_porcentaje ?? 0}%`,
+                sublabel: 'Tope reglamentario <= 20%',
+                tone: 'emerald'
+              },
+              {
+                label: 'Feria FINFO Vigente',
+                value: feriaActual?.estado_pago_siaf || 'DEVENGADO',
+                sublabel: `Presupuesto S/ ${(feriaActual?.presupuesto_ceplan_opp?.monto || 45200).toLocaleString()}`,
+                tone: 'primary',
+                onClick: () => setActiveTab('finfo'),
+                title: 'Cambiar a Pestaña 2: Flujo en Ferias FINFO'
+              }
+            ]}
+          />
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="lg:col-span-2">
+              <BottleneckBarChartSVG expedientes={expedientes} />
+            </div>
+            <OriginalityGaugeSVG
+              similitudPorcentaje={selectedExp?.validacion_bot_duplicidad?.similitud_porcentaje ?? 4.2}
+              limiteReglamentario={20}
+              titulo={`Originalidad: ${selectedExp?.codigo_std || 'Expediente Activo'}`}
+              compact
+            />
+          </div>
+
+          {/* Publicar Problema Prioritario al Radar de Pertinencia UNDC */}
+          <form
+            onSubmit={e => {
+              e.preventDefault();
+              if (!radarTitulo.trim()) return;
+              const nextNum = String(dbService.getRadarPertinencia().length + 1).padStart(3, '0');
+              const nuevo = dbService.publicarRadarPertinencia({
+                codigo_publicacion: `RAD-2026-${nextNum}`,
+                titulo_problema: radarTitulo.trim(),
+                linea_investigacion: radarLinea,
+                escuela_profesional: radarEscuela,
+                descripcion: radarDesc.trim() || 'Problema prioritario institucional publicado en el Radar UNDC.',
+                publicado_por: currentUser.nombre
+              });
+              setRadarTitulo('');
+              setRadarDesc('');
+              showFeedback(`Publicado en Portal Público Radar de Pertinencia: ${nuevo.codigo_publicacion}`);
+            }}
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">
+                Publicar Nuevo Problema en Radar de Pertinencia UNDC ({dbService.getRadarPertinencia().length} publicados)
+              </h3>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+              <input
+                type="text"
+                required
+                value={radarTitulo}
+                onChange={e => setRadarTitulo(e.target.value)}
+                placeholder="Título del problema prioritario regional..."
+                className="md:col-span-2 p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+              />
+              <input
+                type="text"
+                value={radarEscuela}
+                onChange={e => setRadarEscuela(e.target.value)}
+                placeholder="Escuela Profesional"
+                className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+              />
+              <button
+                type="submit"
+                className="px-3 py-2 bg-[#0B2545] hover:bg-[#1E3A8A] text-white font-bold rounded-xl"
+              >
+                Publicar en Radar
+              </button>
+              <input
+                type="text"
+                value={radarLinea}
+                onChange={e => setRadarLinea(e.target.value)}
+                placeholder="Línea de investigación"
+                className="md:col-span-2 p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+              />
+              <input
+                type="text"
+                value={radarDesc}
+                onChange={e => setRadarDesc(e.target.value)}
+                placeholder="Descripción corta para tesistas..."
+                className="md:col-span-2 p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+              />
+            </div>
+          </form>
+        </>
+      )}
+
+      {/* ========================================================================= */}
       {/* PESTAÑA 1: FLUJO UNIDAD DE INVESTIGACIÓN EN TITULACIÓN (10 ACTIVIDADES)   */}
       {/* ========================================================================= */}
       {activeTab === 'titulacion' && (
         <div className="space-y-4">
           {/* UI-1 */}
+          {(isResumen || activeStepId === 'actividad-ui-1') && (
           <FlujoActividadCard
             id="actividad-ui-1"
             metadatos={{
@@ -289,8 +531,10 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
               </button>
             </div>
           </FlujoActividadCard>
+          )}
 
           {/* UI-2 */}
+          {(isResumen || activeStepId === 'actividad-ui-2') && (
           <FlujoActividadCard
             id="actividad-ui-2"
             metadatos={{
@@ -323,8 +567,10 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
               </button>
             </div>
           </FlujoActividadCard>
+          )}
 
           {/* UI-3 */}
+          {(isResumen || activeStepId === 'actividad-ui-3') && (
           <FlujoActividadCard
             id="actividad-ui-3"
             metadatos={{
@@ -357,8 +603,10 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
               </button>
             </div>
           </FlujoActividadCard>
+          )}
 
           {/* UI-4 */}
+          {(isResumen || activeStepId === 'actividad-ui-4') && (
           <FlujoActividadCard
             id="actividad-ui-4"
             metadatos={{
@@ -387,8 +635,10 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
               </span>
             </div>
           </FlujoActividadCard>
+          )}
 
           {/* UI-5 */}
+          {(isResumen || activeStepId === 'actividad-ui-5') && (
           <FlujoActividadCard
             id="actividad-ui-5"
             metadatos={{
@@ -421,8 +671,10 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
               </button>
             </div>
           </FlujoActividadCard>
+          )}
 
           {/* UI-6 */}
+          {(isResumen || activeStepId === 'actividad-ui-6') && (
           <FlujoActividadCard
             id="actividad-ui-6"
             metadatos={{
@@ -439,16 +691,16 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
           >
             <div className="space-y-3">
               <IndicadorPlazosTrimestrales
-                inf1Aprobado={true}
-                inf2Aprobado={true}
-                inf3Aprobado={true}
-                diasTranscurridos={270}
+                inf1Aprobado={informesExp.some(i => i.numero_informe === 1 && i.conformidad_asesor === 'APROBADO')}
+                inf2Aprobado={informesExp.some(i => i.numero_informe === 2 && i.conformidad_asesor === 'APROBADO')}
+                inf3Aprobado={informesExp.some(i => i.numero_informe === 3 && i.conformidad_asesor === 'APROBADO')}
+                diasTranscurridos={informesAprobadosCount * 90}
               />
 
               <div className="flex items-center justify-between bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs">
               <div>
                 <p className="font-bold text-slate-800">
-                  Estado de Informes: <span className="text-emerald-700 font-black">3 de 3 Aprobados con V°B° de Asesor</span>
+                  Estado de Informes: <span className="text-emerald-700 font-black">{informesAprobadosCount} de 3 Aprobados con V°B° de Asesor</span>
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Inf. 1 (90d): Conforme • Inf. 2 (180d): Conforme • Inf. 3 (270d): Conforme. Habilita Informe Final.
@@ -464,8 +716,10 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
             </div>
           </div>
         </FlujoActividadCard>
+          )}
 
           {/* UI-7 */}
+          {(isResumen || activeStepId === 'actividad-ui-7') && (
           <FlujoActividadCard
             id="actividad-ui-7"
             metadatos={{
@@ -541,8 +795,10 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
               </div>
             </div>
           </FlujoActividadCard>
+          )}
 
           {/* UI-8 */}
+          {(isResumen || activeStepId === 'actividad-ui-8') && (
           <FlujoActividadCard
             id="actividad-ui-8"
             metadatos={{
@@ -575,8 +831,10 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
               </button>
             </div>
           </FlujoActividadCard>
+          )}
 
           {/* UI-9 */}
+          {(isResumen || activeStepId === 'actividad-ui-9') && (
           <FlujoActividadCard
             id="actividad-ui-9"
             metadatos={{
@@ -605,8 +863,10 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
               </span>
             </div>
           </FlujoActividadCard>
+          )}
 
           {/* UI-10 */}
+          {(isResumen || activeStepId === 'actividad-ui-10') && (
           <FlujoActividadCard
             id="actividad-ui-10"
             metadatos={{
@@ -639,6 +899,7 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
               </button>
             </div>
           </FlujoActividadCard>
+          )}
         </div>
       )}
 
@@ -647,6 +908,39 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
       {/* ========================================================================= */}
       {activeTab === 'finfo' && (
         <div className="space-y-4">
+          {feriaActual && <TurnoEstadoBanner currentUser={currentUser} feria={feriaActual} />}
+
+          <DashboardKpiGrid
+            items={[
+              {
+                label: 'Feria FINFO Activa',
+                value: feriaActual?.edicion || '2026',
+                sublabel: feriaActual?.nombre_feria || 'FINFO UNDC',
+                tone: 'primary'
+              },
+              {
+                label: 'Presupuesto OPP',
+                value: `S/ ${(feriaActual?.presupuesto_ceplan_opp?.monto || 45000).toLocaleString('es-PE')}`,
+                sublabel: `Estado: ${feriaActual?.presupuesto_ceplan_opp?.estado || 'PENDIENTE'}`,
+                tone: feriaActual?.presupuesto_ceplan_opp?.estado === 'APROBADO' ? 'emerald' : 'amber'
+              },
+              {
+                label: 'Resolución Decanato',
+                value: feriaActual?.resolucion_decanato || 'PENDIENTE',
+                sublabel: 'Aprobación Plan FINFO',
+                tone: feriaActual?.resolucion_decanato ? 'emerald' : 'amber'
+              },
+              {
+                label: 'Fase SIAF-SP',
+                value: feriaActual?.estado_pago_siaf || 'PENDIENTE',
+                sublabel: 'Módulo Logístico FINFO',
+                tone: 'primary',
+                onClick: () => onOpenFinfo('siaf'),
+                title: 'Abrir Proceso FINFO completo'
+              }
+            ]}
+          />
+
           {/* F1 */}
           <FlujoActividadCard
             id="actividad-f1"

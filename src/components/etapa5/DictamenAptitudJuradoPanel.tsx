@@ -14,7 +14,8 @@ import {
   Award
 } from 'lucide-react';
 import { ExpedienteTitulacion, SustentacionesYCierre, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface DictamenAptitudJuradoPanelProps {
   expediente: ExpedienteTitulacion;
@@ -53,6 +54,13 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
 
+  const permisoAptitud = validarPermisoYPrecondicion('E5_DICTAMINAR_APTITUD_JURADO', currentUser.rol, expediente, {
+    sust: sustentacion
+  });
+  const permisoSubsanarFinal = validarPermisoYPrecondicion('E5_SUBSANAR_INFORME_FINAL', currentUser.rol, expediente, {
+    sust: sustentacion
+  });
+
   const estaApto = sustentacion?.aptitud_jurado === 'APTO';
   const estaObservado = sustentacion?.aptitud_jurado === 'NO_APTO';
 
@@ -64,47 +72,65 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
 
   const handleEmitirDictamen = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoAptitud.permitido) {
+      alert(permisoAptitud.motivo);
+      return;
+    }
     setIsSubmitting(true);
 
     const esApto = resultadoAptitud === 'APTO';
 
     setTimeout(() => {
-      dbService.dictaminarAptitudJurado(
-        expediente.id,
-        cargoActivo,
-        esApto,
-        esApto
-          ? {
-              fecha: fechaDefensa,
-              hora: horaDefensa,
-              lugar: lugarDefensa,
-              modalidad: modalidad
-            }
-          : undefined,
-        esApto ? undefined : observaciones || 'Se requiere precisar la discusión de resultados y ajustar anexos.'
-      );
-      setIsSubmitting(false);
-      setMensajeExito(
-        esApto
-          ? `¡Dictamen emitido! Tesis declarada APTA PARA SUSTENTAR. Notificación enviada por Correo Electrónico a la Unidad de Investigación con propuesta de fecha: ${fechaDefensa} a las ${horaDefensa}.`
-          : `Dictamen emitido con OBSERVACIONES. Pliego remitido por Correo Electrónico al tesista.`
-      );
-      onRefresh();
+      try {
+        dbService.dictaminarAptitudJurado(
+          expediente.id,
+          cargoActivo,
+          esApto,
+          esApto
+            ? {
+                fecha: fechaDefensa,
+                hora: horaDefensa,
+                lugar: lugarDefensa,
+                modalidad: modalidad
+              }
+            : undefined,
+          esApto ? undefined : observaciones || 'Se requiere precisar la discusión de resultados y ajustar anexos.'
+        );
+        setMensajeExito(
+          esApto
+            ? `¡Dictamen emitido! Tesis declarada APTA PARA SUSTENTAR. Notificación enviada por Correo Electrónico a la Unidad de Investigación con propuesta de fecha: ${fechaDefensa} a las ${horaDefensa}.`
+            : `Dictamen emitido con OBSERVACIONES. Pliego remitido por Correo Electrónico al tesista.`
+        );
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 600);
   };
 
   const handleSubsanarTesista = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoSubsanarFinal.permitido) {
+      alert(permisoSubsanarFinal.motivo);
+      return;
+    }
     setIsSubmitting(true);
     setTimeout(() => {
-      dbService.subsanarInformeFinalTesista(
-        expediente.id,
-        archivoSubsanado,
-        descargoSubsanacion || 'Se absolvieron todas las observaciones de formato y discusión de resultados.'
-      );
-      setIsSubmitting(false);
-      setMensajeExito('¡Subsanación registrada! Jurados han validado la corrección.');
-      onRefresh();
+      try {
+        dbService.subsanarInformeFinalTesista(
+          expediente.id,
+          archivoSubsanado,
+          descargoSubsanacion || 'Se absolvieron todas las observaciones de formato y discusión de resultados.'
+        );
+        setMensajeExito('¡Subsanación registrada! Jurados han validado la corrección.');
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 600);
   };
 
@@ -330,6 +356,8 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
             </div>
           )}
 
+          {!permisoAptitud.permitido && <CandadoAccionAlert permiso={permisoAptitud} />}
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
             <span className="text-xs text-slate-500 flex items-center gap-1.5">
               <Mail className="w-4 h-4 text-undc-primary" />
@@ -338,8 +366,8 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
 
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+              disabled={isSubmitting || !permisoAptitud.permitido}
+              className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Send className="w-4 h-4 text-undc-accent" />
               <span>
@@ -373,11 +401,13 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
               />
             </div>
 
+            {!permisoSubsanarFinal.permitido && <CandadoAccionAlert permiso={permisoSubsanarFinal} />}
+
             <div className="flex justify-end">
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all"
+                disabled={isSubmitting || !permisoSubsanarFinal.permitido}
+                className="px-5 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-sm transition-all"
               >
                 Registrar Tesis Subsanada y Solicitar Conformidad
               </button>

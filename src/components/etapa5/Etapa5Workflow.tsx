@@ -7,10 +7,12 @@ import {
   CheckCircle,
   Clock,
   Inbox,
-  ArrowRight
+  ArrowRight,
+  Lock
 } from 'lucide-react';
 import { ExpedienteTitulacion, SustentacionesYCierre, Usuario } from '../../types';
 import { dbService } from '../../services/db';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
 import { SubidaInformeFinalPanel } from './SubidaInformeFinalPanel';
 import { DictamenAptitudJuradoPanel } from './DictamenAptitudJuradoPanel';
 import { ValidacionTasasSTDPanel } from './ValidacionTasasSTDPanel';
@@ -88,9 +90,12 @@ export const Etapa5Workflow: React.FC<Etapa5WorkflowProps> = ({
   const pasosEtapa5 = [
     {
       numero: 1,
-      titulo: '5.1 Informe Final & V°B°',
-      rol: 'Asesor / Tesista',
-      completado: Boolean(expedienteActivo?.informe_final_url)
+      titulo: '5.1 Informe Final & Anexo 2',
+      rol: 'Asesor / Tesista / UI',
+      completado:
+        Boolean(expedienteActivo?.informe_final_url) &&
+        (Boolean(expedienteActivo?.constancia_similitud_anexo2_emitida) ||
+          (expedienteActivo?.validacion_bot_duplicidad?.similitud_porcentaje ?? 0) <= 20)
     },
     {
       numero: 2,
@@ -108,7 +113,12 @@ export const Etapa5Workflow: React.FC<Etapa5WorkflowProps> = ({
       numero: 4,
       titulo: '5.4 RD de Sustentación',
       rol: 'Decanato',
-      completado: Boolean(expedienteActivo?.resolucion_sustentacion_data || sustentacion?.resolucion_sustentacion) || expedienteActivo?.etapa_actual >= 6
+      completado:
+        Boolean(
+          expedienteActivo?.resolucion_sustentacion_nro ||
+            expedienteActivo?.resolucion_sustentacion_data ||
+            sustentacion?.resolucion_sustentacion
+        ) || expedienteActivo?.etapa_actual >= 6
     }
   ];
 
@@ -173,6 +183,11 @@ export const Etapa5Workflow: React.FC<Etapa5WorkflowProps> = ({
         </div>
       </div>
 
+      {/* Banner de Turno y Responsable Actual */}
+      {expedienteActivo && (
+        <TurnoEstadoBanner currentUser={currentUser} expediente={expedienteActivo} sust={sustentacion} />
+      )}
+
       {/* Sub-stepper de las 4 Actividades de Etapa 5 */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
         <div className="flex items-center justify-between mb-3 px-1">
@@ -185,16 +200,21 @@ export const Etapa5Workflow: React.FC<Etapa5WorkflowProps> = ({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {pasosEtapa5.map(paso => {
+          {pasosEtapa5.map((paso, idx) => {
             const isActivo = actividadIndex === paso.numero;
             const isCompletado = paso.completado;
+            const isLocked = idx > 0 && !pasosEtapa5[idx - 1].completado && !isCompletado;
 
             return (
               <button
                 key={paso.numero}
-                onClick={() => setActividadIndex(paso.numero)}
+                disabled={isLocked}
+                title={isLocked ? 'Bloqueado (Requiere paso anterior)' : paso.titulo}
+                onClick={() => !isLocked && setActividadIndex(paso.numero)}
                 className={`p-3 rounded-xl text-left border transition-all ${
-                  isActivo
+                  isLocked
+                    ? 'border-slate-200 bg-slate-100 opacity-55 cursor-not-allowed'
+                    : isActivo
                     ? 'border-undc-primary bg-blue-50/70 shadow-sm ring-2 ring-undc-primary/20'
                     : isCompletado
                     ? 'border-emerald-200 bg-emerald-50/40 hover:bg-emerald-50/80'
@@ -204,14 +224,16 @@ export const Etapa5Workflow: React.FC<Etapa5WorkflowProps> = ({
                 <div className="flex items-center justify-between mb-1">
                   <span
                     className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${
-                      isCompletado
+                      isLocked
+                        ? 'bg-slate-300 text-slate-600'
+                        : isCompletado
                         ? 'bg-emerald-600 text-white'
                         : isActivo
                         ? 'bg-undc-primary text-white'
                         : 'bg-slate-200 text-slate-700'
                     }`}
                   >
-                    {isCompletado ? '✓' : paso.numero}
+                    {isLocked ? <Lock className="w-3 h-3" /> : isCompletado ? '✓' : paso.numero}
                   </span>
                   <span className="text-[9px] text-slate-500 font-medium">{paso.rol}</span>
                 </div>
@@ -222,6 +244,11 @@ export const Etapa5Workflow: React.FC<Etapa5WorkflowProps> = ({
                 >
                   {paso.titulo}
                 </p>
+                {isLocked && (
+                  <span className="text-[8px] font-bold text-amber-700 block mt-0.5 truncate">
+                    Bloqueado (Paso anterior)
+                  </span>
+                )}
               </button>
             );
           })}

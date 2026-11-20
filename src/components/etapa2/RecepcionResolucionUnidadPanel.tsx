@@ -10,7 +10,8 @@ import {
   Award
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface RecepcionResolucionUnidadPanelProps {
   expediente: ExpedienteTitulacion;
@@ -28,6 +29,7 @@ export const RecepcionResolucionUnidadPanel: React.FC<RecepcionResolucionUnidadP
   const [isRecepcionando, setIsRecepcionando] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
 
+  const permisoPasarEtapa3 = validarPermisoYPrecondicion('E2_NOTIFICAR_PASE_ETAPA3', currentUser.rol, expediente);
   const yaCompletadaEtapa2 = expediente.etapa_actual >= 3;
 
   const resolucionInfo = expediente.resolucion_jurados_data || {
@@ -135,6 +137,10 @@ export const RecepcionResolucionUnidadPanel: React.FC<RecepcionResolucionUnidadP
           </div>
         )}
 
+        {!yaCompletadaEtapa2 && !permisoPasarEtapa3.permitido && (
+          <CandadoAccionAlert permiso={permisoPasarEtapa3} />
+        )}
+
         {/* Botones de acción */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-200">
           <p className="text-xs text-slate-500">
@@ -145,8 +151,8 @@ export const RecepcionResolucionUnidadPanel: React.FC<RecepcionResolucionUnidadP
             <button
               type="button"
               onClick={handleRecepcionar}
-              disabled={isRecepcionando}
-              className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+              disabled={isRecepcionando || !permisoPasarEtapa3.permitido}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <CheckCircle className="w-4 h-4 text-undc-accent" />
               <span>

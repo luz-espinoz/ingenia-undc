@@ -18,10 +18,18 @@ import {
   X
 } from 'lucide-react';
 import { Usuario, ExpedienteTitulacion, TipoDocumentoOficial, ResolucionDecanalData } from '../../types';
-import { dbService, ResolucionFirmadaRegistro } from '../../services/db';
+import {
+  dbService,
+  ResolucionFirmadaRegistro,
+  validarPermisoYPrecondicion,
+  validarPermisoFinfo
+} from '../../services/db';
 import { FlujoActividadCard } from '../common/FlujoActividadCard';
 import { ModalFirmaResolucionDecanal, DatosPrevisualizacionRD } from './ModalFirmaResolucionDecanal';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { DashboardKpiGrid } from '../common/AnalyticsCharts';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
+import { AdminBandejaPendientes } from './AdminBandejaPendientes';
 
 interface DecanatoDashboardProps {
   currentUser: Usuario;
@@ -80,10 +88,40 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
     }, 4500);
   };
 
-  // Apertura del modal con los datos exactos del paso
-  const handleAbrirModalFirma = (pasoId: string) => {
+  // Apertura del modal con validación estricta de precondiciones UNDC
+  const handleAbrirModalFirma = (pasoId: string, targetExpOverride?: ExpedienteTitulacion) => {
+    const expObjetivo = targetExpOverride || selectedExp;
+    if (targetExpOverride && targetExpOverride.id !== selectedExp.id) {
+      setSelectedExp(targetExpOverride);
+    }
     const ferias = dbService.getFerias();
     const feria = ferias[0];
+    const sust = dbService.getSustentacionByExpediente(expObjetivo.id);
+    const jur = dbService.getJuradoByExpedienteId(expObjetivo.id);
+
+    const stepPermisoMap: Record<string, any> = {
+      'paso-d1': 'E1_EMITIR_RD_ASESOR',
+      'paso-d2': 'E2_EMITIR_RD_JURADOS',
+      'paso-d3': 'E3_EMITIR_RD_APROBACION_PROYECTO',
+      'paso-d4': 'E5_EMITIR_RD_SUSTENTACION'
+    };
+
+    if (pasoId === 'paso-d5' && feria) {
+      const checkF = validarPermisoFinfo('FINFO_EMITIR_RD', currentUser.rol, feria);
+      if (!checkF.permitido) {
+        alert(checkF.motivo);
+        return;
+      }
+    } else if (stepPermisoMap[pasoId]) {
+      const check = validarPermisoYPrecondicion(stepPermisoMap[pasoId], currentUser.rol, expObjetivo, {
+        jurado: jur,
+        sust: sust
+      });
+      if (!check.permitido) {
+        alert(check.motivo);
+        return;
+      }
+    }
 
     switch (pasoId) {
       case 'paso-d1':
@@ -94,14 +132,14 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
           tituloResolucion: 'Designar al Docente Asesor y Coasesor de Tesis',
           subtitulo: 'Oficialización de Asesor Principal',
           proceso: 'TITULACION',
-          tesistaNombre: selectedExp.tesista_nombre,
-          tesistaCodigo: selectedExp.codigo_std,
-          tesistaTitulo: selectedExp.titulo,
-          docentesAsignados: 'Dr. Víctor Raúl Sánchez Paredes (Asesor Principal)',
+          tesistaNombre: expObjetivo.tesista_nombre,
+          tesistaCodigo: expObjetivo.codigo_std,
+          tesistaTitulo: expObjetivo.titulo,
+          docentesAsignados: expObjetivo.asesor_nombre || 'Dr. Víctor Raúl Sánchez Paredes (Asesor Principal)',
           fundamentoTecnico:
             'Que, mediante Informe Técnico favorable emitido por la Directora de la Unidad de Investigación, se concluye que el plan de tesis cumple con los requisitos metodológicos, pertinencia temática en las líneas de investigación de la FIA y disponibilidad de carga del docente asesor propuesto.',
-          codigoStd: selectedExp.codigo_std,
-          expedienteId: selectedExp.id
+          codigoStd: expObjetivo.codigo_std,
+          expedienteId: expObjetivo.id
         });
         break;
 
@@ -113,15 +151,15 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
           tituloResolucion: 'Aprobar y Oficializar la Terna del Jurado Evaluador',
           subtitulo: 'Nombramiento de Comisión de Jurados',
           proceso: 'TITULACION',
-          tesistaNombre: selectedExp.tesista_nombre,
-          tesistaCodigo: selectedExp.codigo_std,
-          tesistaTitulo: selectedExp.titulo,
+          tesistaNombre: expObjetivo.tesista_nombre,
+          tesistaCodigo: expObjetivo.codigo_std,
+          tesistaTitulo: expObjetivo.titulo,
           docentesAsignados:
             'Dr. Roberto Carlos Flores Díaz (Pres.), Mg. Ana Belén Solano Vera (Sec.), Dr. Jorge Luis Carrión Prado (Voc.)',
           fundamentoTecnico:
             'Que, a mérito del Acta de Sesión y propuesta remitida por el Comité de Investigación de la FIA, se ha validado que los tres docentes ordinarios propuestos cumplen con las categorías y especialidades académicas requeridas y no presentan causal de incompatibilidad.',
-          codigoStd: selectedExp.codigo_std,
-          expedienteId: selectedExp.id
+          codigoStd: expObjetivo.codigo_std,
+          expedienteId: expObjetivo.id
         });
         break;
 
@@ -133,14 +171,14 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
           tituloResolucion: 'Aprobar el Proyecto de Tesis y Autorizar su Ejecución',
           subtitulo: 'Apertura de Periodo de Ejecución Reglamentaria',
           proceso: 'TITULACION',
-          tesistaNombre: selectedExp.tesista_nombre,
-          tesistaCodigo: selectedExp.codigo_std,
-          tesistaTitulo: selectedExp.titulo,
+          tesistaNombre: expObjetivo.tesista_nombre,
+          tesistaCodigo: expObjetivo.codigo_std,
+          tesistaTitulo: expObjetivo.titulo,
           docentesAsignados: 'Jurado Evaluador y Asesor Dr. Víctor Sánchez',
           fundamentoTecnico:
             'Que, los tres miembros del Jurado Evaluador han emitido pronunciamientos favorables unánimes en sus dictámenes individuales, certificando el rigor científico y la viabilidad del proyecto, habilitando el pase formal a la Etapa 4 de ejecución con informes trimestrales.',
-          codigoStd: selectedExp.codigo_std,
-          expedienteId: selectedExp.id
+          codigoStd: expObjetivo.codigo_std,
+          expedienteId: expObjetivo.id
         });
         break;
 
@@ -152,14 +190,14 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
           tituloResolucion: 'Autorizar y Fijar Fecha y Hora de Sustentación Pública',
           subtitulo: 'Convocatoria Protocolar a Defensa Solemne',
           proceso: 'TITULACION',
-          tesistaNombre: selectedExp.tesista_nombre,
-          tesistaCodigo: selectedExp.codigo_std,
-          tesistaTitulo: selectedExp.titulo,
+          tesistaNombre: expObjetivo.tesista_nombre,
+          tesistaCodigo: expObjetivo.codigo_std,
+          tesistaTitulo: expObjetivo.titulo,
           docentesAsignados: 'Jurado Evaluador Pleno',
           fundamentoTecnico:
             'Que, habiéndose emitido el Dictamen de Aptitud unánime por el Jurado Evaluador y certificado la conformidad de pago de tasas universitarias en Trámite Documentario STD, corresponde señalar fecha, hora y auditorio para el acto de defensa presencial.',
-          codigoStd: selectedExp.codigo_std,
-          expedienteId: selectedExp.id
+          codigoStd: expObjetivo.codigo_std,
+          expedienteId: expObjetivo.id
         });
         break;
 
@@ -187,8 +225,25 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
     }
   };
 
+  // Generador determinista de huella digital basado en el contenido de la Resolución (SEC-03)
+  const generarHashDeterministaRD = (payload: string): string => {
+    let h1 = 0xdeadbeef ^ payload.length;
+    let h2 = 0x41c6ce57 ^ payload.length;
+    for (let i = 0; i < payload.length; i++) {
+      const ch = payload.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
+    const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
+    const hex3 = ((h1 ^ h2) >>> 0).toString(16).padStart(8, '0');
+    return `SHA256:${(hex1 + hex2).toUpperCase()}...${hex3.toUpperCase()}`;
+  };
+
   // Confirmación de firma digital desde el modal
-  const handleConfirmarFirmaDigital = (pin: string) => {
+  const handleConfirmarFirmaDigital = (_pin: string) => {
     if (!modalFirmaData) return;
 
     const fechaHoy = new Date().toLocaleDateString('es-PE', {
@@ -200,7 +255,9 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
     const ahora = new Date();
     const fechaHoraFirma = `${ahora.toLocaleDateString('es-PE')} ${ahora.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}`;
 
-    const hashGenerado = 'SHA256:' + Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('') + '...' + Array.from({ length: 8 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+    const firmanteOficial = 'Dr. Fernando Morales Bustamante';
+    const payloadFirma = `${modalFirmaData.codigoResolucion}|${modalFirmaData.codigoStd}|${firmanteOficial}|${fechaHoraFirma}`;
+    const hashGenerado = generarHashDeterministaRD(payloadFirma);
 
     let tipoDoc: TipoDocumentoOficial = 'RESOLUCION_ASESOR';
     if (modalFirmaData.stepId === 'paso-d1') tipoDoc = 'RESOLUCION_ASESOR';
@@ -220,9 +277,8 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
       proceso: modalFirmaData.proceso,
       fechaEmision: fechaHoy,
       fechaHoraFirma,
-      firmadoPor: 'Dr. Fernando Morales Bustamante',
+      firmadoPor: firmanteOficial,
       cargo: 'Decano de la Facultad de Ingeniería',
-      pinUtilizado: pin,
       hashDigital: hashGenerado,
       qrAutenticacion: `QR-UNDC-${modalFirmaData.codigoResolucion}-2026`,
       tesistaNombre: modalFirmaData.tesistaNombre,
@@ -233,10 +289,7 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
       feriaId: modalFirmaData.feriaId
     };
 
-    // 1. Guardar en registro persistente de resoluciones firmadas del Decanato
-    dbService.guardarResolucionFirmadaDecanato(nuevoRegistro);
-
-    // 2. Ejecutar la lógica de negocio oficial en el expediente / feria
+    // 1. Ejecutar la lógica de negocio oficial PRIMERO (valida rol + precondiciones UNDC)
     const resData: ResolucionDecanalData = {
       numero_resolucion: modalFirmaData.codigoResolucion,
       tipo: modalFirmaData.tipoResolucion,
@@ -252,20 +305,29 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
       qr_autenticacion: nuevoRegistro.qrAutenticacion
     };
 
-    if (modalFirmaData.stepId === 'paso-d1') {
-      dbService.emitirResolucionAsesor(selectedExp.id, resData);
-    } else if (modalFirmaData.stepId === 'paso-d2') {
-      dbService.emitirResolucionJuradosDecanato(selectedExp.id, resData);
-    } else if (modalFirmaData.stepId === 'paso-d3') {
-      dbService.emitirResolucionAprobacionProyecto(selectedExp.id, resData);
-    } else if (modalFirmaData.stepId === 'paso-d4') {
-      dbService.emitirResolucionSustentacionDecanato(selectedExp.id, resData);
-    } else if (modalFirmaData.stepId === 'paso-d5') {
-      const ferias = dbService.getFerias();
-      const feria = ferias[0];
-      if (feria) {
-        dbService.emitirResolucionAprobacionFinfo(feria.id, resData);
+    try {
+      if (modalFirmaData.stepId === 'paso-d1') {
+        dbService.emitirResolucionAsesor(selectedExp.id, resData);
+      } else if (modalFirmaData.stepId === 'paso-d2') {
+        dbService.emitirResolucionJuradosDecanato(selectedExp.id, resData);
+      } else if (modalFirmaData.stepId === 'paso-d3') {
+        dbService.emitirResolucionAprobacionProyecto(selectedExp.id, resData);
+      } else if (modalFirmaData.stepId === 'paso-d4') {
+        dbService.emitirResolucionSustentacionDecanato(selectedExp.id, resData);
+      } else if (modalFirmaData.stepId === 'paso-d5') {
+        const ferias = dbService.getFerias();
+        const feria = ferias[0];
+        if (feria) {
+          dbService.emitirResolucionAprobacionFinfo(feria.id, resData);
+        }
       }
+
+      // 2. Guardar en registro persistente de resoluciones firmadas del Decanato
+      dbService.guardarResolucionFirmadaDecanato(nuevoRegistro);
+    } catch (err: any) {
+      alert(err.message);
+      setModalFirmaData(null);
+      return;
     }
 
     // 3. Notificación general STD
@@ -427,47 +489,85 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
             </p>
           </div>
 
-          <button
-            onClick={onOpenSTDBandeja}
-            className="px-3.5 py-2 bg-undc-secondary hover:bg-undc-secondary/90 text-white font-bold rounded-xl text-xs border border-white/20 transition-all flex items-center gap-1.5 shadow-xs"
-          >
-            <Inbox className="w-4 h-4 text-undc-accent" />
-            <span>Bandeja STD</span>
-          </button>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-xs font-bold whitespace-nowrap flex-shrink-0">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span>Firma Digital Activa</span>
+          </span>
         </div>
       </div>
 
+      {isResumen && (
+        <>
+          <AdminBandejaPendientes
+            currentUser={currentUser}
+            onOpenSTDBandeja={onOpenSTDBandeja}
+            onFirmarDecanato={(exp, tipo) => {
+              const mapPaso = {
+                ASESOR: 'paso-d1',
+                JURADOS: 'paso-d2',
+                PROYECTO: 'paso-d3',
+                SUSTENTACION: 'paso-d4',
+                FINFO: 'paso-d5'
+              } as const;
+              handleAbrirModalFirma(mapPaso[tipo], exp);
+            }}
+          />
+
+          <DashboardKpiGrid
+            items={[
+              {
+                label: 'Resoluciones Firmadas',
+                value: `${Object.keys(resolucionesFirmadas).length} / 5`,
+                sublabel: 'Con Firma Digital y Hash SHA-256',
+                tone: Object.keys(resolucionesFirmadas).length >= 5 ? 'emerald' : 'primary'
+              },
+              {
+                label: 'Expediente Activo',
+                value: selectedExp?.codigo_std || 'STD-2026-00412',
+                sublabel: selectedExp?.tesista_nombre,
+                tone: 'primary',
+                onClick: () => onOpenEtapa(selectedExp?.etapa_actual || 1),
+                title: 'Abrir etapa actual del expediente'
+              },
+              { label: 'Documentos Totales', value: dbService.getContadorTotalDocumentos(), sublabel: 'Catálogo Oficial Imprimible', tone: 'amber' },
+              {
+                label: 'Bandeja STD',
+                value: 'VIGENTE',
+                sublabel: 'PIN & Sello Criptográfico FIA',
+                tone: 'emerald',
+                onClick: onOpenSTDBandeja,
+                title: 'Abrir Bandeja del Sistema de Trámite Documentario'
+              }
+            ]}
+          />
+        </>
+      )}
+
       {/* Header contextual si hay paso activo */}
       {!isResumen && (
-        <div className="flex items-center justify-between gap-2 p-3 bg-white rounded-xl border border-slate-200 text-xs">
+        <div className="flex items-center justify-between gap-2 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
           <div className="flex items-center gap-2 min-w-0">
             <button
               onClick={() => navigateTo('resumen')}
-              className="text-slate-500 hover:text-undc-primary font-bold flex items-center gap-1 flex-shrink-0"
+              className="text-slate-600 dark:text-slate-300 hover:text-undc-primary dark:hover:text-amber-300 font-bold flex items-center gap-1.5 flex-shrink-0"
             >
-              <LayoutDashboard className="w-3.5 h-3.5" />
+              <LayoutDashboard className="w-3.5 h-3.5 text-undc-accent" />
               <span>Ver Todo</span>
             </button>
-            <span className="text-slate-300">/</span>
-            <span className="font-mono font-black text-undc-primary bg-blue-50 px-2 py-0.5 rounded flex-shrink-0">
+            <span className="text-slate-300 dark:text-slate-600">/</span>
+            <span className="font-mono font-black text-undc-primary dark:text-amber-300 bg-blue-50 dark:bg-slate-800 px-2 py-0.5 rounded flex-shrink-0">
               {currentStep.codigo}
             </span>
-            <span className="font-bold text-slate-800 truncate">
+            <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
               {currentStep.titulo}
             </span>
           </div>
-
-          <button
-            onClick={() => navigateTo('resumen')}
-            className="px-2.5 py-1 text-[11px] font-bold text-undc-primary hover:bg-blue-50 rounded-lg transition-colors flex items-center gap-1 flex-shrink-0"
-          >
-            <LayoutDashboard className="w-3 h-3 text-undc-accent" />
-            <span>Ver todos los módulos</span>
-          </button>
         </div>
       )}
 
       {/* LÍNEA DE FLUJO DE 5 ACTIVIDADES DEL DECANATO */}
+      <TurnoEstadoBanner currentUser={currentUser} expediente={selectedExp} />
+
       <div className="space-y-4">
         
         {/* ========================================================================= */}
@@ -510,19 +610,13 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
 
                 <div className="flex items-center gap-2 flex-wrap">
                   {isFirmado ? (
-                    <>
-                      <span className="px-2.5 py-1 text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg flex items-center gap-1 shadow-2xs">
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Documento Firmado</span>
-                      </span>
-                      <button
-                        onClick={() => handleVerDescargarPdf('paso-d1')}
-                        className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-undc-primary" />
-                        <span>Ver / Descargar PDF</span>
-                      </button>
-                    </>
+                    <button
+                      onClick={() => handleVerDescargarPdf('paso-d1')}
+                      className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-undc-primary" />
+                      <span>Ver / Descargar PDF</span>
+                    </button>
                   ) : (
                     <button
                       onClick={() => handleAbrirModalFirma('paso-d1')}
@@ -578,19 +672,13 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
 
                 <div className="flex items-center gap-2 flex-wrap">
                   {isFirmado ? (
-                    <>
-                      <span className="px-2.5 py-1 text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg flex items-center gap-1 shadow-2xs">
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Documento Firmado</span>
-                      </span>
-                      <button
-                        onClick={() => handleVerDescargarPdf('paso-d2')}
-                        className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-undc-primary" />
-                        <span>Ver / Descargar PDF</span>
-                      </button>
-                    </>
+                    <button
+                      onClick={() => handleVerDescargarPdf('paso-d2')}
+                      className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-undc-primary" />
+                      <span>Ver / Descargar PDF</span>
+                    </button>
                   ) : (
                     <button
                       onClick={() => handleAbrirModalFirma('paso-d2')}
@@ -646,19 +734,13 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
 
                 <div className="flex items-center gap-2 flex-wrap">
                   {isFirmado ? (
-                    <>
-                      <span className="px-2.5 py-1 text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg flex items-center gap-1 shadow-2xs">
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Documento Firmado</span>
-                      </span>
-                      <button
-                        onClick={() => handleVerDescargarPdf('paso-d3')}
-                        className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-undc-primary" />
-                        <span>Ver / Descargar PDF</span>
-                      </button>
-                    </>
+                    <button
+                      onClick={() => handleVerDescargarPdf('paso-d3')}
+                      className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-undc-primary" />
+                      <span>Ver / Descargar PDF</span>
+                    </button>
                   ) : (
                     <button
                       onClick={() => handleAbrirModalFirma('paso-d3')}
@@ -714,19 +796,13 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
 
                 <div className="flex items-center gap-2 flex-wrap">
                   {isFirmado ? (
-                    <>
-                      <span className="px-2.5 py-1 text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg flex items-center gap-1 shadow-2xs">
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Documento Firmado</span>
-                      </span>
-                      <button
-                        onClick={() => handleVerDescargarPdf('paso-d4')}
-                        className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-undc-primary" />
-                        <span>Ver / Descargar PDF</span>
-                      </button>
-                    </>
+                    <button
+                      onClick={() => handleVerDescargarPdf('paso-d4')}
+                      className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-undc-primary" />
+                      <span>Ver / Descargar PDF</span>
+                    </button>
                   ) : (
                     <button
                       onClick={() => handleAbrirModalFirma('paso-d4')}
@@ -782,19 +858,13 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
 
                 <div className="flex items-center gap-2 flex-wrap">
                   {isFirmado ? (
-                    <>
-                      <span className="px-2.5 py-1 text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg flex items-center gap-1 shadow-2xs">
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Documento Firmado</span>
-                      </span>
-                      <button
-                        onClick={() => handleVerDescargarPdf('paso-d5')}
-                        className="px-3 py-1.5 bg-white hover:bg-slate-100 text-amber-800 border border-amber-600 text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Ver / Descargar PDF</span>
-                      </button>
-                    </>
+                    <button
+                      onClick={() => handleVerDescargarPdf('paso-d5')}
+                      className="px-3 py-1.5 bg-white hover:bg-slate-100 text-amber-800 border border-amber-600 text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Ver / Descargar PDF</span>
+                    </button>
                   ) : (
                     <button
                       onClick={() => handleAbrirModalFirma('paso-d5')}

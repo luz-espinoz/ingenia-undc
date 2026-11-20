@@ -12,8 +12,9 @@ import {
   Trash2
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface DictamenJuradoIndividualFormProps {
   expediente: ExpedienteTitulacion;
@@ -79,8 +80,14 @@ export const DictamenJuradoIndividualForm: React.FC<DictamenJuradoIndividualForm
     setObservacionesList(observacionesList.filter((_, i) => i !== idx));
   };
 
+  const permisoDictamen = validarPermisoYPrecondicion('E3_EMITIR_DICTAMEN_JURADO', currentUser.rol, expediente);
+
   const handleEmitirDictamen = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoDictamen.permitido) {
+      alert(permisoDictamen.motivo);
+      return;
+    }
     setIsSubmitting(true);
 
     const criterios = {
@@ -91,18 +98,23 @@ export const DictamenJuradoIndividualForm: React.FC<DictamenJuradoIndividualForm
     };
 
     setTimeout(() => {
-      dbService.emitirDictamenIndividualJurado(
-        expediente.id,
-        cargoActivo,
-        sentido,
-        observacionesList,
-        criterios
-      );
-      setIsSubmitting(false);
-      setMensajeExito(
-        `¡Dictamen individual emitido con éxito por el ${cargoActivo} con sentido "${sentido}"!`
-      );
-      onRefresh();
+      try {
+        dbService.emitirDictamenIndividualJurado(
+          expediente.id,
+          cargoActivo,
+          sentido,
+          observacionesList,
+          criterios
+        );
+        setMensajeExito(
+          `¡Dictamen individual emitido con éxito por el ${cargoActivo} con sentido "${sentido}"!`
+        );
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 700);
   };
 
@@ -413,6 +425,8 @@ export const DictamenJuradoIndividualForm: React.FC<DictamenJuradoIndividualForm
             </div>
           )}
 
+          {!permisoDictamen.permitido && <CandadoAccionAlert permiso={permisoDictamen} />}
+
           {/* Botones de pie */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
             <button
@@ -426,8 +440,8 @@ export const DictamenJuradoIndividualForm: React.FC<DictamenJuradoIndividualForm
 
             <button
               type="submit"
-              disabled={isSubmitting || (sentido === 'OBSERVADO' && observacionesList.length === 0)}
-              className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+              disabled={isSubmitting || !permisoDictamen.permitido || (sentido === 'OBSERVADO' && observacionesList.length === 0)}
+              className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Send className="w-4 h-4 text-undc-accent" />
               <span>

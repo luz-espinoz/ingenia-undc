@@ -7,6 +7,31 @@ export default defineConfig({
   server: {
     port: 3000,
     open: true
+  },
+  build: {
+    chunkSizeWarningLimit: 600,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('lucide-react')) {
+              return 'vendor-icons';
+            }
+            if (id.includes('react') || id.includes('react-dom') || id.includes('scheduler')) {
+              return 'vendor-react';
+            }
+            return 'vendor';
+          }
+          if (id.includes('/src/components/common/DocumentViewerModal')) {
+            return 'document-viewer';
+          }
+          if (id.includes('/src/services/db') || id.includes('/src/data/')) {
+            return 'core-data';
+          }
+        }
+      }
+    }
   }
 });
+
 

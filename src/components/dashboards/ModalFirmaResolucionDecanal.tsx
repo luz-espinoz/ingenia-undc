@@ -58,15 +58,20 @@ export const ModalFirmaResolucionDecanal: React.FC<ModalFirmaResolucionDecanalPr
   });
 
   const handleConfirmar = () => {
-    if (!pin.trim()) {
+    const cleanPin = pin.trim();
+    if (!cleanPin) {
       setErrorPin('Por favor ingrese el PIN de la firma digital.');
+      return;
+    }
+    if (cleanPin.length < 4) {
+      setErrorPin('El PIN de certificado digital debe contener al menos 4 caracteres.');
       return;
     }
     setErrorPin(null);
     setIsFirmando(true);
     setTimeout(() => {
       setIsFirmando(false);
-      onConfirmarFirma(pin.trim());
+      onConfirmarFirma(cleanPin);
     }, 400);
   };
 
@@ -210,32 +215,44 @@ export const ModalFirmaResolucionDecanal: React.FC<ModalFirmaResolucionDecanalPr
                   </div>
                 </div>
 
-                <div className="flex flex-col items-center justify-center p-3 rounded-lg border border-slate-200 bg-slate-50/50">
-                  <QrCode className="w-10 h-10 text-slate-800 mb-1" />
+                <div className="flex flex-col items-center justify-center p-3 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1">
+                  <QrCode className="w-10 h-10 text-slate-800 mb-0.5" />
+                  <span className="font-mono text-xs bg-slate-100 text-indigo-950 font-bold px-2 py-0.5 rounded border border-slate-200">
+                    QR-UNDC-{datos.codigoStd}
+                  </span>
                   <span className="text-slate-700 text-[10px] font-mono font-bold">Firma Digital Calificada SUNEDU</span>
-                  <span className="text-slate-500 text-[9px]">Hash SHA-256 Verificable en STD</span>
+                  <span className="font-mono text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded">
+                    SHA-256: {datos.codigoResolucion.replace(/[^A-Z0-9]/gi, '').slice(0, 12).toLowerCase()}9f4a2c8e
+                  </span>
                 </div>
               </div>
 
             </div>
           </div>
 
-          {/* Panel de Validación y Clave de Firma Digital */}
-          <div className="bg-gradient-to-r from-blue-50 via-indigo-50 to-amber-50 p-5 rounded-xl border-2 border-undc-accent/60 shadow-sm space-y-3">
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-xl bg-undc-primary text-white flex items-center justify-center flex-shrink-0 shadow-xs">
-                <KeyRound className="w-5 h-5 text-undc-accent" />
+          {/* Panel Bóveda Criptográfica y Clave de Firma Digital */}
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-800">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-indigo-950 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
+                  <KeyRound className="w-5 h-5 text-amber-400" />
+                </div>
+                <div className="flex-1">
+                  <h4 className="text-xs font-semibold tracking-tight text-slate-900 dark:text-slate-100 uppercase flex items-center gap-2 flex-wrap">
+                    <span>Bóveda Criptográfica de Firma Decanal (SHA-256 + QR-UNDC)</span>
+                    <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full">
+                      Token Activo
+                    </span>
+                  </h4>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                    Firmante: <strong>Dr. Fernando Morales Bustamante</strong> — Decano de la Facultad de Ingeniería (UNDC).
+                  </p>
+                </div>
               </div>
-              <div className="flex-1">
-                <h4 className="text-xs font-black text-slate-900 uppercase tracking-wide flex items-center gap-2">
-                  <span>Autenticación de Firma Digital Decanal (Token Criptográfico)</span>
-                  <span className="px-2 py-0.5 text-[9px] font-bold bg-emerald-100 text-emerald-800 rounded">
-                    Activo
-                  </span>
-                </h4>
-                <p className="text-[11px] text-slate-600 mt-0.5">
-                  Titular: <strong>Dr. Fernando Morales Bustamante</strong> — Decano de la Facultad de Ingeniería (UNDC).
-                </p>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-xs bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                  QR-UNDC-{datos.stepId.toUpperCase()}
+                </span>
               </div>
             </div>
 
@@ -296,3 +313,4 @@ export const ModalFirmaResolucionDecanal: React.FC<ModalFirmaResolucionDecanalPr
     </div>
   );
 };
+

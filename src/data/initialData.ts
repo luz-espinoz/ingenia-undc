@@ -348,6 +348,16 @@ export const INITIAL_EXPEDIENTES: ExpedienteTitulacion[] = [
     formato_a1_url: '/docs/Formato_A1_Carlos_Mendoza.pdf',
     fut_url: '/docs/FUT_00412_2026.pdf',
     proyecto_url: '/docs/Proyecto_Tesis_Carlos_Mendoza_Rev2.pdf',
+    resolucion_asesor_nro: 'RD N° 0185-2026-FI-UNDC',
+    vbo_asesor_proyecto: {
+      emitido: true,
+      fecha: '2026-09-25',
+      comentarios: 'Visto Bueno (V°B°) otorgado al Proyecto de Tesis conforme RCU N° 068-2026.',
+      firma_digital: 'Firma Digital Oficial: Dr. Víctor Raúl Sánchez Paredes (Docente Asesor UNDC)'
+    },
+    similitud_validada_ui: true,
+    resolucion_jurado_nro: 'RD N° 0210-2026-FI-UNDC',
+    resolucion_aprobacion_proyecto: 'RD N° 0238-2026-FI-UNDC',
     comentarios_recientes: 'Informe Parcial 1 aprobado con 100% de conformidad por el asesor Dr. Víctor Sánchez. En ejecución del Informe Parcial 2 (180 días).'
   },
   {
@@ -376,6 +386,18 @@ export const INITIAL_EXPEDIENTES: ExpedienteTitulacion[] = [
     formato_a1_url: '/docs/Formato_A1_Fiorella_Quispe.pdf',
     proyecto_url: '/docs/Proyecto_Fiorella_Quispe_Final.pdf',
     informe_final_url: '/docs/Informe_Final_Fiorella_Quispe.pdf',
+    resolucion_asesor_nro: 'RD N° 0092-2026-FI-UNDC',
+    vbo_asesor_proyecto: {
+      emitido: true,
+      fecha: '2026-06-05',
+      comentarios: 'Visto Bueno (V°B°) otorgado al Proyecto de Tesis.',
+      firma_digital: 'Firma Digital Oficial: Dr. Víctor Raúl Sánchez Paredes (Docente Asesor UNDC)'
+    },
+    similitud_validada_ui: true,
+    resolucion_jurado_nro: 'RD N° 0114-2026-FI-UNDC',
+    resolucion_aprobacion_proyecto: 'RD N° 0140-2026-FI-UNDC',
+    constancia_similitud_anexo2_emitida: true,
+    resolucion_sustentacion_nro: 'RD N° 0289-2026-FI-UNDC',
     comentarios_recientes: 'Sustentación aprobada con Excelencia (18.5) el 04 de Noviembre. Jurados firmaron Hoja de Conformidad. Habilitado para solicitar inclusión en Repositorio Institucional.',
     formato_a1_data: {
       expediente_id: 'exp-undc-2026-002',
@@ -524,6 +546,14 @@ export const INITIAL_EXPEDIENTES: ExpedienteTitulacion[] = [
     escuela_profesional: 'Administración',
     formato_a1_url: '/docs/Formato_A1_Marco_Huapaya.pdf',
     proyecto_url: '/docs/Proyecto_Marco_Huapaya_Draft.pdf',
+    resolucion_asesor_nro: 'RD N° 0244-2026-FCE-UNDC',
+    vbo_asesor_proyecto: {
+      emitido: true,
+      fecha: '2026-10-24',
+      comentarios: 'Visto Bueno (V°B°) otorgado al Proyecto de Tesis.',
+      firma_digital: 'Firma Digital Oficial: Dra. Elizabeth Ramos Huamán (Docente Asesor UNDC)'
+    },
+    similitud_validada_ui: true,
     comentarios_recientes: 'Proyecto subido. Comité de Investigación sesiona este miércoles para proponer terna de Jurados.'
   },
   {

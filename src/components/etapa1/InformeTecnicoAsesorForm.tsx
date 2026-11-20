@@ -12,6 +12,7 @@ import { ExpedienteTitulacion, InformeTecnicoData } from '../../types';
 import { dbService } from '../../services/db';
 import { CATALOGO_DOCENTES_UNDC } from '../../data/docentesCatalog';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface InformeTecnicoAsesorFormProps {
   expediente: ExpedienteTitulacion;
@@ -37,13 +38,19 @@ export const InformeTecnicoAsesorForm: React.FC<InformeTecnicoAsesorFormProps> =
 
   const docente = CATALOGO_DOCENTES_UNDC.find(d => d.nombre === expediente.asesor_nombre) || CATALOGO_DOCENTES_UNDC[0];
 
+  const permisoInforme = dbService.checkPermisoAccion('E1_INFORME_TECNICO_ASESOR', expediente);
   const yaEmitido =
     expediente.subactividad_etapa1 === 'INFORME_TECNICO_EMITIDO' ||
+    expediente.subactividad_etapa1 === 'PENDIENTE_RD_ASESOR' ||
     expediente.subactividad_etapa1 === 'RESOLUCION_EMITIDA' ||
     expediente.subactividad_etapa1 === 'NOTIFICADO_ETAPA2';
 
   const handleEmitir = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoInforme.permitido) {
+      alert(permisoInforme.motivo);
+      return;
+    }
 
     const informeData: InformeTecnicoData = {
       numero_informe: numeroInforme,
@@ -57,9 +64,13 @@ export const InformeTecnicoAsesorForm: React.FC<InformeTecnicoAsesorFormProps> =
       firma_directora: 'Dra. Elizabeth Ramos Huamán — Directora de la Unidad de Investigación'
     };
 
-    dbService.emitirInformeTecnico(expediente.id, informeData);
-    setFeedback(`Informe Técnico ${numeroInforme} emitido y elevado con éxito al Decanato.`);
-    if (onEmitidoSuccess) onEmitidoSuccess();
+    try {
+      dbService.emitirInformeTecnico(expediente.id, informeData);
+      setFeedback(`Informe Técnico ${numeroInforme} emitido y elevado con éxito al Decanato.`);
+      if (onEmitidoSuccess) onEmitidoSuccess();
+    } catch (err: any) {
+      alert(err.message);
+    }
   };
 
   const previewData = {
@@ -169,6 +180,10 @@ export const InformeTecnicoAsesorForm: React.FC<InformeTecnicoAsesorFormProps> =
           />
         </div>
 
+        {!yaEmitido && !permisoInforme.permitido && (
+          <CandadoAccionAlert permiso={permisoInforme} />
+        )}
+
         <div className="flex items-center justify-between pt-2 border-t">
           <button
             type="button"
@@ -187,7 +202,8 @@ export const InformeTecnicoAsesorForm: React.FC<InformeTecnicoAsesorFormProps> =
           ) : (
             <button
               type="submit"
-              className="px-5 py-2.5 bg-undc-primary hover:bg-undc-primaryDark text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-md transition-colors"
+              disabled={!permisoInforme.permitido}
+              className="px-5 py-2.5 bg-undc-primary hover:bg-undc-primaryDark disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-md transition-colors"
             >
               <Send className="w-4 h-4 text-undc-accent" />
               <span>Emitir Informe Técnico y Elevar a Decanato</span>

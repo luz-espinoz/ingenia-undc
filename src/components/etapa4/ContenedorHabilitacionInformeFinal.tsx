@@ -13,7 +13,8 @@ import {
   UploadCloud
 } from 'lucide-react';
 import { ExpedienteTitulacion, InformeParcial, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface ContenedorHabilitacionInformeFinalProps {
   expediente: ExpedienteTitulacion;
@@ -43,12 +44,28 @@ export const ContenedorHabilitacionInformeFinal: React.FC<ContenedorHabilitacion
     Boolean(expediente.habilitado_informe_final) ||
     expediente.etapa_actual >= 5;
 
+  const permisoEtapa5 = validarPermisoYPrecondicion('E4_DESBLOQUEAR_ETAPA5', currentUser.rol, expediente, { informes });
+  const yaEnEtapa5 = expediente.etapa_actual >= 5;
+
   const handleAvanzarEtapa5 = () => {
+    if (yaEnEtapa5) {
+      onAdvanceToEtapa5();
+      return;
+    }
+    if (!permisoEtapa5.permitido) {
+      alert(permisoEtapa5.motivo);
+      return;
+    }
     setIsAdvancing(true);
     setTimeout(() => {
-      dbService.desbloquearEtapa5(expediente.id);
-      setIsAdvancing(false);
-      onAdvanceToEtapa5();
+      try {
+        dbService.desbloquearEtapa5(expediente.id);
+        onAdvanceToEtapa5();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsAdvancing(false);
+      }
     }, 600);
   };
 
@@ -207,17 +224,27 @@ export const ContenedorHabilitacionInformeFinal: React.FC<ContenedorHabilitacion
 
             {/* Botón de Pase a Etapa 5 */}
             <div className="flex flex-col sm:flex-row lg:flex-col gap-3 flex-shrink-0">
-              <button
-                type="button"
-                onClick={handleAvanzarEtapa5}
-                disabled={isAdvancing}
-                className="flex items-center justify-center gap-2.5 px-7 py-4 bg-undc-accent hover:bg-undc-accentHover text-slate-950 rounded-xl text-sm font-black shadow-lg transition-all transform hover:scale-[1.02] active:scale-[0.98]"
-              >
-                <span>
-                  {isAdvancing ? 'Aperturando Etapa 5...' : 'Avanzar a Etapa 5: Informe Final'}
-                </span>
-                <ArrowRight className="w-5 h-5 text-slate-950 font-bold" />
-              </button>
+              {!yaEnEtapa5 && !permisoEtapa5.permitido ? (
+                <div className="max-w-xs">
+                  <CandadoAccionAlert permiso={permisoEtapa5} titulo="En espera de Unidad de Investigación" />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleAvanzarEtapa5}
+                  disabled={isAdvancing}
+                  className="flex items-center justify-center gap-2.5 px-7 py-4 bg-undc-accent hover:bg-undc-accentHover text-slate-950 rounded-xl text-sm font-black shadow-lg transition-all transform hover:scale-[1.02] active:scale-[0.98]"
+                >
+                  <span>
+                    {isAdvancing
+                      ? 'Aperturando Etapa 5...'
+                      : yaEnEtapa5
+                      ? 'Ir a Etapa 5: Informe Final'
+                      : 'Habilitar y Avanzar a Etapa 5: Informe Final'}
+                  </span>
+                  <ArrowRight className="w-5 h-5 text-slate-950 font-bold" />
+                </button>
+              )}
             </div>
           </div>
         </div>

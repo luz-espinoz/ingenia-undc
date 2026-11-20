@@ -17,7 +17,8 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario, ConstanciaRepositorioData } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface BibliotecaCentralPublicacionPanelProps {
   expediente: ExpedienteTitulacion;
@@ -34,6 +35,8 @@ export const BibliotecaCentralPublicacionPanel: React.FC<BibliotecaCentralPublic
 }) => {
   const isBiblioteca = currentUser.rol === 'Biblioteca Central';
   const isUnidad = currentUser.rol === 'Unidad de Investigación';
+  const permisoDerivarBib = validarPermisoYPrecondicion('E7_DERIVAR_BIBLIOTECA', currentUser.rol, expediente);
+  const permisoPublicarRepo = validarPermisoYPrecondicion('E7_PUBLICAR_REPOSITORIO_BIBLIOTECA', currentUser.rol, expediente);
 
   const constanciaEmitida = !!expediente.constancia_repositorio_data;
   const yaSolicitado = !!expediente.solicitud_repositorio_data ||
@@ -67,17 +70,30 @@ export const BibliotecaCentralPublicacionPanel: React.FC<BibliotecaCentralPublic
 
   // Derivar a Biblioteca desde Unidad
   const handleDerivarABiblioteca = () => {
+    if (!permisoDerivarBib.permitido) {
+      alert(permisoDerivarBib.motivo);
+      return;
+    }
     setLoadingDerivacion(true);
     setTimeout(() => {
-      dbService.derivarABibliotecaCentral(expediente.id);
-      setLoadingDerivacion(false);
-      if (onSuccess) onSuccess();
+      try {
+        dbService.derivarABibliotecaCentral(expediente.id);
+        if (onSuccess) onSuccess();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setLoadingDerivacion(false);
+      }
     }, 600);
   };
 
   // Publicar y emitir constancia desde Biblioteca
   const handlePublicarYEmitirConstancia = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoPublicarRepo.permitido) {
+      alert(permisoPublicarRepo.motivo);
+      return;
+    }
     setLoading(true);
 
     const constancia: ConstanciaRepositorioData = {
@@ -173,8 +189,8 @@ export const BibliotecaCentralPublicacionPanel: React.FC<BibliotecaCentralPublic
                 <button
                   type="button"
                   onClick={handleDerivarABiblioteca}
-                  disabled={loadingDerivacion}
-                  className="px-3.5 py-1.5 bg-undc-primary hover:bg-undc-primary/90 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 shadow"
+                  disabled={loadingDerivacion || !permisoDerivarBib.permitido}
+                  className="px-3.5 py-1.5 bg-undc-primary hover:bg-undc-primary/90 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 shadow"
                 >
                   {loadingDerivacion ? (
                     <>
@@ -306,13 +322,26 @@ export const BibliotecaCentralPublicacionPanel: React.FC<BibliotecaCentralPublic
               </div>
             </div>
 
+            {!permisoPublicarRepo.permitido && (
+              <CandadoAccionAlert permiso={permisoPublicarRepo} />
+            )}
+
             {/* Botón de Publicación y Emisión */}
             <div className="flex justify-end pt-2">
               <button
                 type="submit"
-                disabled={loading || !(checkTitulo && checkPdfA && checkOrcid && checkHojaConformidad && checkLicencia)}
+                disabled={
+                  loading ||
+                  !permisoPublicarRepo.permitido ||
+                  !(checkTitulo && checkPdfA && checkOrcid && checkHojaConformidad && checkLicencia)
+                }
                 className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition-all shadow-md ${
-                  (checkTitulo && checkPdfA && checkOrcid && checkHojaConformidad && checkLicencia)
+                  permisoPublicarRepo.permitido &&
+                  checkTitulo &&
+                  checkPdfA &&
+                  checkOrcid &&
+                  checkHojaConformidad &&
+                  checkLicencia
                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-700/20'
                     : 'bg-slate-300 text-slate-500 cursor-not-allowed'
                 }`}

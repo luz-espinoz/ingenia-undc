@@ -64,10 +64,15 @@ export const ResolucionDecanatoFinfoPanel: React.FC<ResolucionDecanatoFinfoPanel
     };
 
     setTimeout(() => {
-      dbService.emitirResolucionAprobacionFinfo(feria.id, rdData);
-      dbService.notificarResolucionFinfoDGA(feria.id);
-      setLoadingResolucion(false);
-      onUpdate();
+      try {
+        dbService.emitirResolucionAprobacionFinfo(feria.id, rdData);
+        dbService.notificarResolucionFinfoDGA(feria.id);
+        onUpdate();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setLoadingResolucion(false);
+      }
     }, 700);
   };
 

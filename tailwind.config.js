@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: 'class',
   content: [
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
@@ -8,17 +9,20 @@ export default {
     extend: {
       colors: {
         undc: {
-          primary: '#0b3d91',      // Azul institucional primario
-          primaryDark: '#082d6b',
-          secondary: '#145da0',    // Azul secundario
-          accent: '#d4af37',       // Dorado acento
-          accentHover: '#c59f2d',
-          accentLight: '#fbf7ea',
-          bg: '#f4f6f9',           // Fondo claro
-          success: '#16a34a',      // Verde éxito
-          warning: '#ca8a04',      // Ámbar alerta
-          danger: '#dc2626',
-          sidebar: '#072b66',
+          primary: '#0B2545',      // Azul Institucional UNDC
+          primaryDark: '#071830',
+          secondary: '#1E3A8A',    // Azul Académico
+          emerald: '#047857',      // Verde Esmeralda Institucional
+          emeraldBright: '#10B981',
+          accent: '#D97706',       // Dorado Institucional
+          accentBright: '#F59E0B',
+          accentHover: '#B45309',
+          accentLight: '#FEF3C7',
+          bg: '#F8FAFC',           // Superficie neutra clara
+          success: '#047857',
+          warning: '#D97706',
+          danger: '#DC2626',
+          sidebar: '#0B2545',
         }
       },
       fontFamily: {
@@ -28,4 +32,3 @@ export default {
   },
   plugins: [],
 }
-

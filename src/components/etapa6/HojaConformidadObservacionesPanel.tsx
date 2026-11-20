@@ -10,8 +10,9 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { ExpedienteTitulacion, SustentacionesYCierre, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface HojaConformidadObservacionesPanelProps {
   expediente: ExpedienteTitulacion;
@@ -37,6 +38,9 @@ export const HojaConformidadObservacionesPanel: React.FC<HojaConformidadObservac
   const [showDocModal, setShowDocModal] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
 
+  const permisoFirmarHoja = validarPermisoYPrecondicion('E6_FIRMAR_HOJA_CONFORMIDAD', currentUser.rol, expediente, {
+    sust: sustentacion
+  });
   const yaFirmada =
     Boolean(expediente.hoja_conformidad_data?.firmada) ||
     Boolean(sustentacion?.hoja_conformidad_firmada) ||
@@ -50,15 +54,24 @@ export const HojaConformidadObservacionesPanel: React.FC<HojaConformidadObservac
 
   const handleFirmarHojaConformidad = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoFirmarHoja.permitido) {
+      alert(permisoFirmarHoja.motivo);
+      return;
+    }
     setIsSubmitting(true);
 
     setTimeout(() => {
-      dbService.firmarHojaConformidadJurados(expediente.id, comentarios);
-      setIsSubmitting(false);
-      setMensajeExito(
-        '¡Hoja de Conformidad de Levantamiento de Observaciones suscrita digitalmente por el Jurado Evaluador!'
-      );
-      onRefresh();
+      try {
+        dbService.firmarHojaConformidadJurados(expediente.id, comentarios);
+        setMensajeExito(
+          '¡Hoja de Conformidad de Levantamiento de Observaciones suscrita digitalmente por el Jurado Evaluador!'
+        );
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 600);
   };
 
@@ -146,6 +159,10 @@ export const HojaConformidadObservacionesPanel: React.FC<HojaConformidadObservac
             </div>
           )}
 
+          {!yaFirmada && !permisoFirmarHoja.permitido && (
+            <CandadoAccionAlert permiso={permisoFirmarHoja} />
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
             <button
               type="button"
@@ -159,8 +176,8 @@ export const HojaConformidadObservacionesPanel: React.FC<HojaConformidadObservac
             {!yaFirmada ? (
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                disabled={isSubmitting || !permisoFirmarHoja.permitido}
+                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <FileCheck className="w-4 h-4 text-undc-accent" />
                 <span>

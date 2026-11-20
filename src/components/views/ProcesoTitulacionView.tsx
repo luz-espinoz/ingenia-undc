@@ -19,6 +19,7 @@ import { Etapa4Workflow } from '../etapa4/Etapa4Workflow';
 import { Etapa5Workflow } from '../etapa5/Etapa5Workflow';
 import { Etapa6Workflow } from '../etapa6/Etapa6Workflow';
 import { Etapa7Workflow } from '../etapa7/Etapa7Workflow';
+import { GobernanzaSimilitudEticaPanel } from '../common/GobernanzaSimilitudEticaPanel';
 
 interface ProcesoTitulacionViewProps {
   etapaNumero: EtapaTitulacion;
@@ -36,6 +37,9 @@ export const ProcesoTitulacionView: React.FC<ProcesoTitulacionViewProps> = ({
   const infoEtapa = ETAPAS_TITULACION.find(e => e.numero === etapaNumero) || ETAPAS_TITULACION[0];
   const expedientes = dbService.getExpedientes();
   const expedientesEnEstaEtapa = expedientes.filter(e => e.etapa_actual === etapaNumero);
+
+  const activeId = localStorage.getItem('gedipi_active_exp_id');
+  const activeExp = expedientes.find(e => e.id === activeId) || expedientes[0];
 
   if (etapaNumero === 1) {
     return (
@@ -57,6 +61,7 @@ export const ProcesoTitulacionView: React.FC<ProcesoTitulacionViewProps> = ({
           onOpenSTDBandeja={onOpenSTDBandeja}
           onAdvanceToEtapa3={() => onSelectEtapa(3)}
         />
+        {activeExp && <GobernanzaSimilitudEticaPanel expediente={activeExp} currentUser={currentUser} />}
       </div>
     );
   }
@@ -69,6 +74,7 @@ export const ProcesoTitulacionView: React.FC<ProcesoTitulacionViewProps> = ({
           onOpenSTDBandeja={onOpenSTDBandeja}
           onAdvanceToEtapa4={() => onSelectEtapa(4)}
         />
+        {activeExp && <GobernanzaSimilitudEticaPanel expediente={activeExp} currentUser={currentUser} />}
       </div>
     );
   }
@@ -81,6 +87,7 @@ export const ProcesoTitulacionView: React.FC<ProcesoTitulacionViewProps> = ({
           onOpenSTDBandeja={onOpenSTDBandeja}
           onAdvanceToEtapa5={() => onSelectEtapa(5)}
         />
+        {activeExp && <GobernanzaSimilitudEticaPanel expediente={activeExp} currentUser={currentUser} />}
       </div>
     );
   }
@@ -93,6 +100,7 @@ export const ProcesoTitulacionView: React.FC<ProcesoTitulacionViewProps> = ({
           onOpenSTDBandeja={onOpenSTDBandeja}
           onAdvanceToEtapa6={() => onSelectEtapa(6)}
         />
+        {activeExp && <GobernanzaSimilitudEticaPanel expediente={activeExp} currentUser={currentUser} />}
       </div>
     );
   }
@@ -116,6 +124,7 @@ export const ProcesoTitulacionView: React.FC<ProcesoTitulacionViewProps> = ({
           currentUser={currentUser}
           onOpenSTDBandeja={onOpenSTDBandeja}
         />
+        {activeExp && <GobernanzaSimilitudEticaPanel expediente={activeExp} currentUser={currentUser} />}
       </div>
     );
   }

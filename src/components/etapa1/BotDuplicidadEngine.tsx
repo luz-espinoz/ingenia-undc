@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Sparkles,
   AlertTriangle,
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { dbService } from '../../services/db';
 import { TesisRepositorioReferencia } from '../../data/initialData';
+import { calcularSimilitudPropuesta } from '../../utils/similitud';
 
 interface BotDuplicidadEngineProps {
   titulo: string;
@@ -23,13 +24,24 @@ export const BotDuplicidadEngine: React.FC<BotDuplicidadEngineProps> = ({
   onSelectSampleTitle,
   onValidityChange
 }) => {
+  const [_analizando, setAnalizando] = useState(false);
+
+  // Cálculo puro memoizado sin efectos secundarios mediante utilidad compartida
   const result = useMemo(() => {
-    const res = dbService.verificarDuplicidadTitulo(titulo);
-    if (onValidityChange) {
-      onValidityChange(!res.esDuplicado && titulo.trim().length >= 10, res.similitud);
-    }
-    return res;
+    return calcularSimilitudPropuesta(titulo);
   }, [titulo]);
+
+  // Efecto controlado con limpieza de temporizador
+  useEffect(() => {
+    setAnalizando(true);
+    const timer = setTimeout(() => {
+      setAnalizando(false);
+      if (onValidityChange) {
+        onValidityChange(!result.esDuplicado && titulo.trim().length >= 10, result.similitud);
+      }
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [titulo, result.esDuplicado, result.similitud, onValidityChange]);
 
   const sampleDuplicate =
     'Diseño de un sistema experto para la detección de plagas foliares en el cultivo de uvas en el valle de Cañete';

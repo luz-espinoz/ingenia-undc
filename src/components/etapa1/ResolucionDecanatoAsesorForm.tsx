@@ -13,6 +13,7 @@ import {
 import { ExpedienteTitulacion, ResolucionDecanalData } from '../../types';
 import { dbService } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface ResolucionDecanatoAsesorFormProps {
   expediente: ExpedienteTitulacion;
@@ -35,14 +36,22 @@ export const ResolucionDecanatoAsesorForm: React.FC<ResolucionDecanatoAsesorForm
   const [feedback, setFeedback] = useState<string | null>(null);
   const [docModalOpen, setDocModalOpen] = useState(false);
 
+  const permisoEmitirRD = dbService.checkPermisoAccion('E1_EMITIR_RD_ASESOR', expediente);
+  const permisoNotificarEtapa2 = dbService.checkPermisoAccion('E1_NOTIFICAR_PASE_ETAPA2', expediente);
+
   const esEmitida =
     expediente.subactividad_etapa1 === 'RESOLUCION_EMITIDA' ||
-    expediente.subactividad_etapa1 === 'NOTIFICADO_ETAPA2';
+    expediente.subactividad_etapa1 === 'NOTIFICADO_ETAPA2' ||
+    Boolean(expediente.resolucion_asesor_nro);
 
   const esNotificada = expediente.subactividad_etapa1 === 'NOTIFICADO_ETAPA2' || expediente.etapa_actual >= 2;
 
   const handleEmitirRD = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoEmitirRD.permitido) {
+      alert(permisoEmitirRD.motivo);
+      return;
+    }
 
     const rdData: ResolucionDecanalData = {
       numero_resolucion: numeroRD,
@@ -59,14 +68,26 @@ export const ResolucionDecanatoAsesorForm: React.FC<ResolucionDecanatoAsesorForm
       qr_autenticacion: 'UNDC-FIA-RD-2026-VERIFY'
     };
 
-    dbService.emitirResolucionAsesor(expediente.id, rdData);
-    setFeedback(`Resolución Decanal ${numeroRD} firmada y emitida legalmente.`);
+    try {
+      dbService.emitirResolucionAsesor(expediente.id, rdData);
+      setFeedback(`Resolución Decanal ${numeroRD} firmada y emitida legalmente.`);
+    } catch (err: any) {
+      alert(err.message);
+    }
   };
 
   const handleNotificarMulticanal = () => {
-    dbService.notificarResolucionYPasarEtapa2(expediente.id);
-    setFeedback(`¡Resolución notificada con éxito al Tesista y al Asesor vía STD y Correo! El expediente avanzó a la Etapa 2.`);
-    if (onFinalizadoSuccess) onFinalizadoSuccess();
+    if (!permisoNotificarEtapa2.permitido) {
+      alert(permisoNotificarEtapa2.motivo);
+      return;
+    }
+    try {
+      dbService.notificarResolucionYPasarEtapa2(expediente.id);
+      setFeedback(`¡Resolución notificada con éxito al Tesista y al Asesor vía STD y Correo! El expediente avanzó a la Etapa 2.`);
+      if (onFinalizadoSuccess) onFinalizadoSuccess();
+    } catch (err: any) {
+      alert(err.message);
+    }
   };
 
   const previewData = {
@@ -153,6 +174,13 @@ export const ResolucionDecanatoAsesorForm: React.FC<ResolucionDecanatoAsesorForm
           />
         </div>
 
+        {!esEmitida && !permisoEmitirRD.permitido && (
+          <CandadoAccionAlert permiso={permisoEmitirRD} />
+        )}
+        {esEmitida && !esNotificada && !permisoNotificarEtapa2.permitido && (
+          <CandadoAccionAlert permiso={permisoNotificarEtapa2} />
+        )}
+
         {/* Action Controls */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t">
           <button
@@ -168,7 +196,8 @@ export const ResolucionDecanatoAsesorForm: React.FC<ResolucionDecanatoAsesorForm
             {!esEmitida ? (
               <button
                 type="submit"
-                className="px-5 py-2.5 bg-undc-primary hover:bg-undc-primaryDark text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-md transition-colors"
+                disabled={!permisoEmitirRD.permitido}
+                className="px-5 py-2.5 bg-undc-primary hover:bg-undc-primaryDark disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-md transition-colors"
               >
                 <Award className="w-4 h-4 text-undc-accent" />
                 <span>Firmar Digitalmente y Emitir RD</span>
@@ -176,8 +205,9 @@ export const ResolucionDecanatoAsesorForm: React.FC<ResolucionDecanatoAsesorForm
             ) : !esNotificada ? (
               <button
                 type="button"
+                disabled={!permisoNotificarEtapa2.permitido}
                 onClick={handleNotificarMulticanal}
-                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg transition-colors ring-2 ring-emerald-300 animate-pulse"
+                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg transition-colors ring-2 ring-emerald-300"
               >
                 <Mail className="w-4 h-4" />
                 <span>Notificar por STD + Correo y Pasar a Etapa 2</span>

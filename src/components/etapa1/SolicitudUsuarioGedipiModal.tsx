@@ -11,6 +11,7 @@ import {
   GraduationCap
 } from 'lucide-react';
 import { dbService } from '../../services/db';
+import { ESCUELAS_Y_PROGRAMAS_UNDC } from '../../data/undcCatalogos';
 
 interface SolicitudUsuarioGedipiModalProps {
   isOpen: boolean;
@@ -160,7 +161,7 @@ export const SolicitudUsuarioGedipiModal: React.FC<SolicitudUsuarioGedipiModalPr
 
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">
-                    Facultad:
+                    Facultad / Escuela de Posgrado:
                   </label>
                   <select
                     value={facultad}
@@ -169,20 +170,31 @@ export const SolicitudUsuarioGedipiModal: React.FC<SolicitudUsuarioGedipiModalPr
                   >
                     <option value="Facultad de Ingeniería">Facultad de Ingeniería</option>
                     <option value="Facultad de Ciencias Empresariales">Facultad de Ciencias Empresariales</option>
+                    <option value="Facultad de Ciencias Agrarias">Facultad de Ciencias Agrarias</option>
+                    <option value="Facultad de Derecho y Ciencia Política">Facultad de Derecho y Ciencia Política</option>
+                    <option value="Escuela de Posgrado UNDC">Escuela de Posgrado UNDC</option>
                   </select>
                 </div>
 
                 <div className="sm:col-span-2">
                   <label className="block font-bold text-slate-700 mb-1">
-                    Escuela Profesional:
+                    Escuela Profesional / Programa (6 Escuelas + Posgrado):
                   </label>
-                  <input
-                    type="text"
-                    required
+                  <select
                     value={escuela}
-                    onChange={e => setEscuela(e.target.value)}
-                    className="w-full p-2.5 border border-slate-300 rounded-lg"
-                  />
+                    onChange={e => {
+                      const sel = ESCUELAS_Y_PROGRAMAS_UNDC.find(p => p.nombre === e.target.value);
+                      setEscuela(e.target.value);
+                      if (sel) setFacultad(sel.facultad);
+                    }}
+                    className="w-full p-2.5 border border-slate-300 rounded-lg bg-white"
+                  >
+                    {ESCUELAS_Y_PROGRAMAS_UNDC.map(ep => (
+                      <option key={ep.id} value={ep.nombre}>
+                        {ep.nombre} ({ep.nivel})
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="sm:col-span-2">

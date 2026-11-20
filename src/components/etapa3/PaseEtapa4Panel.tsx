@@ -10,7 +10,8 @@ import {
   BookOpen
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface PaseEtapa4PanelProps {
   expediente: ExpedienteTitulacion;
@@ -28,6 +29,7 @@ export const PaseEtapa4Panel: React.FC<PaseEtapa4PanelProps> = ({
   const [isRegistrando, setIsRegistrando] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
 
+  const permisoPasarEtapa4 = validarPermisoYPrecondicion('E3_PASAR_ETAPA4', currentUser.rol, expediente);
   const yaEnEtapa4 = expediente.etapa_actual >= 4;
 
   const resolucionAprob = expediente.resolucion_aprobacion_proyecto_data || {
@@ -36,14 +38,23 @@ export const PaseEtapa4Panel: React.FC<PaseEtapa4PanelProps> = ({
   };
 
   const handleOficializarPaseEtapa4 = () => {
+    if (!permisoPasarEtapa4.permitido) {
+      alert(permisoPasarEtapa4.motivo);
+      return;
+    }
     setIsRegistrando(true);
     setTimeout(() => {
-      dbService.oficializarAprobacionProyectoYPasarEtapa4(expediente.id);
-      setIsRegistrando(false);
-      setMensajeExito(
-        '¡Aprobación asentada con éxito! El expediente ha culminado la Etapa 3 y avanzó a la Etapa 4: Ejecución e Informes Parciales 90 días.'
-      );
-      onRefresh();
+      try {
+        dbService.oficializarAprobacionProyectoYPasarEtapa4(expediente.id);
+        setMensajeExito(
+          '¡Aprobación asentada con éxito! El expediente ha culminado la Etapa 3 y avanzó a la Etapa 4: Ejecución e Informes Parciales 90 días.'
+        );
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsRegistrando(false);
+      }
     }, 700);
   };
 
@@ -159,6 +170,10 @@ export const PaseEtapa4Panel: React.FC<PaseEtapa4PanelProps> = ({
           </div>
         )}
 
+        {!yaEnEtapa4 && !permisoPasarEtapa4.permitido && (
+          <CandadoAccionAlert permiso={permisoPasarEtapa4} />
+        )}
+
         {/* Acciones */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-200">
           <p className="text-xs text-slate-500">
@@ -169,8 +184,8 @@ export const PaseEtapa4Panel: React.FC<PaseEtapa4PanelProps> = ({
             <button
               type="button"
               onClick={handleOficializarPaseEtapa4}
-              disabled={isRegistrando}
-              className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+              disabled={isRegistrando || !permisoPasarEtapa4.permitido}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <CheckCircle className="w-4 h-4 text-undc-accent" />
               <span>

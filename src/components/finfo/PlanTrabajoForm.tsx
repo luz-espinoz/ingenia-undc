@@ -91,18 +91,28 @@ export const PlanTrabajoForm: React.FC<PlanTrabajoFormProps> = ({
     };
 
     setTimeout(() => {
-      dbService.elaborarPlanTrabajoFinfo(feria.id, planData);
-      setLoadingGuardar(false);
-      onUpdate();
+      try {
+        dbService.elaborarPlanTrabajoFinfo(feria.id, planData);
+        onUpdate();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setLoadingGuardar(false);
+      }
     }, 600);
   };
 
   const handleDerivarDecanato = () => {
     setLoadingDerivar(true);
     setTimeout(() => {
-      dbService.derivarPlanFinfoADecanato(feria.id);
-      setLoadingDerivar(false);
-      onUpdate();
+      try {
+        dbService.derivarPlanFinfoADecanato(feria.id);
+        onUpdate();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setLoadingDerivar(false);
+      }
     }, 600);
   };
 

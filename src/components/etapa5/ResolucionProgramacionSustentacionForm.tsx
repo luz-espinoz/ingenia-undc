@@ -13,8 +13,9 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { ExpedienteTitulacion, SustentacionesYCierre, Usuario, ResolucionDecanalData } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface ResolucionProgramacionSustentacionFormProps {
   expediente: ExpedienteTitulacion;
@@ -51,8 +52,16 @@ export const ResolucionProgramacionSustentacionForm: React.FC<ResolucionPrograma
   const [showDocModal, setShowDocModal] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
 
+  const permisoEmitirRDSust = validarPermisoYPrecondicion('E5_EMITIR_RD_SUSTENTACION', currentUser.rol, expediente, {
+    sust: sustentacion
+  });
+  const permisoPasarEtapa6 = validarPermisoYPrecondicion('E5_NOTIFICAR_PASE_ETAPA6', currentUser.rol, expediente, {
+    sust: sustentacion
+  });
+
   const yaEmitida =
     Boolean(expediente.resolucion_sustentacion_data) ||
+    Boolean(expediente.resolucion_sustentacion_nro) ||
     Boolean(sustentacion?.resolucion_sustentacion) ||
     expediente.etapa_actual >= 6;
 
@@ -64,6 +73,10 @@ export const ResolucionProgramacionSustentacionForm: React.FC<ResolucionPrograma
 
   const handleEmitirResolucion = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoEmitirRDSust.permitido) {
+      alert(permisoEmitirRDSust.motivo);
+      return;
+    }
     setIsSubmitting(true);
 
     const resolucionData: ResolucionDecanalData = {
@@ -87,18 +100,31 @@ export const ResolucionProgramacionSustentacionForm: React.FC<ResolucionPrograma
     };
 
     setTimeout(() => {
-      dbService.emitirResolucionSustentacionDecanato(expediente.id, resolucionData);
-      setIsSubmitting(false);
-      setMensajeExito(
-        `¡Resolución Decanal ${numeroResolucion} emitida y firmada digitalmente con éxito!`
-      );
-      onRefresh();
+      try {
+        dbService.emitirResolucionSustentacionDecanato(expediente.id, resolucionData);
+        setMensajeExito(
+          `¡Resolución Decanal ${numeroResolucion} emitida y firmada digitalmente con éxito!`
+        );
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 600);
   };
 
   const handleNotificarCitacionYPasarEtapa6 = () => {
-    dbService.notificarCitacionProtocolarYPasarEtapa6(expediente.id);
-    onAdvanceToEtapa6();
+    if (!permisoPasarEtapa6.permitido) {
+      alert(permisoPasarEtapa6.motivo);
+      return;
+    }
+    try {
+      dbService.notificarCitacionProtocolarYPasarEtapa6(expediente.id);
+      onAdvanceToEtapa6();
+    } catch (err: any) {
+      alert(err.message);
+    }
   };
 
   return (
@@ -190,6 +216,13 @@ export const ResolucionProgramacionSustentacionForm: React.FC<ResolucionPrograma
             </div>
           )}
 
+          {!yaEmitida && !permisoEmitirRDSust.permitido && (
+            <CandadoAccionAlert permiso={permisoEmitirRDSust} />
+          )}
+          {yaEmitida && expediente.etapa_actual < 6 && !permisoPasarEtapa6.permitido && (
+            <CandadoAccionAlert permiso={permisoPasarEtapa6} />
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
             <button
               type="button"
@@ -203,8 +236,8 @@ export const ResolucionProgramacionSustentacionForm: React.FC<ResolucionPrograma
             {!yaEmitida ? (
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                disabled={isSubmitting || !permisoEmitirRDSust.permitido}
+                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <FileCheck className="w-4 h-4 text-undc-accent" />
                 <span>
@@ -216,8 +249,9 @@ export const ResolucionProgramacionSustentacionForm: React.FC<ResolucionPrograma
             ) : (
               <button
                 type="button"
+                disabled={expediente.etapa_actual < 6 && !permisoPasarEtapa6.permitido}
                 onClick={handleNotificarCitacionYPasarEtapa6}
-                className="flex items-center gap-2 px-6 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shadow transition-all"
+                className="flex items-center gap-2 px-6 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow transition-all"
               >
                 <span>Notificar Cédulas de Citación y Pasar a Etapa 6 (Sustentación)</span>
                 <ArrowRight className="w-4 h-4 text-undc-accent" />

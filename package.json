@@ -7,6 +7,11 @@
     "dev": "vite",
     "dev:frontend": "vite",
     "start": "vite",
+    "backend:install": "npm --prefix backend install",
+    "backend:dev": "npm --prefix backend run dev",
+    "backend:build": "npm --prefix backend run build",
+    "backend:verify": "npm --prefix backend run verify-db",
+    "dev:full": "node -e \"const { spawn } = require('child_process'); spawn('npm', ['run', 'dev'], { stdio: 'inherit', shell: true }); spawn('npm', ['--prefix', 'backend', 'run', 'dev'], { stdio: 'inherit', shell: true });\"",
     "test": "node tests/run-tests.js",
     "build": "tsc && vite build",
     "preview": "vite preview"

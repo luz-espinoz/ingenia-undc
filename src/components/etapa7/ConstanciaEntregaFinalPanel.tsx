@@ -14,10 +14,12 @@ import {
   ChevronDown,
   ChevronUp,
   FolderCheck,
-  FileText
+  FileText,
+  Lock
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario, ConstanciaEntregaFinalData } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion, ANEXO9_DEPENDENCIA_ROLES } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface ConstanciaEntregaFinalPanelProps {
   expediente: ExpedienteTitulacion;
@@ -40,9 +42,36 @@ export const ConstanciaEntregaFinalPanel: React.FC<ConstanciaEntregaFinalPanelPr
   );
   const [loading, setLoading] = useState(false);
   const [dossierAbierto, setDossierAbierto] = useState(true);
+  const [anexo9State, setAnexo9State] = useState(() => dbService.getAnexo9NoAdeudo(expediente.id));
+
+  const sellosAnexo9 = anexo9State.sellos || [];
+  const totalSellosValidados = sellosAnexo9.filter(s => s.validado).length;
+  const anexo9Completo = totalSellosValidados === 6;
+  const permisoEmitirFinal = validarPermisoYPrecondicion('E7_EMITIR_CONSTANCIA_FINAL', currentUser.rol, expediente);
+
+  const handleToggleSelloAnexo9 = (depId: any, currentVal: boolean) => {
+    const permisoSello = validarPermisoYPrecondicion('E7_FIRMAR_ANEXO9_DEPENDENCIA', currentUser.rol, expediente, {
+      dependenciaId: depId
+    });
+    if (!permisoSello.permitido) {
+      alert(permisoSello.motivo);
+      return;
+    }
+    try {
+      const updated = dbService.actualizarFirmaDependenciaAnexo9(expediente.id, depId, !currentVal);
+      setAnexo9State(updated);
+      if (onSuccess) onSuccess();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
 
   // Emitir Constancia de Entrega Final y Concluir Expediente
   const handleEmitirConstanciaFinal = () => {
+    if (!permisoEmitirFinal.permitido) {
+      alert(permisoEmitirFinal.motivo);
+      return;
+    }
     setLoading(true);
 
     const constancia: ConstanciaEntregaFinalData = {
@@ -61,7 +90,8 @@ export const ConstanciaEntregaFinalPanel: React.FC<ConstanciaEntregaFinalPanelPr
       directora_unidad_nombre: 'Dra. Elizabeth Ramos Huamán',
       resolucion_expediente_concluido: 'RD-N°-0580-2026-UNDC/FIA',
       qr_validacion: `QR-UNDC-CEIF-2026-${expediente.id}`,
-      codigo_barras: `UNDC-CEIF-${Date.now().toString().slice(-8)}`
+      codigo_barras: `UNDC-CEIF-${Date.now().toString().slice(-8)}`,
+      anexo9_no_adeudo: anexo9State
     };
 
     setTimeout(() => {
@@ -110,6 +140,79 @@ export const ConstanciaEntregaFinalPanel: React.FC<ConstanciaEntregaFinalPanelPr
         )}
       </div>
 
+      {/* Semáforo Digital de 6 Firmas para el Anexo 9 — Constancia Institucional de No Adeudo */}
+      <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div>
+            <span className="text-[10px] font-black uppercase tracking-wider text-undc-primary bg-blue-100 px-2.5 py-0.5 rounded-full">
+              ANEXO 9 REGLAMENTARIO • SEMÁFORO DIGITAL DE 6 FIRMAS
+            </span>
+            <h4 className="text-sm font-bold text-slate-900 mt-1 flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              Constancia Institucional de No Adeudo (6 Dependencias UNDC)
+            </h4>
+          </div>
+          <div className="flex items-center gap-2">
+            <span
+              className={`px-3 py-1 rounded-full text-xs font-black ${
+                anexo9Completo
+                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                  : 'bg-amber-100 text-amber-800 border border-amber-300'
+              }`}
+            >
+              {totalSellosValidados} / 6 Sellos Digitales Validados
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+          {sellosAnexo9.map(sello => {
+            const permisoDep = validarPermisoYPrecondicion(
+              'E7_FIRMAR_ANEXO9_DEPENDENCIA',
+              currentUser.rol,
+              expediente,
+              { dependenciaId: sello.dependencia_id }
+            );
+            const rolesPermitidos = ANEXO9_DEPENDENCIA_ROLES[sello.dependencia_id]?.join(' / ') || 'Área';
+
+            return (
+              <button
+                type="button"
+                key={sello.dependencia_id}
+                disabled={!permisoDep.permitido}
+                title={permisoDep.permitido ? 'Clic para firmar/validar conformidad de tu área' : `Solo autorizado para: ${rolesPermitidos}`}
+                onClick={() => handleToggleSelloAnexo9(sello.dependencia_id, sello.validado)}
+                className={`p-3 rounded-xl border text-left transition-all flex flex-col justify-between ${
+                  !permisoDep.permitido
+                    ? 'cursor-not-allowed opacity-80 ' + (sello.validado ? 'bg-white border-emerald-200' : 'bg-slate-100 border-slate-200')
+                    : sello.validado
+                    ? 'cursor-pointer bg-white border-emerald-400 shadow-xs hover:ring-2 hover:ring-emerald-300'
+                    : 'cursor-pointer bg-amber-50/70 border-amber-400 hover:bg-amber-100/60'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2 w-full">
+                  <span className="font-bold text-slate-900 leading-snug">{sello.nombre_dependencia}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase shrink-0 inline-flex items-center gap-1 ${
+                      sello.validado ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white'
+                    }`}
+                  >
+                    {!permisoDep.permitido && <Lock className="w-2.5 h-2.5" />}
+                    {sello.validado ? '✓ SELLADO' : 'PENDIENTE'}
+                  </span>
+                </div>
+                <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-500 w-full gap-2">
+                  <span className="truncate">{sello.responsable}</span>
+                  <span className="font-mono text-[9px] text-emerald-700 font-bold shrink-0">
+                    {sello.sello_digital || `Solo ${rolesPermitidos}`}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Si aún no se emitió la Constancia de Entrega Final */}
       {!constanciaEntregaEmitida && (
         <div className="p-5 rounded-2xl border-2 border-dashed border-undc-accent/80 bg-gradient-to-r from-amber-50/50 via-white to-blue-50/30 space-y-4">
@@ -136,9 +239,9 @@ export const ConstanciaEntregaFinalPanel: React.FC<ConstanciaEntregaFinalPanelPr
               <button
                 type="button"
                 onClick={handleEmitirConstanciaFinal}
-                disabled={loading || !constanciaRepoEmitida}
+                disabled={loading || !constanciaRepoEmitida || !anexo9Completo || !permisoEmitirFinal.permitido}
                 className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition-all shadow-md ${
-                  constanciaRepoEmitida
+                  constanciaRepoEmitida && anexo9Completo && permisoEmitirFinal.permitido
                     ? 'bg-undc-primary hover:bg-undc-primary/90 text-white shadow-blue-900/20'
                     : 'bg-slate-300 text-slate-500 cursor-not-allowed'
                 }`}
@@ -157,6 +260,10 @@ export const ConstanciaEntregaFinalPanel: React.FC<ConstanciaEntregaFinalPanelPr
               </button>
             </div>
           </div>
+
+          {!permisoEmitirFinal.permitido && (
+            <CandadoAccionAlert permiso={permisoEmitirFinal} />
+          )}
 
           {!constanciaRepoEmitida && (
             <p className="text-[11px] text-amber-800 bg-amber-100/70 p-2.5 rounded-lg border border-amber-200">
@@ -193,19 +300,29 @@ export const ConstanciaEntregaFinalPanel: React.FC<ConstanciaEntregaFinalPanelPr
               <div className="flex flex-col sm:flex-row gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => onOpenDocumentModal('CONSTANCIA_ENTREGA_FINAL', expediente.constancia_entrega_final_data)}
+                  onClick={() =>
+                    onOpenDocumentModal('CONSTANCIA_ENTREGA_FINAL', {
+                      ...expediente.constancia_entrega_final_data,
+                      anexo9_no_adeudo: anexo9State
+                    })
+                  }
                   className="px-4 py-2 bg-undc-accent hover:bg-undc-accentHover text-slate-950 rounded-xl text-xs font-black transition-all shadow-md flex items-center justify-center gap-1.5"
                 >
                   <Eye className="w-4 h-4" />
-                  <span>Ver Constancia Oficial</span>
+                  <span>Ver Constancia Oficial + Anexo 9</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => alert(`Descargando copia certificada en PDF: ${expediente.constancia_entrega_final_data?.numero_constancia}.pdf`)}
+                  onClick={() =>
+                    onOpenDocumentModal('CONSTANCIA_ENTREGA_FINAL', {
+                      ...expediente.constancia_entrega_final_data,
+                      anexo9_no_adeudo: anexo9State
+                    })
+                  }
                   className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-all border border-white/20 flex items-center justify-center gap-1.5"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Descargar PDF</span>
+                  <span>Imprimir / Descargar PDF</span>
                 </button>
               </div>
             </div>

@@ -10,7 +10,8 @@ import {
   Award
 } from 'lucide-react';
 import { ExpedienteTitulacion, SustentacionesYCierre, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface PaseEtapa7RepositorioPanelProps {
   expediente: ExpedienteTitulacion;
@@ -30,19 +31,31 @@ export const PaseEtapa7RepositorioPanel: React.FC<PaseEtapa7RepositorioPanelProp
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
 
+  const permisoPasarEtapa7 = validarPermisoYPrecondicion('E6_PASAR_ETAPA7', currentUser.rol, expediente, {
+    sust: sustentacion
+  });
   const yaEnEtapa7 = expediente.etapa_actual >= 7;
 
   const actaInfo = expediente.acta_sustentacion_data || sustentacion?.acta_sustentacion_data;
 
   const handleFormalizarPase = () => {
+    if (!permisoPasarEtapa7.permitido) {
+      alert(permisoPasarEtapa7.motivo);
+      return;
+    }
     setIsSubmitting(true);
     setTimeout(() => {
-      dbService.formalizarPaseEtapa7Repositorio(expediente.id);
-      setIsSubmitting(false);
-      setMensajeExito(
-        '¡Expediente derivado formalmente a la Dirección de Biblioteca Central! La Etapa 6 ha culminado al 100% y se aperturó la Etapa 7: Repositorio y Cierre.'
-      );
-      onRefresh();
+      try {
+        dbService.formalizarPaseEtapa7Repositorio(expediente.id);
+        setMensajeExito(
+          '¡Expediente derivado formalmente a la Dirección de Biblioteca Central! La Etapa 6 ha culminado al 100% y se aperturó la Etapa 7: Repositorio y Cierre.'
+        );
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 600);
   };
 
@@ -134,6 +147,10 @@ export const PaseEtapa7RepositorioPanel: React.FC<PaseEtapa7RepositorioPanelProp
           </div>
         )}
 
+        {!yaEnEtapa7 && !permisoPasarEtapa7.permitido && (
+          <CandadoAccionAlert permiso={permisoPasarEtapa7} />
+        )}
+
         {/* Acciones */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-200">
           <p className="text-xs text-slate-500">
@@ -144,8 +161,8 @@ export const PaseEtapa7RepositorioPanel: React.FC<PaseEtapa7RepositorioPanelProp
             <button
               type="button"
               onClick={handleFormalizarPase}
-              disabled={isSubmitting}
-              className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+              disabled={isSubmitting || !permisoPasarEtapa7.permitido}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Send className="w-4 h-4 text-undc-accent" />
               <span>

@@ -77,18 +77,28 @@ export const TdrRequerimientoForm: React.FC<TdrRequerimientoFormProps> = ({
     };
 
     setTimeout(() => {
-      dbService.elaborarTdrFinfo(feria.id, tdrData);
-      setLoadingFormular(false);
-      onUpdate();
+      try {
+        dbService.elaborarTdrFinfo(feria.id, tdrData);
+        onUpdate();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setLoadingFormular(false);
+      }
     }, 600);
   };
 
   const handleAprobarDGA = () => {
     setLoadingAprobarDGA(true);
     setTimeout(() => {
-      dbService.remitirTdrFinfoADGA(feria.id);
-      setLoadingAprobarDGA(false);
-      onUpdate();
+      try {
+        dbService.remitirTdrFinfoADGA(feria.id);
+        onUpdate();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setLoadingAprobarDGA(false);
+      }
     }, 600);
   };
 

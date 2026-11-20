@@ -11,8 +11,9 @@ import {
   Building2
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface SolicitudJuradoSTDFormProps {
   expediente: ExpedienteTitulacion;
@@ -34,6 +35,7 @@ export const SolicitudJuradoSTDForm: React.FC<SolicitudJuradoSTDFormProps> = ({
   const [showFUTModal, setShowFUTModal] = useState(false);
   const [enviadoExitoso, setEnviadoExitoso] = useState(false);
 
+  const permisoSolicitarJurado = validarPermisoYPrecondicion('E2_SOLICITAR_JURADO_STD', currentUser.rol, expediente);
   const yaEnviado =
     expediente.subactividad_etapa2 === 'DERIVACION_COMITE' ||
     expediente.subactividad_etapa2 === 'SESION_COMITE_TERNA' ||
@@ -42,13 +44,22 @@ export const SolicitudJuradoSTDForm: React.FC<SolicitudJuradoSTDFormProps> = ({
 
   const handleEnviarSolicitudSTD = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoSolicitarJurado.permitido) {
+      alert(permisoSolicitarJurado.motivo);
+      return;
+    }
     setIsSubmitting(true);
 
     setTimeout(() => {
-      dbService.solicitarJuradoMesaPartesSTD(expediente.id, petitorio);
-      setIsSubmitting(false);
-      setEnviadoExitoso(true);
-      onRefresh();
+      try {
+        dbService.solicitarJuradoMesaPartesSTD(expediente.id, petitorio);
+        setEnviadoExitoso(true);
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 700);
   };
 
@@ -173,12 +184,16 @@ export const SolicitudJuradoSTDForm: React.FC<SolicitudJuradoSTDFormProps> = ({
               </div>
             )}
 
+            {!yaEnviado && !permisoSolicitarJurado.permitido && (
+              <CandadoAccionAlert permiso={permisoSolicitarJurado} />
+            )}
+
             {!yaEnviado && (
               <div className="flex justify-end pt-2">
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                  disabled={isSubmitting || !permisoSolicitarJurado.permitido}
+                  className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Send className="w-4 h-4 text-undc-accent" />
                   <span>

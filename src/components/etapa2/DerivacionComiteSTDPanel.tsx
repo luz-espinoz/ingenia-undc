@@ -11,7 +11,8 @@ import {
   Award
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface DerivacionComiteSTDPanelProps {
   expediente: ExpedienteTitulacion;
@@ -32,22 +33,45 @@ export const DerivacionComiteSTDPanel: React.FC<DerivacionComiteSTDPanelProps> =
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
 
+  const permisoSimilitud = validarPermisoYPrecondicion('E2_VALIDAR_SIMILITUD_UI', currentUser.rol, expediente);
+  const permisoDerivarComite = validarPermisoYPrecondicion('E2_DERIVAR_COMITE', currentUser.rol, expediente);
+
+  const yaValidadaSimilitud = Boolean(expediente.similitud_validada_ui);
   const yaDerivado =
     expediente.subactividad_etapa2 === 'SESION_COMITE_TERNA' ||
     expediente.subactividad_etapa2 === 'RESOLUCION_DECANATO_JURADOS' ||
     expediente.subactividad_etapa2 === 'NOTIFICACION_JURADOS_ETAPA3';
 
+  const handleValidarSimilitudUI = () => {
+    try {
+      dbService.validarSimilitudEtapa2UI(expediente.id);
+      setMensajeExito('Conformidad de Similitud Turnitin (<= 20%) validada por la Unidad de Investigación.');
+      onRefresh();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
   const handleDerivar = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoDerivarComite.permitido) {
+      alert(permisoDerivarComite.motivo);
+      return;
+    }
     setIsSubmitting(true);
 
     setTimeout(() => {
-      dbService.derivarComiteInvestigacionSTD(expediente.id, proveido);
-      setIsSubmitting(false);
-      setMensajeExito(
-        '¡Expediente derivado exitosamente al Comité de Investigación vía STD! Se ha generado la notificación oficial.'
-      );
-      onRefresh();
+      try {
+        dbService.derivarComiteInvestigacionSTD(expediente.id, proveido);
+        setMensajeExito(
+          '¡Expediente derivado exitosamente al Comité de Investigación vía STD! Se ha generado la notificación oficial.'
+        );
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 600);
   };
 
@@ -136,6 +160,38 @@ export const DerivacionComiteSTDPanel: React.FC<DerivacionComiteSTDPanelProps> =
             <span className="text-[11px] text-undc-primary font-bold">Sesión Ordinaria de Jurados</span>
           </div>
 
+          {/* Filtro de Similitud Unidad de Investigación (RCO 503-2025 <= 20%) */}
+          <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs space-y-0.5">
+              <span className="font-black text-indigo-900 uppercase flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                Validación Turnitin / Similitud por Unidad de Investigación (&le; 20%)
+              </span>
+              <p className="text-indigo-800">
+                Similitud actual: <strong>{expediente.validacion_bot_duplicidad?.similitud_porcentaje ?? 0}%</strong>{' '}
+                • Estado: <strong>{yaValidadaSimilitud ? 'VALIDADO POR UNIDAD' : 'Pendiente validación UI'}</strong>
+              </p>
+            </div>
+            {!yaValidadaSimilitud ? (
+              <button
+                type="button"
+                disabled={!permisoSimilitud.permitido}
+                onClick={handleValidarSimilitudUI}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs shadow transition-all"
+              >
+                Validar Similitud (&le; 20%)
+              </button>
+            ) : (
+              <span className="px-3 py-1 bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold">
+                ✓ Similitud Conforme
+              </span>
+            )}
+          </div>
+
+          {!yaDerivado && !permisoDerivarComite.permitido && (
+            <CandadoAccionAlert permiso={permisoDerivarComite} />
+          )}
+
           {mensajeExito && (
             <div className="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-xl text-xs flex items-center gap-2">
               <CheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
@@ -147,8 +203,8 @@ export const DerivacionComiteSTDPanel: React.FC<DerivacionComiteSTDPanelProps> =
             <div className="flex justify-end pt-2">
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                disabled={isSubmitting || !permisoDerivarComite.permitido}
+                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Send className="w-4 h-4 text-undc-accent" />
                 <span>

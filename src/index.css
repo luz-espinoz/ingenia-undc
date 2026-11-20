@@ -4,8 +4,41 @@
 
 @layer base {
   body {
-    @apply bg-[#f4f6f9] text-slate-800 antialiased font-sans;
+    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased font-sans transition-colors duration-200;
   }
+}
+
+/* Modo Oscuro Institucional: Adaptación limpia de tarjetas y tablas sin afectar hojas oficiales imprimibles */
+html.dark main .bg-white:not(.printable-document-container):not(.printable-document-container *):not(.force-light-surface) {
+  background-color: #0f172a; /* slate-900 */
+  color: #f1f5f9;
+}
+
+html.dark main .bg-slate-50:not(.printable-document-container):not(.printable-document-container *) {
+  background-color: #1e293b; /* slate-800 */
+}
+
+html.dark main .border-slate-200:not(.printable-document-container):not(.printable-document-container *),
+html.dark main .border-slate-100:not(.printable-document-container):not(.printable-document-container *) {
+  border-color: #1e293b; /* slate-800 */
+}
+
+html.dark main .text-slate-900:not(.printable-document-container):not(.printable-document-container *),
+html.dark main .text-slate-800:not(.printable-document-container):not(.printable-document-container *) {
+  color: #f1f5f9;
+}
+
+html.dark main .text-slate-700:not(.printable-document-container):not(.printable-document-container *),
+html.dark main .text-slate-600:not(.printable-document-container):not(.printable-document-container *) {
+  color: #cbd5e1;
+}
+
+html.dark main input:not(.printable-document-container *),
+html.dark main select:not(.printable-document-container *),
+html.dark main textarea:not(.printable-document-container *) {
+  background-color: #0f172a;
+  color: #f8fafc;
+  border-color: #334155;
 }
 
 /* Custom Scrollbar */
@@ -19,12 +52,19 @@
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(11, 61, 145, 0.2);
+  background: rgba(11, 37, 69, 0.25);
   border-radius: 9999px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(11, 61, 145, 0.4);
+  background: rgba(11, 37, 69, 0.45);
+}
+
+/* Regla Crítica: Los documentos oficiales dentro del visor SIEMPRE mantienen papel blanco y tinta oscura */
+.printable-document-container {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  color-scheme: light;
 }
 
 /* Reglas oficiales de impresión institucional para documentos UNDC */
@@ -70,6 +110,7 @@
     max-width: 100% !important;
     min-height: auto !important;
     background: #ffffff !important;
+    color: #0f172a !important;
   }
 
   .print-avoid-break {
@@ -77,4 +118,3 @@
     break-inside: avoid;
   }
 }
-

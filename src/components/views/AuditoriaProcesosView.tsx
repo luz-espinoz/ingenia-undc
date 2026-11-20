@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ShieldCheck,
   Download,
@@ -17,11 +17,13 @@ import {
   DollarSign,
   Truck,
   Search,
-  Filter
+  Filter,
+  Database
 } from 'lucide-react';
 import { Usuario, ExpedienteTitulacion, FeriaFinfoLogistica } from '../../types';
 import { dbService } from '../../services/db';
 import { DocumentViewerModal, TipoDocumentoOficial } from '../common/DocumentViewerModal';
+import { BottleneckBarChartSVG, DashboardKpiGrid } from '../common/AnalyticsCharts';
 
 interface AuditoriaProcesosViewProps {
   currentUser: Usuario;
@@ -48,9 +50,81 @@ export const AuditoriaProcesosView: React.FC<AuditoriaProcesosViewProps> = ({
   currentUser,
   onRefreshData
 }) => {
-  const [activeTab, setActiveTab] = useState<'PROCESO_1' | 'PROCESO_2' | 'TODOS'>('TODOS');
+  const [activeTab, setActiveTab] = useState<'PROCESO_1' | 'PROCESO_2' | 'TODOS' | 'BITACORA_OTI'>('TODOS');
   const [searchTerm, setSearchTerm] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Bitácora Forense OTI (PostgreSQL bitacora_auditoria_oti)
+  const [otiLogs, setOtiLogs] = useState<any[]>([]);
+  const [otiLoading, setOtiLoading] = useState(false);
+  const [otiFiltroUsuario, setOtiFiltroUsuario] = useState('');
+  const [otiFiltroRol, setOtiFiltroRol] = useState('');
+  const [otiFiltroEntidad, setOtiFiltroEntidad] = useState('');
+  const [otiFiltroFecha, setOtiFiltroFecha] = useState('');
+
+  useEffect(() => {
+    if (activeTab !== 'BITACORA_OTI') return;
+    setOtiLoading(true);
+    fetch('http://localhost:4000/api/auditoria-oti')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data?.ok && Array.isArray(data.eventos)) {
+          setOtiLogs(data.eventos);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setOtiLoading(false));
+  }, [activeTab]);
+
+  const otiLogsFiltrados = useMemo(() => {
+    return otiLogs.filter(ev => {
+      if (otiFiltroUsuario && !String(ev.usuario_id || '').toLowerCase().includes(otiFiltroUsuario.toLowerCase())) {
+        return false;
+      }
+      if (otiFiltroRol && !String(ev.rol_activo || '').toLowerCase().includes(otiFiltroRol.toLowerCase())) {
+        return false;
+      }
+      if (otiFiltroEntidad && !String(ev.entidad_afectada || '').toLowerCase().includes(otiFiltroEntidad.toLowerCase())) {
+        return false;
+      }
+      if (otiFiltroFecha && !String(ev.fecha_evento || '').startsWith(otiFiltroFecha)) {
+        return false;
+      }
+      return true;
+    });
+  }, [otiLogs, otiFiltroUsuario, otiFiltroRol, otiFiltroEntidad, otiFiltroFecha]);
+
+  const handleExportOtiJSON = () => {
+    const blob = new Blob([JSON.stringify(otiLogsFiltrados, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Bitacora_Forense_OTI_${new Date().toISOString().substring(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportOtiCSV = () => {
+    const headers = ['ID', 'FECHA_EVENTO', 'USUARIO_ID', 'ROL_ACTIVO', 'ACCION', 'ENTIDAD', 'REGISTRO_ID', 'HASH_SHA256'];
+    const rows = otiLogsFiltrados.map(ev => [
+      ev.id,
+      ev.fecha_evento,
+      ev.usuario_id || 'sistema',
+      `"${String(ev.rol_activo || '').replace(/"/g, '""')}"`,
+      ev.accion,
+      ev.entidad_afectada,
+      ev.registro_id || '',
+      ev.hash_integridad || ''
+    ]);
+    const csv = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Bitacora_Forense_OTI_${new Date().toISOString().substring(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   // Document Viewer Modal State
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -595,6 +669,25 @@ export const AuditoriaProcesosView: React.FC<AuditoriaProcesosViewProps> = ({
         </div>
       )}
 
+      {/* Gráfico Analítico de Cuellos de Botella en las 7 Etapas */}
+      <DashboardKpiGrid
+        items={[
+          { label: 'Actividades Auditadas', value: matrizAuditoria.length, sublabel: 'Procesos 1 y 2 UNDC', tone: 'primary' },
+          { label: 'Trazabilidad Cumplida', value: `${porcentaje}%`, sublabel: `${completadasCount} hitos cerrados`, tone: 'emerald' },
+          {
+            label: 'Expedientes Observados',
+            value: expedientes.filter(e => e.estado_expediente === 'OBSERVADO').length,
+            sublabel: 'En bucle de subsanación',
+            tone: 'amber'
+          },
+          { label: 'Estado SIAF FINFO', value: finfo?.estado_pago_siaf || 'DEVENGADO', sublabel: 'Ejecución presupuestal', tone: 'emerald' }
+        ]}
+      />
+      <BottleneckBarChartSVG
+        expedientes={expedientes}
+        titulo="Mapa de Cuellos de Botella — Auditoría OTI y Unidad de Investigación"
+      />
+
       {/* 2. Pestañas de Filtrado y Buscador */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm text-xs">
         <div className="flex flex-wrap items-center gap-2">
@@ -632,6 +725,18 @@ export const AuditoriaProcesosView: React.FC<AuditoriaProcesosViewProps> = ({
             <Sparkles className="w-3.5 h-3.5 text-amber-500" />
             <span>Proceso 2: Ferias FINFO (2.1 & 2.2)</span>
           </button>
+
+          <button
+            onClick={() => setActiveTab('BITACORA_OTI')}
+            className={`px-3.5 py-2 rounded-xl font-bold transition-colors flex items-center gap-1.5 ${
+              activeTab === 'BITACORA_OTI'
+                ? 'bg-emerald-700 text-white shadow-sm'
+                : 'bg-emerald-50 text-emerald-900 border border-emerald-200 hover:bg-emerald-100'
+            }`}
+          >
+            <Database className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Bitácora Forense OTI (SHA-256)</span>
+          </button>
         </div>
 
         {/* Buscador */}
@@ -647,7 +752,118 @@ export const AuditoriaProcesosView: React.FC<AuditoriaProcesosViewProps> = ({
         </div>
       </div>
 
-      {/* 3. Tabla Estructurada Oficial con las 6 Columnas Exactas */}
+      {/* 3. Visor Forense OTI o Tabla de Matriz de Auditoría */}
+      {activeTab === 'BITACORA_OTI' ? (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-md p-5 space-y-4 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-black text-slate-900 uppercase flex items-center gap-2">
+                <Database className="w-4 h-4 text-emerald-600" />
+                Bitácora Forense Inmutable OTI (`GET /api/auditoria-oti`)
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Registro criptográfico SHA-256 en PostgreSQL (`ingenia_undc`) filtrable por usuario, rol, entidad y fecha.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportOtiJSON}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5 text-amber-400" />
+                <span>Exportar JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportOtiCSV}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Exportar CSV</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <input
+              type="text"
+              value={otiFiltroUsuario}
+              onChange={e => setOtiFiltroUsuario(e.target.value)}
+              placeholder="Filtrar por usuario_id..."
+              className="p-2 rounded-lg border border-slate-300 bg-slate-50"
+            />
+            <input
+              type="text"
+              value={otiFiltroRol}
+              onChange={e => setOtiFiltroRol(e.target.value)}
+              placeholder="Filtrar por rol..."
+              className="p-2 rounded-lg border border-slate-300 bg-slate-50"
+            />
+            <input
+              type="text"
+              value={otiFiltroEntidad}
+              onChange={e => setOtiFiltroEntidad(e.target.value)}
+              placeholder="Filtrar por entidad (ej. expedientes)..."
+              className="p-2 rounded-lg border border-slate-300 bg-slate-50"
+            />
+            <input
+              type="date"
+              value={otiFiltroFecha}
+              onChange={e => setOtiFiltroFecha(e.target.value)}
+              className="p-2 rounded-lg border border-slate-300 bg-slate-50 font-mono"
+            />
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-left border-collapse text-[11px]">
+              <thead>
+                <tr className="bg-slate-100 text-slate-700 uppercase font-bold">
+                  <th className="py-2.5 px-3">Fecha / Hora</th>
+                  <th className="py-2.5 px-3">Usuario</th>
+                  <th className="py-2.5 px-3">Rol Activo</th>
+                  <th className="py-2.5 px-3">Acción / Entidad</th>
+                  <th className="py-2.5 px-3">Registro ID</th>
+                  <th className="py-2.5 px-3">Hash Inmutable SHA-256</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {otiLoading ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-500">
+                      Consultando bitácora forense en PostgreSQL...
+                    </td>
+                  </tr>
+                ) : otiLogsFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-400">
+                      No se encontraron eventos en `bitacora_auditoria_oti` con los filtros actuales.
+                    </td>
+                  </tr>
+                ) : (
+                  otiLogsFiltrados.map(ev => (
+                    <tr key={ev.id} className="hover:bg-slate-50">
+                      <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap">
+                        {String(ev.fecha_evento || '').substring(0, 19).replace('T', ' ')}
+                      </td>
+                      <td className="py-2 px-3 font-mono font-bold text-slate-800">{ev.usuario_id || 'sistema'}</td>
+                      <td className="py-2 px-3 font-semibold text-undc-primary">{ev.rol_activo}</td>
+                      <td className="py-2 px-3">
+                        <span className="font-bold text-slate-900 block">{ev.accion}</span>
+                        <span className="text-[10px] text-slate-500">{ev.entidad_afectada}</span>
+                      </td>
+                      <td className="py-2 px-3 font-mono text-slate-600">{ev.registro_id || '—'}</td>
+                      <td className="py-2 px-3 font-mono text-[10px] text-emerald-700 break-all max-w-[260px]">
+                        {ev.hash_integridad || 'SIN_HASH'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
       <div className="bg-white rounded-2xl border border-slate-200 shadow-md overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
@@ -784,6 +1000,7 @@ export const AuditoriaProcesosView: React.FC<AuditoriaProcesosViewProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Visor de Documentos Oficiales */}
       {viewerOpen && viewerData && (

@@ -12,8 +12,9 @@ import {
   FileText,
   AlertCircle
 } from 'lucide-react';
-import { ExpedienteTitulacion } from '../../types';
+import { ExpedienteTitulacion, ModalidadTitulacionUNDC, NivelAcademicoUNDC } from '../../types';
 import { dbService } from '../../services/db';
+import { ESCUELAS_Y_PROGRAMAS_UNDC, CATALOGO_MODALIDADES_RCU068 } from '../../data/undcCatalogos';
 
 interface GestionExpedientesModalProps {
   isOpen: boolean;
@@ -30,13 +31,20 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
 }) => {
   const [activeTab, setActiveTab] = useState<'LISTA' | 'NUEVO'>('LISTA');
   const [busqueda, setBusqueda] = useState('');
+  const [soloActivos, setSoloActivos] = useState(true);
 
   // Form state for new expediente
   const [nuevoNombre, setNuevoNombre] = useState('');
   const [nuevoDni, setNuevoDni] = useState('');
   const [nuevoCodigo, setNuevoCodigo] = useState('');
   const [nuevaFacultad, setNuevaFacultad] = useState('Facultad de Ingeniería');
-  const [nuevaEscuela, setNuevaEscuela] = useState('Ingeniería de Sistemas e Informática');
+  const [nuevaEscuela, setNuevaEscuela] = useState('Ingeniería de Sistemas');
+  const [nuevoNivel, setNuevoNivel] = useState<NivelAcademicoUNDC>('PREGRADO');
+  const [nuevaModalidad, setNuevaModalidad] = useState<ModalidadTitulacionUNDC>('Tesis de Pregrado');
+  const [coautorNombre, setCoautorNombre] = useState('');
+  const [expAniosTsp, setExpAniosTsp] = useState(3);
+  const [paginasTsp, setPaginasTsp] = useState(55);
+  const [radarCode, setRadarCode] = useState('');
   const [nuevoTitulo, setNuevoTitulo] = useState('');
   const [nuevaLinea, setNuevaLinea] = useState('Inteligencia Artificial y Transformación Digital');
   const [nuevoAsesor, setNuevoAsesor] = useState('Dr. Víctor Raúl Sánchez Paredes');
@@ -47,6 +55,9 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
   const expedientes = dbService.getExpedientes();
 
   const expedientesFiltrados = expedientes.filter(exp => {
+    if (soloActivos && exp.estado_expediente === 'CONCLUIDO') {
+      return false;
+    }
     const q = busqueda.toLowerCase();
     return (
       exp.codigo_std.toLowerCase().includes(q) ||
@@ -64,6 +75,18 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
       return;
     }
 
+    const validacionModalidad = dbService.validarReglasModalidadUNDC({
+      modalidad: nuevaModalidad,
+      nivel: nuevoNivel,
+      tieneCoautor: Boolean(coautorNombre.trim()),
+      experienciaAniosTSP: expAniosTsp,
+      paginasInformeTSP: paginasTsp
+    });
+    if (!validacionModalidad.valido) {
+      alert(validacionModalidad.errores.join('\n'));
+      return;
+    }
+
     const created = dbService.crearNuevoExpediente({
       tesista_nombre: nuevoNombre.trim(),
       tesista_dni: nuevoDni.trim() || '7' + Math.floor(1000000 + Math.random() * 9000000),
@@ -72,7 +95,13 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
       escuela_profesional: nuevaEscuela,
       titulo: nuevoTitulo.trim(),
       linea_investigacion: nuevaLinea,
-      asesor_nombre: nuevoAsesor
+      asesor_nombre: nuevoAsesor,
+      nivel_academico: nuevoNivel,
+      modalidad_titulacion: nuevaModalidad,
+      coautor_nombre: coautorNombre.trim() || undefined,
+      radar_codigo_publicacion: radarCode.trim() || undefined,
+      experiencia_laboral_anios: nuevaModalidad === 'Trabajo de Suficiencia Profesional (TSP)' ? expAniosTsp : undefined,
+      paginas_informe_tsp: nuevaModalidad === 'Trabajo de Suficiencia Profesional (TSP)' ? paginasTsp : undefined
     });
 
     onSelectExpediente(created.id);
@@ -157,15 +186,33 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
           </div>
 
           {activeTab === 'LISTA' && (
-            <div className="relative w-full sm:w-72">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-              <input
-                type="text"
-                placeholder="Buscar por STD, DNI, tesista o título..."
-                value={busqueda}
-                onChange={e => setBusqueda(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs focus:outline-none focus:border-undc-primary"
-              />
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <div className="inline-flex rounded-lg bg-white border border-slate-300 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setSoloActivos(true)}
+                  className={`px-2.5 py-1 rounded ${soloActivos ? 'bg-undc-primary text-white' : 'text-slate-600'}`}
+                >
+                  Solo Activos ({expedientes.filter(e => e.estado_expediente !== 'CONCLUIDO').length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSoloActivos(false)}
+                  className={`px-2.5 py-1 rounded ${!soloActivos ? 'bg-undc-primary text-white' : 'text-slate-600'}`}
+                >
+                  Todos ({expedientes.length})
+                </button>
+              </div>
+              <div className="relative flex-1 sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                <input
+                  type="text"
+                  placeholder="Buscar por STD, DNI, tesista o título..."
+                  value={busqueda}
+                  onChange={e => setBusqueda(e.target.value)}
+                  className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs focus:outline-none focus:border-undc-primary"
+                />
+              </div>
             </div>
           )}
         </div>
@@ -345,19 +392,99 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Escuela Profesional:
+                    Escuela Profesional / Programa (6 Escuelas + Posgrado):
                   </label>
                   <select
                     value={nuevaEscuela}
-                    onChange={e => setNuevaEscuela(e.target.value)}
+                    onChange={e => {
+                      const sel = ESCUELAS_Y_PROGRAMAS_UNDC.find(p => p.nombre === e.target.value);
+                      setNuevaEscuela(e.target.value);
+                      if (sel) {
+                        setNuevaFacultad(sel.facultad);
+                        setNuevoNivel(sel.nivel);
+                      }
+                    }}
                     className="w-full p-2.5 bg-white border border-slate-300 rounded-lg text-xs font-medium focus:outline-none focus:border-undc-primary"
                   >
-                    <option value="Ingeniería de Sistemas e Informática">Ingeniería de Sistemas e Informática</option>
-                    <option value="Ingeniería Agrónoma">Ingeniería Agrónoma</option>
-                    <option value="Administración de Empresas">Administración de Empresas</option>
-                    <option value="Contabilidad">Contabilidad</option>
-                    <option value="Turismo y Hotelería">Turismo y Hotelería</option>
+                    {ESCUELAS_Y_PROGRAMAS_UNDC.map(ep => (
+                      <option key={ep.id} value={ep.nombre}>
+                        {ep.nombre} ({ep.nivel})
+                      </option>
+                    ))}
                   </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Modalidad de Graduación / Titulación (RCU N° 068-2026):
+                  </label>
+                  <select
+                    value={nuevaModalidad}
+                    onChange={e => setNuevaModalidad(e.target.value as ModalidadTitulacionUNDC)}
+                    className="w-full p-2.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold focus:outline-none focus:border-undc-primary"
+                  >
+                    {CATALOGO_MODALIDADES_RCU068.map(m => (
+                      <option key={m.modalidad} value={m.modalidad}>
+                        {m.modalidad} (Similitud &le; {m.umbralSimilitudMaximo}% • Jurado {m.juradosTitulares}+{m.juradosAccesitarios})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Coautor (Opcional — máx. 2 autores; no aplica TSP):
+                  </label>
+                  <input
+                    type="text"
+                    disabled={nuevaModalidad === 'Trabajo de Suficiencia Profesional (TSP)' || nuevaModalidad === 'Tesis de Posgrado'}
+                    value={coautorNombre}
+                    onChange={e => setCoautorNombre(e.target.value)}
+                    placeholder="Nombre del segundo autor (si aplica)"
+                    className="w-full p-2.5 bg-white border border-slate-300 rounded-lg text-xs disabled:bg-slate-100"
+                  />
+                </div>
+
+                {nuevaModalidad === 'Trabajo de Suficiencia Profesional (TSP)' && (
+                  <div className="md:col-span-2 grid grid-cols-2 gap-3 p-3 bg-amber-50 border border-amber-200 rounded-xl">
+                    <div>
+                      <label className="block text-[11px] font-bold text-amber-900 mb-1">
+                        Años Experiencia Post-Bachiller (&ge; 3 años):
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={expAniosTsp}
+                        onChange={e => setExpAniosTsp(Number(e.target.value))}
+                        className="w-full p-2 bg-white border border-amber-300 rounded-lg text-xs font-mono font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-amber-900 mb-1">
+                        Páginas del Informe TSP (&ge; 50 pág., Anexos 7-8):
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={paginasTsp}
+                        onChange={e => setPaginasTsp(Number(e.target.value))}
+                        className="w-full p-2 bg-white border border-amber-300 rounded-lg text-xs font-mono font-bold"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Código Radar de Pertinencia (Opcional, ej. RAD-2026-001):
+                  </label>
+                  <input
+                    type="text"
+                    value={radarCode}
+                    onChange={e => setRadarCode(e.target.value.toUpperCase())}
+                    placeholder="RAD-2026-001"
+                    className="w-full p-2.5 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+                  />
                 </div>
 
                 <div className="md:col-span-2">

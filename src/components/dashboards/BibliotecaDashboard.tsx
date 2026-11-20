@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   BookOpen,
   CheckCircle,
@@ -14,8 +14,11 @@ import {
   LayoutDashboard
 } from 'lucide-react';
 import { Usuario, ExpedienteTitulacion, SustentacionesYCierre } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { FlujoActividadCard } from '../common/FlujoActividadCard';
+import { DashboardKpiGrid } from '../common/AnalyticsCharts';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
+import { AdminBandejaPendientes } from './AdminBandejaPendientes';
 
 interface BibliotecaDashboardProps {
   currentUser: Usuario;
@@ -36,8 +39,17 @@ export const BibliotecaDashboard: React.FC<BibliotecaDashboardProps> = ({
   activeStepId,
   onSelectStepId
 }) => {
-  const expedientes = dbService.getExpedientes();
+  const [expedientes, setExpedientes] = useState<ExpedienteTitulacion[]>(() => dbService.getExpedientes());
   const [selectedExp, setSelectedExp] = useState<ExpedienteTitulacion>(expedientes[0]);
+
+  useEffect(() => {
+    const unsub = dbService.subscribe(() => {
+      const fresh = dbService.getExpedientes();
+      setExpedientes(fresh);
+      setSelectedExp(prev => fresh.find(e => e.id === prev?.id) || fresh[0]);
+    });
+    return () => unsub();
+  }, []);
   const [handleUrl, setHandleUrl] = useState('https://repositorio.undc.edu.pe/handle/undc/10482');
   const [doi, setDoi] = useState('10.21704/undc.inv.2026.042');
   const [codigoConstancia, setCodigoConstancia] = useState('CONST-REPO-2026-0089');
@@ -50,6 +62,11 @@ export const BibliotecaDashboard: React.FC<BibliotecaDashboardProps> = ({
 
   const handlePublicarYEmitirConstancia = (e: React.FormEvent) => {
     e.preventDefault();
+    const check = validarPermisoYPrecondicion('E7_PUBLICAR_REPOSITORIO_BIBLIOTECA', currentUser.rol, selectedExp);
+    if (!check.permitido) {
+      alert(check.motivo);
+      return;
+    }
 
     const sustentacion = dbService.getSustentacionByExpediente(selectedExp.id);
     if (sustentacion) {
@@ -151,6 +168,23 @@ export const BibliotecaDashboard: React.FC<BibliotecaDashboardProps> = ({
           </button>
         </div>
       </div>
+
+      <TurnoEstadoBanner currentUser={currentUser} expediente={selectedExp} />
+
+      {isResumen && (
+        <>
+          <AdminBandejaPendientes currentUser={currentUser} onOpenSTDBandeja={onOpenSTDBandeja} />
+
+          <DashboardKpiGrid
+            items={[
+              { label: 'Tesis en Validación', value: selectedExp.codigo_std, sublabel: selectedExp.tesista_nombre, tone: 'primary' },
+              { label: 'Identificador DOI', value: doi, sublabel: 'Registro Institucional UNDC', tone: 'emerald' },
+              { label: 'Constancia Repo', value: codigoConstancia, sublabel: 'Directiva ALICIA / RENATI', tone: 'amber' },
+              { label: 'Metadatos Dublin Core', value: 'CONFORME', sublabel: 'Acceso Abierto PDF/A', tone: 'emerald' }
+            ]}
+          />
+        </>
+      )}
 
       {feedback && (
         <div className="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold rounded-xl flex items-center gap-2 animate-in fade-in shadow-xs">

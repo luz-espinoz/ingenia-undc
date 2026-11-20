@@ -10,7 +10,8 @@ import {
   Clock
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface VboAsesorPanelProps {
   expediente: ExpedienteTitulacion;
@@ -34,23 +35,33 @@ export const VboAsesorPanel: React.FC<VboAsesorPanelProps> = ({
     currentUser.rol === 'Asesor / Coasesor' ||
     currentUser.id === expediente.asesor_id;
 
+  const permisoVbo = validarPermisoYPrecondicion('E2_VBO_ASESOR', currentUser.rol, expediente);
   const yaTieneVbo = expediente.vbo_asesor_proyecto?.emitido;
 
   const handleEmitirVbo = (aprobado: boolean) => {
+    if (!permisoVbo.permitido) {
+      alert(permisoVbo.motivo);
+      return;
+    }
     setIsSubmitting(true);
     setTimeout(() => {
-      dbService.emitirVboAsesorProyecto(
-        expediente.id,
-        comentarios || (aprobado ? 'Proyecto revisado y aprobado para trámite de jurado evaluador.' : 'Requiere subsanar observaciones metodológicas.'),
-        aprobado
-      );
-      setIsSubmitting(false);
-      setMensajeExito(
-        aprobado
-          ? '¡Visto Bueno (V°B°) otorgado con éxito! Se ha notificado al tesista en GEDIPI y STD.'
-          : 'Observaciones registradas. Se ha notificado al tesista para subsanación.'
-      );
-      onRefresh();
+      try {
+        dbService.emitirVboAsesorProyecto(
+          expediente.id,
+          comentarios || (aprobado ? 'Proyecto revisado y aprobado para trámite de jurado evaluador.' : 'Requiere subsanar observaciones metodológicas.'),
+          aprobado
+        );
+        setMensajeExito(
+          aprobado
+            ? '¡Visto Bueno (V°B°) otorgado con éxito! Se ha notificado al tesista en GEDIPI y STD.'
+            : 'Observaciones registradas. Se ha notificado al tesista para subsanación.'
+        );
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 600);
   };
 
@@ -232,20 +243,22 @@ export const VboAsesorPanel: React.FC<VboAsesorPanelProps> = ({
               </div>
             )}
 
+            {!permisoVbo.permitido && <CandadoAccionAlert permiso={permisoVbo} />}
+
             <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => handleEmitirVbo(false)}
-                disabled={isSubmitting}
-                className="px-4 py-2 border border-amber-500 text-amber-700 hover:bg-amber-50 rounded-xl text-xs font-bold transition-all disabled:opacity-50"
+                disabled={isSubmitting || !permisoVbo.permitido}
+                className="px-4 py-2 border border-amber-500 text-amber-700 hover:bg-amber-50 rounded-xl text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Observar Proyecto
               </button>
               <button
                 type="button"
                 onClick={() => handleEmitirVbo(true)}
-                disabled={isSubmitting || !(criterio1 && criterio2 && criterio3)}
-                className="flex items-center gap-2 px-5 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                disabled={isSubmitting || !permisoVbo.permitido || !(criterio1 && criterio2 && criterio3)}
+                className="flex items-center gap-2 px-5 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <FileCheck className="w-4 h-4 text-undc-accent" />
                 <span>

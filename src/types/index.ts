@@ -25,6 +25,9 @@ export interface Usuario {
   estado_gedipi: 'ACTIVO' | 'PENDIENTE' | 'SUSPENDIDO';
   cargo_especifico?: string; // e.g. "Presidente de Jurado", "Director de Unidad", "Jefe de OPP"
   avatar?: string;
+  debe_cambiar_clave?: boolean;
+  password_temporal?: string;
+  password_personalizada?: string;
 }
 
 export type EtapaTitulacion = 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -159,8 +162,11 @@ export type SubactividadEtapa1 =
   | 'REGISTRO_PROPUESTA'
   | 'VERIFICACION_BOT'
   | 'INGRESADO_STD'
+  | 'PENDIENTE_DERIVACION_STD'
   | 'DERIVADO_UNIDAD'
+  | 'EN_EVALUACION_ASESOR_UI'
   | 'INFORME_TECNICO_EMITIDO'
+  | 'PENDIENTE_RD_ASESOR'
   | 'RESOLUCION_EMITIDA'
   | 'NOTIFICADO_ETAPA2';
 
@@ -239,15 +245,105 @@ export interface DictamenJuradoDetalle {
   };
 }
 
+export interface DeclaracionUsoIAData {
+  uso_ia_declarado: boolean;
+  modelo_ia?: string;
+  prompts_principales?: string;
+  seccion_aplicada?: string;
+  declaracion_etica_aceptada: boolean;
+  norma_referencia?: string;
+  fecha_declaracion: string;
+}
+
+export interface AsesorExternoData {
+  es_asesor_externo: boolean;
+  nombre: string;
+  dni: string;
+  email: string;
+  institucion_origen: string;
+  orcid: string;
+  grado_academico: string;
+  declaracion_jurada_url?: string;
+  declaracion_metodologica_aceptada: boolean;
+}
+
+export interface SelloDependenciaAnexo9 {
+  dependencia_id:
+    | 'oti_reniec'
+    | 'escuela_laboratorio'
+    | 'biblioteca_central'
+    | 'abastecimiento_patrimonio'
+    | 'tesoreria_tupa'
+    | 'contabilidad_subvenciones';
+  nombre_dependencia: string;
+  responsable: string;
+  validado: boolean;
+  fecha_validacion?: string;
+  sello_digital?: string;
+  observacion?: string;
+}
+
+export interface Anexo9NoAdeudoData {
+  oti_reniec: boolean;
+  escuela_laboratorio: boolean;
+  biblioteca_central: boolean;
+  abastecimiento_patrimonio: boolean;
+  tesoreria_tupa: boolean;
+  contabilidad_subvenciones: boolean;
+  sellos?: SelloDependenciaAnexo9[];
+  fecha_actualizacion?: string;
+}
+
+export type ModalidadTitulacionUNDC =
+  | 'Trabajo de Investigación (Bachiller)'
+  | 'Tesis de Pregrado'
+  | 'Tesis de Posgrado'
+  | 'Trabajo de Suficiencia Profesional (TSP)'
+  | 'Semillero de Investigación'
+  | 'Patente / Modelo de Utilidad (INDECOPI)'
+  | 'Publicación de Libro (INDECOPI/BNP)'
+  | 'Artículo en Revista Indexada (Scopus/WoS)';
+
+export type NivelAcademicoUNDC = 'PREGRADO' | 'POSGRADO' | 'SEGUNDA_ESPECIALIDAD';
+
 export interface ExpedienteTitulacion {
   id: string;
   codigo_std: string;
+  nivel_academico?: NivelAcademicoUNDC;
+  modalidad_titulacion?: ModalidadTitulacionUNDC;
+  radar_codigo_publicacion?: string;
   tesista_id: string;
   tesista_nombre: string;
+  coautor_nombre?: string;
+  coautor_dni?: string;
+  experiencia_laboral_anios?: number;
+  paginas_informe_tsp?: number;
+  fecha_aprobacion_proyecto?: string;
+  fecha_vencimiento_2_anios?: string;
+  prorroga_1_anio_solicitada?: boolean;
+  fecha_prorroga_1_anio?: string;
+  motivo_prorroga?: string;
   asesor_id: string;
   asesor_nombre: string;
   coasesor_id?: string;
   coasesor_nombre?: string;
+  es_asesor_externo?: boolean;
+  asesor_externo_data?: AsesorExternoData;
+  excepcion_cupo_autorizada?: boolean;
+  justificacion_excepcion_cupo?: string;
+  uso_ia_declarado?: boolean;
+  declaracion_uso_ia_data?: DeclaracionUsoIAData;
+  anexo9_no_adeudo?: Anexo9NoAdeudoData;
+  archivos_reales_subidos?: {
+    nombre: string;
+    url: string;
+    categoria: string;
+    fecha: string;
+    hashSha256?: string;
+    sizeBytes?: number;
+    mimeType?: string;
+    origen?: 'BACKEND' | 'LOCAL_OFFLINE';
+  }[];
   titulo: string;
   resumen: string;
   objetivos: string;
@@ -272,11 +368,24 @@ export interface ExpedienteTitulacion {
   formato_a1_url?: string;
   fut_url?: string;
   proyecto_url?: string;
+  proyecto_nombre?: string;
+  proyecto_hash_sha256?: string;
+  proyecto_tamano_bytes?: number;
+  proyecto_fecha_subida?: string;
   proyecto_subsanado_url?: string;
   informe_final_url?: string;
+  informe_final_nombre?: string;
+  informe_final_hash_sha256?: string;
   comentarios_recientes?: string;
   informe_tecnico_data?: InformeTecnicoData;
   resolucion_asesor_data?: ResolucionDecanalData;
+  resolucion_asesor_nro?: string;
+  resolucion_jurado_nro?: string;
+  resolucion_aprobacion_proyecto?: string;
+  resolucion_sustentacion_nro?: string;
+  similitud_validada_ui?: boolean;
+  constancia_similitud_anexo2_emitida?: boolean;
+  estado_turno_actual?: string;
   formato_a1_data?: FormatoA1Data;
   vbo_asesor_proyecto?: VboAsesorProyecto;
   vbo_asesor_informe_final?: {
@@ -310,6 +419,7 @@ export interface ExpedienteTitulacion {
 }
 
 export interface JuradosAsignados {
+  id?: string;
   expediente_id: string;
   presidente_id: string;
   presidente_nombre: string;
@@ -317,12 +427,40 @@ export interface JuradosAsignados {
   secretario_nombre: string;
   vocal_id: string;
   vocal_nombre: string;
+  accesitario_1_id?: string;
+  accesitario_1_nombre?: string;
+  accesitario_2_id?: string;
+  accesitario_2_nombre?: string;
+  vocal_2_id?: string;
+  vocal_2_nombre?: string;
+  vocal_3_id?: string;
+  vocal_3_nombre?: string;
+  es_jurado_posgrado?: boolean;
+  aprobacion_tacita_art25g?: boolean;
+  fecha_aprobacion_tacita?: string;
   resolucion_jurado: string;
   dictamen_presidente: 'PENDIENTE' | 'APROBADO' | 'OBSERVADO' | 'DESAPROBADO';
   dictamen_secretario: 'PENDIENTE' | 'APROBADO' | 'OBSERVADO' | 'DESAPROBADO';
   dictamen_vocal: 'PENDIENTE' | 'APROBADO' | 'OBSERVADO' | 'DESAPROBADO';
   observaciones?: string[];
   fecha_asignacion: string;
+  fecha_limite_inhibicion_5_dias?: string;
+  fecha_limite_15_dias?: string;
+  inhibiciones_registradas?: {
+    rol_inhibido: 'Presidente' | 'Secretario' | 'Vocal';
+    docente_saliente_id: string;
+    docente_saliente_nombre: string;
+    accesitario_promovido_id: string;
+    accesitario_promovido_nombre: string;
+    motivo: string;
+    fecha_inhibicion: string;
+  }[];
+  alerta_sla_15_dias?: {
+    vencido: boolean;
+    dias_transcurridos: number;
+    memorandum_demerito_nro?: string;
+    fecha_alerta?: string;
+  };
 }
 
 export type SubactividadEtapa4 =
@@ -403,6 +541,10 @@ export interface SolicitudRepositorioData {
   resumen_es: string;
   abstract_en: string;
   autorizacion_acceso_abierto: boolean;
+  tipo_publicacion_repositorio?: 'ACCESO_ABIERTO' | 'EMBARGO_TEMPORAL';
+  embargo_meses?: 6 | 12 | 24;
+  embargo_motivo?: string;
+  fecha_fin_embargo?: string;
   licencia: string;
   archivo_tesis_final_url: string;
   fecha_solicitud: string;
@@ -447,6 +589,7 @@ export interface ConstanciaEntregaFinalData {
   resolucion_expediente_concluido: string;
   qr_validacion: string;
   codigo_barras: string;
+  anexo9_no_adeudo?: Anexo9NoAdeudoData;
 }
 
 export interface SustentacionesYCierre {
@@ -477,6 +620,7 @@ export interface SustentacionesYCierre {
   constancia_repositorio_data?: ConstanciaRepositorioData;
   constancia_entrega_final_url?: string;
   constancia_entrega_final_data?: ConstanciaEntregaFinalData;
+  constancia_no_adeudo_anexo9?: Anexo9NoAdeudoData;
 }
 
 export interface TramiteSTDNotificacion {
@@ -657,5 +801,101 @@ export interface SiafExpedienteData {
     constancia_transferencia: string;
     estado: 'APROBADO' | 'PENDIENTE';
   };
+}
+
+// ============================================================================
+// NUEVOS MÓDULOS GEDIPI & REGLAMENTOS RCU 068-2026 / RCO 503-2025
+// ============================================================================
+
+export interface RadarPertinenciaItem {
+  id: string;
+  codigo_publicacion: string; // ej. RAD-2026-001
+  titulo_problema: string;
+  linea_investigacion: string;
+  escuela_profesional: string;
+  descripcion: string;
+  publicado_por: string;
+  fecha_publicacion: string;
+  estado: 'VIGENTE' | 'ASIGNADO' | 'CERRADO';
+}
+
+export type ModalidadProyectoDocente =
+  | 'Proyecto Docente Ordinario'
+  | 'Proyecto Docente Investigador'
+  | 'Proyecto Docente Contratado';
+
+export interface InformeTrimestralDocente {
+  id: string;
+  trimestre: 1 | 2 | 3 | 4;
+  titulo_avance: string;
+  resumen_actividades: string;
+  porcentaje_avance: number;
+  archivo_url?: string;
+  fecha_entrega: string;
+  estado_comite: 'PENDIENTE_COMITE' | 'APROBADO_COMITE' | 'OBSERVADO_COMITE';
+  observacion_comite?: string;
+  evaluado_por?: string;
+  fecha_evaluacion?: string;
+}
+
+export interface ProyectoInvestigacionDocente {
+  id: string;
+  codigo_proyecto: string;
+  docente_lider_id: string;
+  docente_lider_nombre: string;
+  modalidad: ModalidadProyectoDocente;
+  tipo_financiamiento: 'Autofinanciado' | 'Financiamiento Interno';
+  monto_soles: number;
+  coautores: string[];
+  escuela_profesional: string;
+  linea_investigacion: string;
+  titulo: string;
+  resumen: string;
+  fecha_inicio: string;
+  estado: 'ACTIVO' | 'OBSERVADO' | 'CONCLUIDO';
+  informes_trimestrales: InformeTrimestralDocente[];
+}
+
+export type TipoTramiteEspecialUNDC = 'CONVALIDACION_UNIV_DENEGADA' | 'DUPLICADO_DIPLOMA';
+
+export interface TramiteEspecialUNDC {
+  id: string;
+  codigo_std: string;
+  tipo_tramite: TipoTramiteEspecialUNDC;
+  solicitante_nombre: string;
+  solicitante_dni: string;
+  escuela_profesional: string;
+  universidad_origen?: string;
+  codigo_licencia_denegada?: string;
+  motivo_duplicado?: 'Pérdida' | 'Deterioro' | 'Rectificación Judicial';
+  documento_sustento_url?: string;
+  plazo_dias_habiles: 5 | 10;
+  fecha_registro: string;
+  estado: 'INGRESADO_STD' | 'EN_EVALUACION_UGT' | 'APROBADO' | 'OBSERVADO';
+  observaciones?: string;
+}
+
+export interface ExcedenciaSimilitudRegistro {
+  id: string;
+  tipo_registro: 'EXCEDENCIA_ETICA' | 'ANEXO_1_OTI';
+  expediente_id?: string;
+  codigo_std?: string;
+  titulo_documento?: string;
+  solicitante_nombre: string;
+  solicitante_email?: string;
+  rol_solicitante?: string;
+  orcid?: string;
+  modalidad_evaluada?: string;
+  porcentaje_similitud?: number;
+  umbral_maximo?: number;
+  ia_no_declarada_detectada?: boolean;
+  descargo_autor?: string;
+  evidencias_url?: string;
+  fecha_descargo?: string;
+  dictamen_comite_etica?: 'PENDIENTE' | 'ARCHIVADO_CONFORME' | 'CORRECCION_OBLIGATORIA' | 'SANCION_ANULACION_TEMA';
+  observacion_comite_etica?: string;
+  estado_anexo1?: 'PENDIENTE_OTI' | 'HABILITADO_OTI' | 'RECHAZADO';
+  compromiso_confidencialidad_aceptado?: boolean;
+  fecha_registro: string;
 }
 

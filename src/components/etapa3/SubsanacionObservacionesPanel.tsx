@@ -11,7 +11,8 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface SubsanacionObservacionesPanelProps {
   expediente: ExpedienteTitulacion;
@@ -65,23 +66,33 @@ export const SubsanacionObservacionesPanel: React.FC<SubsanacionObservacionesPan
     });
   }
 
+  const permisoSubsanar = validarPermisoYPrecondicion('E3_SUBSANAR_PROYECTO', currentUser.rol, expediente);
   const yaSubsanado = Boolean(expediente.proyecto_subsanado_url);
 
   const handleSubsanar = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoSubsanar.permitido) {
+      alert(permisoSubsanar.motivo);
+      return;
+    }
     setIsSubmitting(true);
 
     setTimeout(() => {
-      dbService.subsanarObservacionesProyecto(
-        expediente.id,
-        nombreArchivoSubsanado,
-        matrizAbsolucion
-      );
-      setIsSubmitting(false);
-      setMensajeExito(
-        '¡Subsanación y Matriz de Absolución registradas con éxito! Los jurados evaluadores han otorgado su conformidad.'
-      );
-      onRefresh();
+      try {
+        dbService.subsanarObservacionesProyecto(
+          expediente.id,
+          nombreArchivoSubsanado,
+          matrizAbsolucion
+        );
+        setMensajeExito(
+          '¡Subsanación y Matriz de Absolución registradas con éxito! Los jurados evaluadores han otorgado su conformidad.'
+        );
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 700);
   };
 
@@ -210,6 +221,10 @@ export const SubsanacionObservacionesPanel: React.FC<SubsanacionObservacionesPan
             </div>
           )}
 
+          {!yaSubsanado && !permisoSubsanar.permitido && (
+            <CandadoAccionAlert permiso={permisoSubsanar} />
+          )}
+
           {/* Acciones */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <p className="text-xs text-slate-500">
@@ -219,8 +234,8 @@ export const SubsanacionObservacionesPanel: React.FC<SubsanacionObservacionesPan
             {!yaSubsanado ? (
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                disabled={isSubmitting || !permisoSubsanar.permitido}
+                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Send className="w-4 h-4 text-undc-accent" />
                 <span>

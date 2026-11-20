@@ -12,6 +12,7 @@ import { ExpedienteTitulacion } from '../../types';
 import { LINEAS_INVESTIGACION_UNDC } from '../../data/docentesCatalog';
 import { BotDuplicidadEngine } from './BotDuplicidadEngine';
 import { dbService } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface RegistroPropuestaFormProps {
   expediente: ExpedienteTitulacion;
@@ -30,6 +31,7 @@ export const RegistroPropuestaForm: React.FC<RegistroPropuestaFormProps> = ({
   const [sublinea, setSublinea] = useState(
     expediente.sublinea_investigacion || selectedLineaObj?.sublineas[0] || ''
   );
+  const permisoRegistrar = dbService.checkPermisoAccion('E1_REGISTRAR_PROPUESTA', expediente);
   const [titulo, setTitulo] = useState(expediente.titulo);
   const [problema, setProblema] = useState(expediente.problema);
   const [objetivos, setObjetivos] = useState(expediente.objetivos);
@@ -205,11 +207,14 @@ export const RegistroPropuestaForm: React.FC<RegistroPropuestaFormProps> = ({
           />
         </div>
 
+        {!permisoRegistrar.permitido && <CandadoAccionAlert permiso={permisoRegistrar} />}
+
         {/* Action Controls */}
         <div className="flex items-center justify-between pt-3 border-t">
           <button
             type="submit"
-            className="px-4 py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
+            disabled={!permisoRegistrar.permitido}
+            className="px-4 py-2 border border-slate-300 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
           >
             <Save className="w-4 h-4 text-slate-500" />
             <span>Guardar Borrador en GEDIPI</span>

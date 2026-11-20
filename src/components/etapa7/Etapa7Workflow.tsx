@@ -21,6 +21,7 @@ import { BibliotecaCentralPublicacionPanel } from './BibliotecaCentralPublicacio
 import { ConstanciaEntregaFinalPanel } from './ConstanciaEntregaFinalPanel';
 import { TrazabilidadEtapa7Table } from './TrazabilidadEtapa7Table';
 import { DocumentViewerModal, TipoDocumentoOficial } from '../common/DocumentViewerModal';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
 
 interface Etapa7WorkflowProps {
   currentUser: Usuario;
@@ -33,9 +34,6 @@ export const Etapa7Workflow: React.FC<Etapa7WorkflowProps> = ({
 }) => {
   const [expedientes, setExpedientes] = useState<ExpedienteTitulacion[]>(dbService.getExpedientes());
   const [selectedExpedienteId, setSelectedExpedienteId] = useState<string>('exp-undc-2026-002');
-
-  // Role simulator tab: allows quick testing across roles (Tesista, Biblioteca Central, Unidad de Investigación)
-  const [simulatedRole, setSimulatedRole] = useState<string>(currentUser.rol);
 
   // Document Viewer Modal State
   const [modalOpen, setModalOpen] = useState(false);
@@ -63,11 +61,7 @@ export const Etapa7Workflow: React.FC<Etapa7WorkflowProps> = ({
   const isCulminado = activeExpediente.estado_expediente === 'CONCLUIDO';
   const repoEmitido = !!activeExpediente.constancia_repositorio_data;
 
-  // Active simulated user
-  const effectiveUser: Usuario = {
-    ...currentUser,
-    rol: (simulatedRole as any) || currentUser.rol
-  };
+  const effectiveUser: Usuario = currentUser;
 
   return (
     <div className="space-y-6">
@@ -130,52 +124,8 @@ export const Etapa7Workflow: React.FC<Etapa7WorkflowProps> = ({
         </div>
       </div>
 
-      {/* Selector Rápido de Roles para Probar la Interacción Multifuncional */}
-      <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2">
-          <User className="w-4 h-4 text-undc-primary" />
-          <span className="font-bold text-slate-700">Simulador de Rol Activo:</span>
-          <span className="text-slate-500 text-[11px]">(Alterna entre los 3 perfiles involucrados en la Etapa 7)</span>
-        </div>
-
-        <div className="flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSimulatedRole('Tesista')}
-            className={`px-3 py-1.5 rounded-xl font-bold transition-all text-xs flex items-center gap-1.5 ${
-              effectiveUser.rol === 'Tesista'
-                ? 'bg-undc-primary text-white shadow-sm ring-2 ring-undc-accent'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            <span>1. Tesista (Solicitud)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSimulatedRole('Biblioteca Central')}
-            className={`px-3 py-1.5 rounded-xl font-bold transition-all text-xs flex items-center gap-1.5 ${
-              effectiveUser.rol === 'Biblioteca Central'
-                ? 'bg-undc-primary text-white shadow-sm ring-2 ring-undc-accent'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            <span>2. Biblioteca Central (Constancia CR)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSimulatedRole('Unidad de Investigación')}
-            className={`px-3 py-1.5 rounded-xl font-bold transition-all text-xs flex items-center gap-1.5 ${
-              effectiveUser.rol === 'Unidad de Investigación'
-                ? 'bg-undc-primary text-white shadow-sm ring-2 ring-undc-accent'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            <span>3. Unidad de Investigación (Cierre CEIF)</span>
-          </button>
-        </div>
-      </div>
+      {/* Banner de Turno y Responsable Actual */}
+      <TurnoEstadoBanner currentUser={effectiveUser} expediente={activeExpediente} />
 
       {/* Actividad 7.1: Solicitar Inclusión en Repositorio (Tesista) */}
       <SolicitudInclusionRepositorioPanel

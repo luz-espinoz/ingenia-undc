@@ -33,6 +33,8 @@ import { CotizacionOrdenServicioPanel } from '../finfo/CotizacionOrdenServicioPa
 import { ConformidadRecepcionUIPanel } from '../finfo/ConformidadRecepcionUIPanel';
 import { PagoProveedorSiafPanel } from '../finfo/PagoProveedorSiafPanel';
 import { TrazabilidadFinfoTable } from '../finfo/TrazabilidadFinfoTable';
+import { SiafProgressBarChart } from '../common/AnalyticsCharts';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
 
 interface ProcesoFinfoViewProps {
   initialSubseccion?: 'ceplan' | 'siaf' | 'trazabilidad';
@@ -212,6 +214,8 @@ export const ProcesoFinfoView: React.FC<ProcesoFinfoViewProps> = ({
         </div>
       </div>
 
+      <TurnoEstadoBanner currentUser={currentUser} feria={finfo} />
+
       {/* Alerta de feedback */}
       {feedback && (
         <div className="p-3.5 bg-emerald-50 border-2 border-emerald-400 text-emerald-900 text-xs font-bold rounded-xl flex items-center justify-between shadow-sm animate-in fade-in">
@@ -227,6 +231,9 @@ export const ProcesoFinfoView: React.FC<ProcesoFinfoViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* Barras de Progreso Financiero SIAF-SP */}
+      <SiafProgressBarChart feria={finfo} />
 
       {/* 3. PESTAÑAS DE NAVEGACIÓN SUBPROCESOS 2.1 vs 2.2 vs TRAZABILIDAD */}
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2 text-xs">

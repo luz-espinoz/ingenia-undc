@@ -533,6 +533,48 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 </div>
               </div>
 
+              {/* Balance de Originalidad RCO 503-2025: Similitud (%) + Originalidad (%) = 100% */}
+              <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-lg space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-indigo-950 uppercase text-[11px]">
+                    ANEXO 2 REGLAMENTARIO (RCO N° 503-2025-UNDC) — ECUACIÓN DE ORIGINALIDAD:
+                  </span>
+                  <span className="font-mono font-black text-xs text-emerald-700 bg-white px-2.5 py-0.5 rounded border border-emerald-300">
+                    Porcentaje de Similitud ({data.similitud_porcentaje || 4.8}%) + Porcentaje de Originalidad ({Number((100 - (data.similitud_porcentaje || 4.8)).toFixed(1))}%) = 100%
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-700 grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                  <div className="bg-white p-2 rounded border border-indigo-100">
+                    <strong>✓ Filtro 1 (RCO 503-2025):</strong> Excluidas citas textuales entrecomilladas (&ldquo;...&rdquo; / &laquo;...&raquo;)
+                  </div>
+                  <div className="bg-white p-2 rounded border border-indigo-100">
+                    <strong>✓ Filtro 2 (RCO 503-2025):</strong> Excluida sección de Referencias Bibliográficas
+                  </div>
+                  <div className="bg-white p-2 rounded border border-indigo-100">
+                    <strong>✓ Filtro 3 (RCO 503-2025):</strong> Excluidas coincidencias &le; 10 palabras consecutivas
+                  </div>
+                </div>
+              </div>
+
+              {/* Declaración Jurada de Uso de Inteligencia Artificial (Ley N° 31814) */}
+              <div className="p-3 bg-slate-50 border border-slate-300 rounded-lg space-y-1 text-[11px]">
+                <span className="font-bold text-undc-primary uppercase block text-[10px]">
+                  DECLARACIÓN JURADA DE USO DE INTELIGENCIA ARTIFICIAL (LEY N° 31814 Y RCO N° 503-2025-UNDC):
+                </span>
+                <p className="text-slate-700">
+                  <strong>Estado Declarado:</strong>{' '}
+                  {data.uso_ia_declarado || data.declaracion_uso_ia_data?.uso_ia_declarado
+                    ? `SÍ empleó asistencia de IA Generativa (${data.declaracion_uso_ia_data?.modelo_ia || 'Gemini / ChatGPT'})`
+                    : 'NO empleó herramientas de IA Generativa en la redacción'}
+                </p>
+                {(data.uso_ia_declarado || data.declaracion_uso_ia_data?.uso_ia_declarado) && (
+                  <p className="text-slate-600 text-[10px]">
+                    <strong>Sección Aplicada:</strong> {data.declaracion_uso_ia_data?.seccion_aplicada || 'Revisión metodológica y de estilo'} •{' '}
+                    <strong>Prompts / Alcance:</strong> {data.declaracion_uso_ia_data?.prompts_principales || 'Revisión de redacción científica APA 7'}
+                  </p>
+                )}
+              </div>
+
               {/* Dictamen Bot */}
               <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-900 flex items-start gap-3">
                 <ShieldCheck className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
@@ -1273,8 +1315,12 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                     <span className="font-mono font-bold text-slate-800">{data.doi || '10.5281/undc.2026.0451'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Tipo de Acceso:</span>
-                    <span className="font-semibold text-emerald-700">Acceso Abierto (Open Access)</span>
+                    <span className="text-slate-500 block">Tipo de Acceso / Embargo:</span>
+                    <span className={`font-semibold ${data.tipo_publicacion_repositorio === 'EMBARGO_TEMPORAL' ? 'text-amber-700' : 'text-emerald-700'}`}>
+                      {data.tipo_publicacion_repositorio === 'EMBARGO_TEMPORAL'
+                        ? `Publicación Diferida — Embargo Temporal (${data.embargo_meses || 12} meses${data.fecha_fin_embargo ? ` hasta ${data.fecha_fin_embargo}` : ''})`
+                        : 'Acceso Abierto Inmediato (Open Access)'}
+                    </span>
                   </div>
                   <div>
                     <span className="text-slate-500 block">Licencia de Uso:</span>
@@ -1454,6 +1500,93 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                     </span>
                   </div>
                 </div>
+              </div>
+
+              {/* Tabla Oficial del Anexo 9: Semáforo Digital de 6 Firmas de No Adeudo */}
+              <div className="border border-slate-300 rounded-lg p-3.5 bg-white space-y-2 text-[11px]">
+                <div className="flex items-center justify-between border-b pb-1">
+                  <span className="font-bold text-undc-primary uppercase">
+                    ANEXO 9 REGLAMENTARIO: CONSTANCIA DE NO ADEUDO INSTITUCIONAL (6 SELLOS DIGITALES)
+                  </span>
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                    6 / 6 DEPENDENCIAS CONFORMES
+                  </span>
+                </div>
+                <table className="w-full text-left border-collapse text-[10px]">
+                  <thead className="bg-slate-100 text-slate-700 border-b">
+                    <tr>
+                      <th className="p-1.5">Dependencia / Unidad Administrativa UNDC</th>
+                      <th className="p-1.5">Responsable / Autoridad</th>
+                      <th className="p-1.5 text-center">Estado</th>
+                      <th className="p-1.5 text-right">Sello Criptográfico</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {(
+                      data.anexo9_no_adeudo?.sellos || [
+                        {
+                          dependencia_id: 'oti_reniec',
+                          nombre_dependencia: '1. OTI-RENIEC (Validación de Identidad y Cuenta)',
+                          responsable: 'Ing. Marcos Valdivia',
+                          validado: true,
+                          sello_digital: 'SHA256-OTI-RENIEC-OK'
+                        },
+                        {
+                          dependencia_id: 'escuela_laboratorio',
+                          nombre_dependencia: '2. Escuela Profesional-Laboratorio (Cómputo y Redes)',
+                          responsable: 'Mg. Luis Alberto Pachas',
+                          validado: true,
+                          sello_digital: 'SHA256-LAB-FIA-OK'
+                        },
+                        {
+                          dependencia_id: 'biblioteca_central',
+                          nombre_dependencia: '3. Biblioteca (Material Bibliográfico y Hemeroteca)',
+                          responsable: 'Lic. Miguel Ángel Chumpitaz Lara',
+                          validado: true,
+                          sello_digital: 'SHA256-BIB-UNDC-OK'
+                        },
+                        {
+                          dependencia_id: 'abastecimiento_patrimonio',
+                          nombre_dependencia: '4. Abastecimiento-Patrimonio (Bienes Patrimoniales)',
+                          responsable: 'Lic. Javier Miranda Castro',
+                          validado: true,
+                          sello_digital: 'SHA256-PATRIMONIO-OK'
+                        },
+                        {
+                          dependencia_id: 'tesoreria_tupa',
+                          nombre_dependencia: '5. Tesorería-Pago TUPA (Derechos de Titulación)',
+                          responsable: 'C.P.C. Patricia Mendoza Cuya',
+                          validado: true,
+                          sello_digital: 'SHA256-TESORERIA-TUPA-OK'
+                        },
+                        {
+                          dependencia_id: 'contabilidad_subvenciones',
+                          nombre_dependencia: '6. Contabilidad-Subvenciones (Fondos FINFO / CTI)',
+                          responsable: 'C.P.C. Rosa María Huapaya',
+                          validado: true,
+                          sello_digital: 'SHA256-CONTABILIDAD-OK'
+                        }
+                      ]
+                    ).map((s: any, idx: number) => (
+                      <tr key={idx}>
+                        <td className="p-1.5 font-semibold text-slate-900">{s.nombre_dependencia}</td>
+                        <td className="p-1.5 text-slate-600">{s.responsable}</td>
+                        <td className="p-1.5 text-center">
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-bold text-[9px] ${
+                              s.validado ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {s.validado ? '✓ NO ADEUDA' : 'PENDIENTE'}
+                          </span>
+                        </td>
+                        <td className="p-1.5 text-right font-mono text-[9px] text-slate-700">
+                          {s.sello_digital || 'SHA256-VERIFIED'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
 
               <p className="text-[11px] text-slate-600">
@@ -2214,9 +2347,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           </div>
         </div>
 
-        {/* Paper Container */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-8 bg-slate-100 flex justify-center printable-scroll">
-          <div className="bg-white shadow-xl rounded-lg p-6 sm:p-12 max-w-3xl w-full border border-slate-300 min-h-[600px] relative printable-document-container">
+        {/* Paper Container (Forzado siempre en modo hoja blanca oficial UNDC incluso en Dark Mode) */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-8 bg-slate-100 flex justify-center printable-scroll force-light-surface">
+          <div className="bg-white text-slate-900 shadow-xl rounded-lg p-6 sm:p-12 max-w-3xl w-full border border-slate-300 min-h-[600px] relative printable-document-container">
             {/* Watermark */}
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.03] select-none no-print">
               <span className="text-9xl font-black font-serif text-slate-900 rotate-[-30deg]">

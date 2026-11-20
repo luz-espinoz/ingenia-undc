@@ -11,8 +11,9 @@ import {
   Download
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario, ResolucionDecanalData } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface ResolucionDecanatoJuradosFormProps {
   expediente: ExpedienteTitulacion;
@@ -39,8 +40,10 @@ export const ResolucionDecanatoJuradosForm: React.FC<ResolucionDecanatoJuradosFo
   const [showDocModal, setShowDocModal] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
 
+  const permisoEmitirJurados = validarPermisoYPrecondicion('E2_EMITIR_RD_JURADOS', currentUser.rol, expediente);
   const yaEmitida =
     Boolean(expediente.resolucion_jurados_data) ||
+    Boolean(expediente.resolucion_jurado_nro) ||
     expediente.subactividad_etapa2 === 'NOTIFICACION_JURADOS_ETAPA3';
 
   const terna = expediente.acta_comite_data || {
@@ -192,6 +195,10 @@ export const ResolucionDecanatoJuradosForm: React.FC<ResolucionDecanatoJuradosFo
             </div>
           )}
 
+          {!yaEmitida && !permisoEmitirJurados.permitido && (
+            <CandadoAccionAlert permiso={permisoEmitirJurados} />
+          )}
+
           {/* Acciones */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
             <button
@@ -206,8 +213,8 @@ export const ResolucionDecanatoJuradosForm: React.FC<ResolucionDecanatoJuradosFo
             {!yaEmitida ? (
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                disabled={isSubmitting || !permisoEmitirJurados.permitido}
+                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <FileCheck className="w-4 h-4 text-undc-accent" />
                 <span>

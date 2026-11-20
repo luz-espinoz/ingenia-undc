@@ -17,7 +17,8 @@ import {
   Info
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario, SolicitudRepositorioData } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface SolicitudInclusionRepositorioPanelProps {
   expediente: ExpedienteTitulacion;
@@ -33,6 +34,7 @@ export const SolicitudInclusionRepositorioPanel: React.FC<SolicitudInclusionRepo
   onSuccess
 }) => {
   const isTesista = currentUser.rol === 'Tesista';
+  const permisoSolicitarRepo = validarPermisoYPrecondicion('E7_SOLICITAR_INCLUSION_REPOSITORIO', currentUser.rol, expediente);
   const yaSolicitado = !!expediente.solicitud_repositorio_data ||
     expediente.subactividad_etapa7 === 'DERIVADO_BIBLIOTECA' ||
     expediente.subactividad_etapa7 === 'CONSTANCIA_REPOSITORIO_EMITIDA' ||
@@ -64,6 +66,16 @@ export const SolicitudInclusionRepositorioPanel: React.FC<SolicitudInclusionRepo
   const [autorizacion, setAutorizacion] = useState(
     expediente.solicitud_repositorio_data?.autorizacion_acceso_abierto ?? true
   );
+  const [tipoPublicacion, setTipoPublicacion] = useState<'ACCESO_ABIERTO' | 'EMBARGO_TEMPORAL'>(
+    expediente.solicitud_repositorio_data?.tipo_publicacion_repositorio || 'ACCESO_ABIERTO'
+  );
+  const [embargoMeses, setEmbargoMeses] = useState<6 | 12 | 24>(
+    expediente.solicitud_repositorio_data?.embargo_meses || 12
+  );
+  const [embargoMotivo, setEmbargoMotivo] = useState(
+    expediente.solicitud_repositorio_data?.embargo_motivo ||
+      'Trámite de registro de patente / propiedad intelectual o publicación en revista indexada.'
+  );
   const [archivoTesis, setArchivoTesis] = useState(
     expediente.solicitud_repositorio_data?.archivo_tesis_final_url ||
       expediente.informe_final_url ||
@@ -75,6 +87,10 @@ export const SolicitudInclusionRepositorioPanel: React.FC<SolicitudInclusionRepo
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoSolicitarRepo.permitido) {
+      alert(permisoSolicitarRepo.motivo);
+      return;
+    }
     if (!autorizacion) {
       alert('Debe aceptar la autorización expresa para publicación en el Repositorio Institucional en Acceso Abierto.');
       return;
@@ -92,13 +108,26 @@ export const SolicitudInclusionRepositorioPanel: React.FC<SolicitudInclusionRepo
       .map(k => k.trim())
       .filter(k => k.length > 0);
 
+    const fechaFinEmbargo =
+      tipoPublicacion === 'EMBARGO_TEMPORAL'
+        ? (() => {
+            const d = new Date();
+            d.setMonth(d.getMonth() + embargoMeses);
+            return d.toISOString().substring(0, 10);
+          })()
+        : undefined;
+
     const data: SolicitudRepositorioData = {
       canal,
       orcid: orcid.trim(),
       palabras_clave: keywordsArray,
       resumen_es: resumenEs.trim(),
       abstract_en: abstractEn.trim(),
-      autorizacion_acceso_abierto: true,
+      autorizacion_acceso_abierto: tipoPublicacion === 'ACCESO_ABIERTO',
+      tipo_publicacion_repositorio: tipoPublicacion,
+      embargo_meses: tipoPublicacion === 'EMBARGO_TEMPORAL' ? embargoMeses : undefined,
+      embargo_motivo: tipoPublicacion === 'EMBARGO_TEMPORAL' ? embargoMotivo.trim() : undefined,
+      fecha_fin_embargo: fechaFinEmbargo,
       licencia: 'Creative Commons Atribución-NoComercial-SinDerivadas 4.0 Internacional (CC BY-NC-ND)',
       archivo_tesis_final_url: archivoTesis,
       fecha_solicitud: new Date().toISOString().replace('T', ' ').substring(0, 19)
@@ -381,9 +410,73 @@ export const SolicitudInclusionRepositorioPanel: React.FC<SolicitudInclusionRepo
           </div>
         </div>
 
-        {/* Autorización de Publicación en Acceso Abierto */}
-        <div className="p-4 rounded-xl border border-undc-accent/60 bg-amber-50/50 space-y-2">
-          <div className="flex items-start gap-2.5">
+        {/* Modalidad de Publicación en Repositorio: Acceso Abierto Inmediato vs Publicación Diferida (Embargo Temporal) */}
+        <div className="p-4 rounded-xl border border-undc-accent/60 bg-amber-50/50 space-y-3">
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-slate-800">
+              Modalidad de Autorización en Repositorio Institucional (RCO N° 503-2025 / RENATI):
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={yaSolicitado}
+                onClick={() => setTipoPublicacion('ACCESO_ABIERTO')}
+                className={`p-3 rounded-xl border text-left transition-all text-xs ${
+                  tipoPublicacion === 'ACCESO_ABIERTO'
+                    ? 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-500/30'
+                    : 'border-slate-200 bg-white text-slate-600'
+                }`}
+              >
+                <span className="font-black block">Acceso Abierto Inmediato</span>
+                <span className="text-[10px] text-slate-500">Difusión pública inmediata en ALICIA y RENATI.</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={yaSolicitado}
+                onClick={() => setTipoPublicacion('EMBARGO_TEMPORAL')}
+                className={`p-3 rounded-xl border text-left transition-all text-xs ${
+                  tipoPublicacion === 'EMBARGO_TEMPORAL'
+                    ? 'border-amber-600 bg-amber-100/70 text-amber-950 ring-2 ring-amber-500/30'
+                    : 'border-slate-200 bg-white text-slate-600'
+                }`}
+              >
+                <span className="font-black block">Publicación Diferida (Embargo Temporal)</span>
+                <span className="text-[10px] text-slate-500">Reserva temporal del texto completo (6, 12 o 24 meses).</span>
+              </button>
+            </div>
+          </div>
+
+          {tipoPublicacion === 'EMBARGO_TEMPORAL' && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-xl bg-white border border-amber-300 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Plazo de Embargo:</label>
+                <select
+                  disabled={yaSolicitado}
+                  value={embargoMeses}
+                  onChange={e => setEmbargoMeses(Number(e.target.value) as 6 | 12 | 24)}
+                  className="w-full p-2 rounded-lg border border-slate-300 bg-white font-bold"
+                >
+                  <option value={6}>6 meses</option>
+                  <option value={12}>12 meses</option>
+                  <option value={24}>24 meses (Máx. RCU)</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Justificación Normativa del Embargo:</label>
+                <input
+                  type="text"
+                  disabled={yaSolicitado}
+                  value={embargoMotivo}
+                  onChange={e => setEmbargoMotivo(e.target.value)}
+                  className="w-full p-2 rounded-lg border border-slate-300 bg-white"
+                  placeholder="Ej. Patente INDECOPI en trámite o publicación científica..."
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-start gap-2.5 pt-1">
             <input
               type="checkbox"
               id="chk-autorizacion"
@@ -393,20 +486,25 @@ export const SolicitudInclusionRepositorioPanel: React.FC<SolicitudInclusionRepo
               className="mt-1 h-4 w-4 text-undc-primary border-slate-300 rounded focus:ring-undc-primary"
             />
             <label htmlFor="chk-autorizacion" className="text-xs text-slate-800 leading-relaxed">
-              <strong>Declaración Jurada y Autorización Expresa de Publicación en Acceso Abierto:</strong>{' '}
-              Autorizo de forma no exclusiva y gratuita a la <strong>Universidad Nacional de Cañete</strong> a difundir, reproducir y publicar el texto completo de mi tesis en el <strong>Repositorio Institucional Digital</strong>, bajo la licencia <em>Creative Commons Atribución-NoComercial-SinDerivadas 4.0 Internacional (CC BY-NC-ND)</em>, autorizando su interoperabilidad con <strong>ALICIA — CONCYTEC</strong> y el <strong>Registro Nacional RENATI — SUNEDU</strong>, de acuerdo al Art. 89 de la Ley N° 30220.
+              <strong>Declaración Jurada y Autorización Expresa de Publicación:</strong>{' '}
+              Autorizo a la <strong>Universidad Nacional de Cañete</strong> a registrar y difundir mi trabajo en el <strong>Repositorio Institucional Digital</strong> bajo la modalidad{' '}
+              <strong>{tipoPublicacion === 'EMBARGO_TEMPORAL' ? `Publicación Diferida (Embargo de ${embargoMeses} meses)` : 'Acceso Abierto Inmediato'}</strong>, licencia <em>Creative Commons (CC BY-NC-ND)</em>, interoperabilidad <strong>ALICIA — CONCYTEC</strong> y <strong>RENATI — SUNEDU</strong> (Art. 89 Ley N° 30220).
             </label>
           </div>
         </div>
+
+        {!yaSolicitado && !permisoSolicitarRepo.permitido && (
+          <CandadoAccionAlert permiso={permisoSolicitarRepo} />
+        )}
 
         {/* Botón de Envío */}
         {!yaSolicitado && (
           <div className="flex justify-end pt-2">
             <button
               type="submit"
-              disabled={loading || !hojaFirmada}
+              disabled={loading || !hojaFirmada || !permisoSolicitarRepo.permitido}
               className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition-all shadow-md ${
-                hojaFirmada
+                hojaFirmada && permisoSolicitarRepo.permitido
                   ? 'bg-undc-primary hover:bg-undc-primary/90 text-white shadow-blue-900/20'
                   : 'bg-slate-300 text-slate-500 cursor-not-allowed'
               }`}

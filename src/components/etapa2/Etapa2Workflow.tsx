@@ -13,10 +13,12 @@ import {
   ArrowRight,
   ShieldAlert,
   Building2,
-  RefreshCw
+  RefreshCw,
+  Lock
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario, SubactividadEtapa2 } from '../../types';
 import { dbService } from '../../services/db';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
 import { VboAsesorPanel } from './VboAsesorPanel';
 import { SubidaProyectoTesistaPanel } from './SubidaProyectoTesistaPanel';
 import { SolicitudJuradoSTDForm } from './SolicitudJuradoSTDForm';
@@ -197,6 +199,11 @@ export const Etapa2Workflow: React.FC<Etapa2WorkflowProps> = ({
         )}
       </div>
 
+      {/* Banner de Turno y Responsable Actual */}
+      {expedienteActivo && (
+        <TurnoEstadoBanner currentUser={currentUser} expediente={expedienteActivo} />
+      )}
+
       {/* Sub-stepper interactivo de las 6 actividades de Etapa 2 */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
         <div className="flex items-center justify-between mb-3 px-1">
@@ -209,16 +216,21 @@ export const Etapa2Workflow: React.FC<Etapa2WorkflowProps> = ({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-          {pasosEtapa2.map(paso => {
+          {pasosEtapa2.map((paso, idx) => {
             const isActivo = actividadIndex === paso.numero;
             const isCompletado = paso.completado;
+            const isLocked = idx > 0 && !pasosEtapa2[idx - 1].completado && !isCompletado;
 
             return (
               <button
                 key={paso.numero}
-                onClick={() => setActividadIndex(paso.numero)}
+                disabled={isLocked}
+                title={isLocked ? 'Bloqueado (Requiere paso anterior)' : paso.titulo}
+                onClick={() => !isLocked && setActividadIndex(paso.numero)}
                 className={`p-3 rounded-xl text-left border transition-all relative ${
-                  isActivo
+                  isLocked
+                    ? 'border-slate-200 bg-slate-100 opacity-55 cursor-not-allowed'
+                    : isActivo
                     ? 'border-undc-primary bg-blue-50/70 shadow-sm ring-2 ring-undc-primary/20'
                     : isCompletado
                     ? 'border-emerald-200 bg-emerald-50/40 hover:bg-emerald-50/80'
@@ -228,14 +240,16 @@ export const Etapa2Workflow: React.FC<Etapa2WorkflowProps> = ({
                 <div className="flex items-center justify-between mb-1">
                   <span
                     className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${
-                      isCompletado
+                      isLocked
+                        ? 'bg-slate-300 text-slate-600'
+                        : isCompletado
                         ? 'bg-emerald-600 text-white'
                         : isActivo
                         ? 'bg-undc-primary text-white'
                         : 'bg-slate-200 text-slate-700'
                     }`}
                   >
-                    {isCompletado ? '✓' : paso.numero}
+                    {isLocked ? <Lock className="w-3 h-3" /> : isCompletado ? '✓' : paso.numero}
                   </span>
                   <span className="text-[9px] text-slate-500 font-medium">{paso.rol}</span>
                 </div>
@@ -246,6 +260,11 @@ export const Etapa2Workflow: React.FC<Etapa2WorkflowProps> = ({
                 >
                   {paso.titulo}
                 </p>
+                {isLocked && (
+                  <span className="text-[8px] font-bold text-amber-700 block mt-0.5 truncate">
+                    Bloqueado (Paso anterior)
+                  </span>
+                )}
               </button>
             );
           })}
@@ -255,7 +274,7 @@ export const Etapa2Workflow: React.FC<Etapa2WorkflowProps> = ({
       {/* Renderizado de la Actividad Seleccionada */}
       {actividadIndex === 1 && (
         <div className="space-y-4">
-          {/* Sub-tabs para alternar vista de Tesista o Asesor */}
+          {/* Sub-tabs restringidos al rol autenticado */}
           <div className="flex border-b border-slate-200 bg-white rounded-t-2xl px-4 pt-3 gap-2">
             <button
               onClick={() => setTabActividad1('tesista')}
@@ -269,14 +288,21 @@ export const Etapa2Workflow: React.FC<Etapa2WorkflowProps> = ({
               <span>Vista Tesista: Subir Proyecto PDF</span>
             </button>
             <button
-              onClick={() => setTabActividad1('asesor')}
+              disabled={currentUser.rol !== 'Asesor / Coasesor'}
+              onClick={() => currentUser.rol === 'Asesor / Coasesor' && setTabActividad1('asesor')}
               className={`pb-3 px-4 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 ${
-                tabActividad1 === 'asesor'
+                currentUser.rol !== 'Asesor / Coasesor'
+                  ? 'border-transparent text-slate-400 cursor-not-allowed'
+                  : tabActividad1 === 'asesor'
                   ? 'border-undc-primary text-undc-primary'
                   : 'border-transparent text-slate-500 hover:text-slate-700'
               }`}
             >
-              <FileCheck className="w-4 h-4 text-undc-accent" />
+              {currentUser.rol !== 'Asesor / Coasesor' ? (
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+              ) : (
+                <FileCheck className="w-4 h-4 text-undc-accent" />
+              )}
               <span>Vista Docente Asesor: Otorgar Visto Bueno (V°B°)</span>
               {expedienteActivo?.vbo_asesor_proyecto?.emitido && (
                 <span className="w-2 h-2 rounded-full bg-emerald-500 ml-1"></span>

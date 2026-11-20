@@ -71,9 +71,14 @@ export const EvaluacionCeplanOppPanel: React.FC<EvaluacionCeplanOppPanelProps> =
     };
 
     setTimeout(() => {
-      dbService.evaluarPresupuestoCeplanOpp(feria.id, certData);
-      setLoadingAprobar(false);
-      onUpdate();
+      try {
+        dbService.evaluarPresupuestoCeplanOpp(feria.id, certData);
+        onUpdate();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setLoadingAprobar(false);
+      }
     }, 700);
   };
 

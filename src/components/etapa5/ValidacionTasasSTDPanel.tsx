@@ -9,10 +9,12 @@ import {
   Building,
   ShieldCheck,
   Mail,
-  Clock
+  Clock,
+  AlertTriangle
 } from 'lucide-react';
 import { ExpedienteTitulacion, SustentacionesYCierre, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface ValidacionTasasSTDPanelProps {
   expediente: ExpedienteTitulacion;
@@ -42,26 +44,50 @@ export const ValidacionTasasSTDPanel: React.FC<ValidacionTasasSTDPanelProps> = (
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
+  const [errorVoucher, setErrorVoucher] = useState('');
 
+  const permisoTasas = validarPermisoYPrecondicion('E5_VALIDAR_TASAS_TUPA', currentUser.rol, expediente, {
+    sust: sustentacion
+  });
   const yaValidado = Boolean(sustentacion?.pago_tasas_validado);
 
-  const handleValidarPago = (e: React.FormEvent) => {
+  const handleValidarPago = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoTasas.permitido) {
+      setErrorVoucher(permisoTasas.motivo || 'Operación no permitida.');
+      return;
+    }
+    setErrorVoucher('');
+    setMensajeExito('');
     setIsSubmitting(true);
 
-    setTimeout(() => {
-      dbService.registrarYValidarPagoTasasSTD(expediente.id, {
+    const checkRemoto = await dbService.validarUnicidadVoucherTupaRemoto(numeroOperacion, expediente.id);
+    if (!checkRemoto.valido) {
+      setIsSubmitting(false);
+      setErrorVoucher(checkRemoto.error || 'El número de voucher TUPA ya fue usado en otro expediente.');
+      return;
+    }
+
+    try {
+      const resPago = dbService.registrarYValidarPagoTasasSTD(expediente.id, {
         numeroOperacion: numeroOperacion,
         monto: monto,
         fechaPago: fechaPago,
         archivoVoucher: archivoVoucher
       });
       setIsSubmitting(false);
+      if (!resPago.ok) {
+        setErrorVoucher(resPago.error || 'No se pudo validar el comprobante TUPA.');
+        return;
+      }
       setMensajeExito(
         '¡Comprobante de pago validado con éxito! Expediente elevado al Despacho Decanal para la emisión de la Resolución de Sustentación.'
       );
       onRefresh();
-    }, 600);
+    } catch (err: any) {
+      setIsSubmitting(false);
+      setErrorVoucher(err.message || 'No se pudo validar el comprobante TUPA.');
+    }
   };
 
   return (
@@ -193,11 +219,22 @@ export const ValidacionTasasSTDPanel: React.FC<ValidacionTasasSTDPanelProps> = (
             )}
           </div>
 
+          {errorVoucher && (
+            <div className="p-3 bg-rose-50 border border-rose-300 text-rose-800 rounded-xl text-xs font-bold flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+              <span>{errorVoucher}</span>
+            </div>
+          )}
+
           {mensajeExito && (
             <div className="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-xl text-xs flex items-center gap-2">
               <CheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
               <span>{mensajeExito}</span>
             </div>
+          )}
+
+          {!yaValidado && !permisoTasas.permitido && (
+            <CandadoAccionAlert permiso={permisoTasas} />
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
@@ -209,8 +246,8 @@ export const ValidacionTasasSTDPanel: React.FC<ValidacionTasasSTDPanelProps> = (
             {!yaValidado ? (
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                disabled={isSubmitting || !permisoTasas.permitido}
+                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <CheckCircle className="w-4 h-4 text-undc-accent" />
                 <span>

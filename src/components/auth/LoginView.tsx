@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, startTransition } from 'react';
 import {
   Lock,
   Mail,
@@ -18,14 +18,25 @@ import {
   Landmark,
   Package,
   CreditCard,
-  Sparkles,
   AlertCircle,
   UserCheck,
-  UserPlus
+  UserPlus,
+  FileText,
+  Pencil,
+  Radar,
+  Search,
+  HelpCircle,
+  LogIn,
+  X,
+  Download,
+  ExternalLink,
+  CheckCircle2
 } from 'lucide-react';
 import { Usuario, RolUsuario } from '../../types';
 import { dbService } from '../../services/db';
 import { SolicitudUsuarioGedipiModal } from '../etapa1/SolicitudUsuarioGedipiModal';
+import { PublicPortalPanel, PublicPortalTab } from './PublicPortalPanel';
+import { MANUALES_OFICIALES_GEDIPI, ESCUELAS_Y_PROGRAMAS_UNDC, CATALOGO_MODALIDADES_RCU068 } from '../../data/undcCatalogos';
 
 interface LoginViewProps {
   onLoginSuccess: (user: Usuario) => void;
@@ -151,7 +162,6 @@ export const ROLES_CATALOG: RoleQuickCard[] = [
     bgLight: 'bg-sky-50 hover:bg-sky-100/80',
     responsabilidades: ['Validación Metadatos SUNEDU/ALICIA', 'Generación de DOI Institucional', 'Constancia de Repositorio']
   },
-
   // --- PROCESO 2: FERIAS FINFO & LOGÍSTICA (4 ROLES) ---
   {
     rol: 'OPP',
@@ -207,21 +217,65 @@ export const ROLES_CATALOG: RoleQuickCard[] = [
   }
 ];
 
-const MODULE_PILLS = ['Expedientes', 'Asesorías y Jurados', 'Sustentación'] as const;
+const MANUALES_PORTAL = [
+  { codigo: '001', nombre: 'Manual 001 Investigador Estudiante', audiencia: 'Estudiantes y Egresados (Pregrado y Posgrado)' },
+  { codigo: '002', nombre: 'Manual 002 Investigador Docente', audiencia: 'Docentes Ordinarios, Investigadores y Contratados' },
+  { codigo: '003', nombre: 'Manual 003 Jurado', audiencia: 'Miembros de Jurado Evaluador (Presidente, Secretario, Vocal)' },
+  { codigo: '004', nombre: 'Manual 004 Asesor', audiencia: 'Docentes Asesores y Coasesores de Investigación' },
+  { codigo: '005', nombre: 'Manual 005 Jefe de Unidad', audiencia: 'Unidad de Investigación, Comité y Decanato' },
+  { codigo: '006', nombre: 'Manual 006 Administrador', audiencia: 'Administrador OTI, Biblioteca Central y Mesa de Partes' }
+];
+
+type PortalSection = 'none' | 'como-hacer' | 'categorias' | PublicPortalTab;
 
 export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
+  const [logoSrc, setLogoSrc] = useState('/logo-undc.png');
+  const [serverOnline, setServerOnline] = useState<boolean>(false);
+  const [activeSection, setActiveSection] = useState<PortalSection>('none');
+  const [categoriasOpen, setCategoriasOpen] = useState(false);
+  const [selectedCategoria, setSelectedCategoria] = useState<string>('TODAS');
+  const [selectedManualCode, setSelectedManualCode] = useState<string | null>(null);
+
+  // Login modal & credential state
+  const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [accessMode, setAccessMode] = useState<'form' | 'quick'>('form');
   const [selectedRole, setSelectedRole] = useState<RolUsuario>('Tesista');
   const [email, setEmail] = useState('carlos.mendoza@undc.edu.pe');
   const [password, setPassword] = useState('undc.2026');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
-  const [quickTab, setQuickTab] = useState<'titulacion' | 'finfo'>('titulacion');
-  const [isSolicitudModalOpen, setIsSolicitudModalOpen] = useState(false);
+  const [quickTab, setQuickTab] = useState<'academico' | 'autoridades' | 'gestion'>('academico');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [logoSrc, setLogoSrc] = useState('/logo-undc.png');
 
-  // When dropdown role changes, auto-fill credentials
+  // First login password update
+  const [pendingFirstLoginUser, setPendingFirstLoginUser] = useState<Usuario | null>(null);
+  const [newPass1, setNewPass1] = useState('');
+  const [newPass2, setNewPass2] = useState('');
+  const [firstLoginError, setFirstLoginError] = useState('');
+
+  // Registro de nuevo egresado
+  const [isSolicitudModalOpen, setIsSolicitudModalOpen] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    fetch('http://localhost:4000/api/health')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (mounted) setServerOnline(Boolean(d?.ok));
+      })
+      .catch(() => {
+        if (mounted) setServerOnline(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleLogoError = () => {
+    if (logoSrc === '/logo-undc.png') setLogoSrc('/logo-undc.jpg');
+    else if (logoSrc === '/logo-undc.jpg') setLogoSrc('/logo-undc.svg');
+  };
+
   const handleRoleSelectChange = (newRole: RolUsuario) => {
     setSelectedRole(newRole);
     const found = ROLES_CATALOG.find(r => r.rol === newRole);
@@ -240,588 +294,724 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     setTimeout(() => {
       const allUsers = dbService.getUsers();
       const cleanEmail = email.trim().toLowerCase();
-
-      // Check if matches alias or direct email
       const roleMatch = ROLES_CATALOG.find(
-        r =>
-          r.defaultEmail.toLowerCase() === cleanEmail ||
-          r.aliasEmail.toLowerCase() === cleanEmail ||
-          (r.rol === selectedRole &&
-            (cleanEmail.includes(r.aliasEmail.split('@')[0]) ||
-              cleanEmail.includes(r.defaultEmail.split('@')[0])))
+        r => r.defaultEmail.toLowerCase() === cleanEmail || r.aliasEmail.toLowerCase() === cleanEmail
       );
-
-      let targetUser: Usuario | undefined;
-
+      let identifierToAuth = cleanEmail;
       if (roleMatch) {
-        targetUser =
-          allUsers.find(u => u.id === roleMatch.userId) ||
-          allUsers.find(u => u.rol === roleMatch.rol);
-      } else {
-        targetUser = allUsers.find(u => u.email.toLowerCase() === cleanEmail);
+        const matchedUser =
+          allUsers.find(u => u.id === roleMatch.userId) || allUsers.find(u => u.rol === roleMatch.rol);
+        if (matchedUser) identifierToAuth = matchedUser.email;
       }
 
-      if (targetUser) {
-        dbService.setCurrentUser(targetUser);
+      const authResult = dbService.loginByCredentials(identifierToAuth, password);
+      if (authResult.user) {
+        if (authResult.user.debe_cambiar_clave) {
+          setPendingFirstLoginUser(authResult.user);
+          setFirstLoginError('');
+          setIsSubmitting(false);
+          return;
+        }
         sessionStorage.setItem('gedipi_is_logged_in', 'true');
-        onLoginSuccess(targetUser);
+        setIsLoginOpen(false);
+        startTransition(() => {
+          onLoginSuccess(authResult.user!);
+        });
       } else {
-        // Fallback: switch to selectedRole directly
-        dbService.switchRole(selectedRole);
-        const currentUser = dbService.getCurrentUser();
-        sessionStorage.setItem('gedipi_is_logged_in', 'true');
-        onLoginSuccess(currentUser);
+        setError(
+          authResult.error ||
+            'Las credenciales ingresadas no pertenecen a ningún usuario registrado o la contraseña es inválida.'
+        );
       }
       setIsSubmitting(false);
-    }, 200);
+    }, 150);
   };
 
   const handleQuickLogin = (card: RoleQuickCard) => {
     const allUsers = dbService.getUsers();
-    const targetUser =
-      allUsers.find(u => u.id === card.userId) || allUsers.find(u => u.rol === card.rol);
-
+    const targetUser = allUsers.find(u => u.id === card.userId) || allUsers.find(u => u.rol === card.rol);
     if (targetUser) {
       dbService.setCurrentUser(targetUser);
       sessionStorage.setItem('gedipi_is_logged_in', 'true');
-      onLoginSuccess(targetUser);
+      setIsLoginOpen(false);
+      startTransition(() => {
+        onLoginSuccess(targetUser);
+      });
     } else {
       dbService.switchRole(card.rol);
       const currentUser = dbService.getCurrentUser();
       sessionStorage.setItem('gedipi_is_logged_in', 'true');
-      onLoginSuccess(currentUser);
+      setIsLoginOpen(false);
+      startTransition(() => {
+        onLoginSuccess(currentUser);
+      });
     }
   };
 
-  const handleLogoError = () => {
-    if (logoSrc === '/logo-undc.png') {
-      setLogoSrc('/logo-undc.jpg');
-    } else if (logoSrc === '/logo-undc.jpg') {
-      setLogoSrc('/logo-undc.svg');
-    }
-  };
+  const filteredCards = ROLES_CATALOG.filter(card => {
+    if (quickTab === 'academico') return ['Tesista', 'Asesor / Coasesor', 'Biblioteca Central'].includes(card.rol);
+    if (quickTab === 'autoridades')
+      return [
+        'Unidad de Investigación',
+        'Comité de Investigación',
+        'Jurado Evaluador',
+        'Decanato',
+        'Mesa de Partes (STD)'
+      ].includes(card.rol);
+    return ['OPP', 'DGA', 'Oficina de Abastecimiento', 'Contabilidad / Tesorería'].includes(card.rol);
+  });
 
-  const filteredCards = ROLES_CATALOG.filter(card => card.proceso === quickTab);
-  const currentRoleInfo = ROLES_CATALOG.find(r => r.rol === selectedRole);
-  const SelectedRoleIcon = currentRoleInfo?.icon || GraduationCap;
+  const radarCount = dbService.getRadarPertinencia().filter(r => r.estado === 'VIGENTE').length;
+  const activeManual = selectedManualCode
+    ? MANUALES_PORTAL.find(m => m.codigo === selectedManualCode)
+    : null;
+  const manualMeta = selectedManualCode
+    ? MANUALES_OFICIALES_GEDIPI.find(m => m.codigo === selectedManualCode) || MANUALES_OFICIALES_GEDIPI[0]
+    : null;
+
+  const descargarManualHTML = (codigo: string, nombre: string) => {
+    const info = MANUALES_OFICIALES_GEDIPI.find(m => m.codigo === codigo);
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${nombre}</title><style>body{font-family:Arial,sans-serif;max-width:820px;margin:32px auto;color:#1e293b;line-height:1.6}h1{color:#0b5394;border-bottom:3px solid #ffc107;padding-bottom:8px}.tag{background:#e0f2fe;color:#0b5394;padding:4px 10px;border-radius:6px;font-weight:bold;font-size:12px}</style></head><body><span class="tag">UNDC — PLATAFORMA GEDIPI</span><h1>${nombre}</h1><p><strong>Audiencia / Rol:</strong> ${info?.rol || ''}</p><p>${info?.descripcion || ''}</p><h3>Contenidos Clave del Manual Oficial</h3><ul>${(info?.capitulosClave || []).map(c => `<li>${c}</li>`).join('')}</ul></body></html>`;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${nombre.replace(/\s+/g, '_')}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
-    <div className="relative min-h-[100dvh] w-full overflow-x-hidden overflow-y-auto bg-[#071633] text-white font-sans selection:bg-amber-400 selection:text-slate-950 flex flex-col">
-      {/* ================================================================== */}
-      {/* A. FONDO GENERAL (CANVAS AZUL PROFUNDO + GLOWS + RED CONSTELACIÓN) */}
-      {/* ================================================================== */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0"
-        style={{
-          background:
-            'radial-gradient(circle at 20% 18%, #0d2552 0%, rgba(13, 37, 82, 0.72) 38%, transparent 68%), radial-gradient(circle at 82% 85%, #050e24 0%, #071633 70%)'
-        }}
-      />
-
-      {/* Iluminación ambiental dorada cálida en la esquina superior izquierda */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed -top-24 -left-24 z-0 h-80 w-80 sm:h-[430px] sm:w-[430px] rounded-full bg-amber-400/20 blur-[130px]"
-      />
-
-      {/* Resplandor sutil cian central en escritorio para profundidad */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed top-1/2 left-[28%] -translate-y-1/2 z-0 hidden lg:block h-72 w-72 rounded-full bg-sky-400/10 blur-[120px]"
-      />
-
-      {/* Constelación / red de nodos sutil en la esquina inferior izquierda */}
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 420 300"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className="pointer-events-none fixed bottom-0 left-0 z-0 w-64 h-44 sm:w-80 sm:h-56 lg:w-[420px] lg:h-[300px] opacity-65 select-none"
-      >
-        <defs>
-          <filter id="nodeGlow" x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="2.5" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
-        {/* Conexiones de red */}
-        <g strokeOpacity="0.32" strokeWidth="1.15">
-          <line x1="22" y1="272" x2="88" y2="218" stroke="#38bdf8" />
-          <line x1="88" y1="218" x2="156" y2="256" stroke="#eab308" />
-          <line x1="88" y1="218" x2="64" y2="148" stroke="#38bdf8" />
-          <line x1="64" y1="148" x2="144" y2="170" stroke="#eab308" />
-          <line x1="144" y1="170" x2="156" y2="256" stroke="#38bdf8" />
-          <line x1="144" y1="170" x2="232" y2="208" stroke="#38bdf8" />
-          <line x1="232" y1="208" x2="156" y2="256" stroke="#eab308" />
-          <line x1="232" y1="208" x2="312" y2="262" stroke="#38bdf8" />
-          <line x1="232" y1="208" x2="268" y2="146" stroke="#eab308" />
-          <line x1="144" y1="170" x2="196" y2="108" stroke="#38bdf8" />
-          <line x1="64" y1="148" x2="18" y2="112" stroke="#eab308" />
-          <line x1="156" y1="256" x2="238" y2="286" stroke="#38bdf8" />
-          <line x1="312" y1="262" x2="378" y2="244" stroke="#eab308" />
-        </g>
-        {/* Nodos luminosos dorados y celestes */}
-        <g filter="url(#nodeGlow)">
-          <circle cx="22" cy="272" r="3.2" fill="#38bdf8" />
-          <circle cx="88" cy="218" r="4.2" fill="#fde047" />
-          <circle cx="156" cy="256" r="3.8" fill="#38bdf8" />
-          <circle cx="64" cy="148" r="3.4" fill="#38bdf8" />
-          <circle cx="144" cy="170" r="4.5" fill="#eab308" />
-          <circle cx="232" cy="208" r="3.8" fill="#7dd3fc" />
-          <circle cx="268" cy="146" r="2.8" fill="#fde047" />
-          <circle cx="196" cy="108" r="2.6" fill="#38bdf8" />
-          <circle cx="312" cy="262" r="3.6" fill="#eab308" />
-          <circle cx="378" cy="244" r="2.6" fill="#38bdf8" />
-          <circle cx="18" cy="112" r="2.4" fill="#fde047" />
-          <circle cx="238" cy="286" r="2.5" fill="#7dd3fc" />
-        </g>
-      </svg>
-
-      {/* ================================================================== */}
-      {/* CONTENEDOR PRINCIPAL: COLUMNA ÚNICA MÓVIL / SPLIT 55%-45% DESKTOP  */}
-      {/* ================================================================== */}
-      <div className="relative z-10 flex-1 w-full max-w-[1440px] mx-auto flex flex-col lg:flex-row items-center justify-start lg:justify-between px-4 py-6 sm:px-6 lg:px-12 xl:px-16 gap-6 lg:gap-8">
-        {/* ================================================================ */}
-        {/* B. PANEL IZQUIERDO: IDENTIDAD INSTITUCIONAL (55% EN DESKTOP)     */}
-        {/* ================================================================ */}
-        <section className="w-full lg:w-[55%] flex flex-col items-center text-center lg:py-6">
-          {/* 1. Escudo Institucional */}
-          <div className="mb-3 lg:mb-5 flex justify-center">
-            <div className="w-16 h-16 lg:w-28 lg:h-28 rounded-full bg-white p-1.5 lg:p-2 shadow-2xl border-2 border-amber-300/60 ring-4 ring-amber-200/15 flex items-center justify-center shrink-0 transition-transform duration-300 hover:scale-105">
-              <img
-                src={logoSrc}
-                alt="Escudo Oficial de la Universidad Nacional de Cañete"
-                className="w-full h-full object-contain drop-shadow-sm select-none"
-                onError={handleLogoError}
-              />
+    <div className="min-h-screen bg-[#f4f6f9] text-slate-800 font-sans flex flex-col">
+      {/* 1. BARRA SUPERIOR BLANCA OFICIAL GEDIPI UNDC */}
+      <header className="bg-white border-b border-slate-200 shadow-sm sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={logoSrc}
+              onError={handleLogoError}
+              alt="Escudo Universidad Nacional de Cañete"
+              className="w-11 h-11 object-contain flex-shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm sm:text-base font-black text-[#0b5394] tracking-tight truncate">
+                  GEDIPI <span className="font-semibold text-slate-600">(Gestión Digital de Procesos de Investigación)</span>
+                </h1>
+              </div>
+              <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                <span>Universidad Nacional de Cañete — Vicerrectorado de Investigación</span>
+                <span
+                  className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[10px] font-bold border ${
+                    serverOnline
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                      : 'bg-amber-50 border-amber-200 text-amber-700'
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${serverOnline ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                  {serverOnline ? 'PostgreSQL ingenia_undc' : 'Modo Local'}
+                </span>
+              </div>
             </div>
           </div>
 
-          {/* 2. Nombre de la Universidad */}
-          <h1 className="font-serif text-lg sm:text-xl lg:text-3xl font-bold uppercase tracking-wide text-white drop-shadow-sm">
-            UNIVERSIDAD NACIONAL DE CAÑETE
-          </h1>
-
-          {/* 3. Insignia SUNEDU */}
-          <div className="mt-2.5 lg:mt-3.5 inline-flex items-center gap-1.5 rounded-full border border-amber-400/60 bg-amber-500/10 px-4 py-1 text-xs font-semibold tracking-widest text-amber-200 uppercase shadow-sm">
-            <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span>SUNEDU LICENCIADA</span>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsSolicitudModalOpen(true)}
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#0b5394] hover:bg-blue-50 rounded-md border border-[#0b5394]/30 transition-colors"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Solicitar Cuenta</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsLoginOpen(true)}
+              className="px-4 py-2 bg-[#0b5ed7] hover:bg-[#094db3] text-white text-xs sm:text-sm font-black rounded-md shadow-sm inline-flex items-center gap-2 tracking-wide transition-colors"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>INICIAR SESIÓN</span>
+            </button>
           </div>
+        </div>
+      </header>
 
-          {/* 4 & 5. Título Principal Hero + 4 Íconos Vectoriales Flotantes (Solo Desktop) */}
-          <div className="relative mt-4 lg:mt-10 w-full max-w-2xl lg:px-20 lg:py-10">
-            {/* Ícono 1: Arriba-izquierda (estructura molecular / red geométrica) */}
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 64 64"
-              fill="none"
-              className="hidden lg:block absolute top-0 left-2 w-12 h-12 xl:w-14 xl:h-14 opacity-85 pointer-events-none"
-            >
-              <line x1="16" y1="20" x2="32" y2="12" stroke="#38bdf8" strokeWidth="1.6" />
-              <line x1="32" y1="12" x2="48" y2="22" stroke="#eab308" strokeWidth="1.6" />
-              <line x1="16" y1="20" x2="26" y2="42" stroke="#eab308" strokeWidth="1.6" />
-              <line x1="26" y1="42" x2="48" y2="22" stroke="#38bdf8" strokeWidth="1.6" />
-              <line x1="26" y1="42" x2="46" y2="48" stroke="#38bdf8" strokeWidth="1.6" />
-              <circle cx="32" cy="12" r="4" stroke="#eab308" strokeWidth="1.8" fill="#071633" />
-              <circle cx="16" cy="20" r="3.5" stroke="#38bdf8" strokeWidth="1.8" fill="#071633" />
-              <circle cx="48" cy="22" r="3.5" stroke="#38bdf8" strokeWidth="1.8" fill="#071633" />
-              <circle cx="26" cy="42" r="4.5" stroke="#eab308" strokeWidth="1.8" fill="#071633" />
-              <circle cx="46" cy="48" r="3" stroke="#38bdf8" strokeWidth="1.8" fill="#071633" />
-            </svg>
+      {/* 2. CONTENIDO CENTRAL PORTADA GEDIPI */}
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5 flex-1">
+        {/* TRES GRANDES BLOQUES HORIZONTALES DE COLORES */}
+        <section className="space-y-3" aria-label="Accesos principales GEDIPI">
+          {/* Bloque 1: Verde Oscuro */}
+          <button
+            type="button"
+            onClick={() => setActiveSection(prev => (prev === 'buscador' ? 'none' : 'buscador'))}
+            className="w-full text-left bg-[#146c43] hover:bg-[#115c39] text-white rounded-md p-5 sm:p-6 shadow-sm transition-all flex items-center justify-between gap-4 border-l-8 border-[#0b3d26]"
+          >
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="w-12 h-12 rounded-md bg-white/15 flex items-center justify-center flex-shrink-0">
+                <FileText className="w-7 h-7 text-white" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-lg sm:text-xl font-black tracking-wide uppercase">
+                  PROYECTOS DE INVESTIGACIÓN
+                </h2>
+                <p className="text-xs sm:text-sm text-emerald-100 mt-0.5">
+                  Explore tesis, proyectos docentes y líneas registradas en la Universidad Nacional de Cañete.
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-5 h-5 flex-shrink-0 opacity-85" />
+          </button>
 
-            {/* Ícono 2: Arriba-derecha (cubo / hexágono de innovación con nodos) */}
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 64 64"
-              fill="none"
-              className="hidden lg:block absolute top-0 right-2 w-12 h-12 xl:w-14 xl:h-14 opacity-85 pointer-events-none"
-            >
-              <polygon
-                points="32,8 52,19.5 52,44.5 32,56 12,44.5 12,19.5"
-                stroke="#38bdf8"
-                strokeWidth="1.6"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M12 19.5L32 31M52 19.5L32 31M32 31V56"
-                stroke="#eab308"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-              <circle cx="32" cy="8" r="3" fill="#eab308" />
-              <circle cx="52" cy="19.5" r="2.8" fill="#38bdf8" />
-              <circle cx="12" cy="19.5" r="2.8" fill="#38bdf8" />
-              <circle cx="32" cy="31" r="3.2" fill="#eab308" />
-              <circle cx="32" cy="56" r="2.8" fill="#38bdf8" />
-            </svg>
+          {/* Bloque 2: Celeste / Turquesa */}
+          <button
+            type="button"
+            onClick={() => setActiveSection(prev => (prev === 'como-hacer' ? 'none' : 'como-hacer'))}
+            className="w-full text-left bg-[#0aa2c0] hover:bg-[#088aa4] text-white rounded-md p-5 sm:p-6 shadow-sm transition-all flex items-center justify-between gap-4 border-l-8 border-[#06687c]"
+          >
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="w-12 h-12 rounded-md bg-white/20 flex items-center justify-center flex-shrink-0">
+                <Pencil className="w-7 h-7 text-white" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-lg sm:text-xl font-black tracking-wide uppercase">
+                  CÓMO HACER UN PROYECTO
+                </h2>
+                <p className="text-xs sm:text-sm text-cyan-50 mt-0.5">
+                  Guía paso a paso según RCU N° 068-2026 y RCO N° 503-2025 (Pregrado, Posgrado y TSP).
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-5 h-5 flex-shrink-0 opacity-85" />
+          </button>
 
-            {/* Ícono 3: Abajo-izquierda (lupa analítica con gráfico de barras dentro) */}
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 64 64"
-              fill="none"
-              className="hidden lg:block absolute bottom-0 left-2 w-12 h-12 xl:w-14 xl:h-14 opacity-85 pointer-events-none"
-            >
-              <circle cx="28" cy="27" r="16" stroke="#38bdf8" strokeWidth="1.8" />
-              <line x1="39.5" y1="38.5" x2="53" y2="52" stroke="#eab308" strokeWidth="2.6" strokeLinecap="round" />
-              <rect x="19" y="29" width="3.5" height="7" rx="1" stroke="#38bdf8" strokeWidth="1.4" />
-              <rect x="26" y="24" width="3.5" height="12" rx="1" stroke="#eab308" strokeWidth="1.4" />
-              <rect x="33" y="20" width="3.5" height="16" rx="1" stroke="#38bdf8" strokeWidth="1.4" />
-            </svg>
-
-            {/* Ícono 4: Abajo-derecha (red de conexiones / nodos ramificados) */}
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 64 64"
-              fill="none"
-              className="hidden lg:block absolute bottom-0 right-2 w-12 h-12 xl:w-14 xl:h-14 opacity-85 pointer-events-none"
-            >
-              <path
-                d="M14 48V34C14 29 18 26 23 26H41C46 26 50 23 50 18V14"
-                stroke="#38bdf8"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-              <path
-                d="M32 26V14M32 26V48"
-                stroke="#eab308"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-              <circle cx="14" cy="48" r="3.5" stroke="#38bdf8" strokeWidth="1.7" fill="#071633" />
-              <circle cx="32" cy="48" r="3.5" stroke="#eab308" strokeWidth="1.7" fill="#071633" />
-              <circle cx="32" cy="14" r="3.5" stroke="#38bdf8" strokeWidth="1.7" fill="#071633" />
-              <circle cx="50" cy="14" r="3.5" stroke="#eab308" strokeWidth="1.7" fill="#071633" />
-              <circle cx="32" cy="26" r="3.5" fill="#eab308" />
-            </svg>
-
-            <h2 className="text-3xl sm:text-4xl lg:text-5xl xl:text-6xl font-extrabold tracking-tight text-white drop-shadow-md">
-              INGENIA UNDC
-            </h2>
-
-            <p className="mt-1.5 lg:mt-3 text-slate-300 text-xs sm:text-base lg:text-lg font-normal leading-relaxed">
-              Sistema de Gestión de Investigación y Titulación
-              <span className="block text-slate-300/90 mt-0.5">• Facultad de Ingeniería</span>
-            </p>
-          </div>
-
-          {/* 6. Píldoras Inferiores de Módulos (Desktop: bajo el bloque izquierdo) */}
-          <div className="hidden lg:flex flex-wrap items-center justify-center gap-2.5 mt-8">
-            {MODULE_PILLS.map(pill => (
-              <span
-                key={pill}
-                className="rounded-full border border-white/15 bg-white/5 backdrop-blur-sm px-4 py-1.5 text-xs sm:text-sm text-slate-300"
-              >
-                {pill}
-              </span>
-            ))}
-          </div>
+          {/* Bloque 3: Amarillo / Dorado */}
+          <button
+            type="button"
+            onClick={() => setActiveSection(prev => (prev === 'radar' ? 'none' : 'radar'))}
+            className="w-full text-left bg-[#ffc107] hover:bg-[#efb300] text-slate-900 rounded-md p-5 sm:p-6 shadow-sm transition-all flex items-center justify-between gap-4 border-l-8 border-[#b78800]"
+          >
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="w-12 h-12 rounded-md bg-slate-900/10 flex items-center justify-center flex-shrink-0">
+                <Radar className="w-7 h-7 text-slate-900" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-lg sm:text-xl font-black tracking-wide uppercase">
+                  RADAR DE PERTINENCIA ({String(radarCount).padStart(2, '0')} - Si aún no tienes problema de investigación, puedes acceder al radar)
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-800/85 mt-0.5 font-medium">
+                  Banco oficial de problemas prioritarios publicados por la Unidad de Investigación UNDC.
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-5 h-5 flex-shrink-0 text-slate-900" />
+          </button>
         </section>
 
-        {/* ================================================================ */}
-        {/* C. PANEL DERECHO: TARJETA GLASSMORPHISM DE LOGIN (45% EN DESKTOP)*/}
-        {/* ================================================================ */}
-        <section className="relative w-full lg:w-[45%] flex flex-col items-center justify-center">
-          {/* Destello dorado sutil detrás del borde derecho de la tarjeta */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-8 top-1/2 -translate-y-1/2 z-0 h-72 w-56 rounded-full bg-amber-400/20 blur-[110px]"
-          />
-
-          {/* Tarjeta Glassmorphism */}
-          <div className="relative z-10 w-full max-w-md mx-auto backdrop-blur-xl bg-[#132342]/75 rounded-2xl sm:rounded-[28px] p-5 sm:p-8 shadow-2xl border border-white/20 ring-1 ring-amber-300/20">
-            {/* 2. Cabecera del Formulario */}
-            <div className="text-left">
-              <h3 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
-                Bienvenido al Portal Institucional
-              </h3>
-              <p className="text-sm text-slate-300/80 mt-1">
-                Seleccione su rol y acceda a su panel oficial
-              </p>
-            </div>
-
-            {/* 3. Selector de Pestañas (Segmented Control tipo Píldora) */}
-            <div className="rounded-full bg-slate-800/80 p-1.5 border border-white/10 grid grid-cols-2 gap-1 my-5">
+        {/* BARRA AZUL INTERMEDIA */}
+        <nav className="bg-[#0b5394] text-white rounded-md shadow-sm relative z-20" aria-label="Navegación pública GEDIPI">
+          <div className="flex flex-wrap items-center divide-y sm:divide-y-0 sm:divide-x divide-white/20 text-xs font-black tracking-wide uppercase">
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => setAccessMode('form')}
-                className={`min-h-[46px] rounded-full py-2.5 px-2.5 text-xs sm:text-sm text-center leading-tight transition-all flex items-center justify-center ${
-                  accessMode === 'form'
-                    ? 'bg-white text-slate-900 font-semibold shadow-md'
-                    : 'text-slate-300 hover:text-white font-medium'
+                onClick={() => setCategoriasOpen(prev => !prev)}
+                className={`px-5 py-3.5 inline-flex items-center gap-2 hover:bg-white/10 transition-colors ${
+                  activeSection === 'categorias' ? 'bg-white/15' : ''
                 }`}
               >
-                Formulario de Credenciales
+                <span>CATEGORÍAS</span>
+                <ChevronDown className="w-4 h-4" />
               </button>
-              <button
-                type="button"
-                onClick={() => setAccessMode('quick')}
-                className={`min-h-[46px] rounded-full py-2.5 px-2.5 text-xs sm:text-sm text-center leading-tight transition-all flex items-center justify-center ${
-                  accessMode === 'quick'
-                    ? 'bg-white text-slate-900 font-semibold shadow-md'
-                    : 'text-slate-300 hover:text-white font-medium'
-                }`}
-              >
-                Acceso Rápido
-              </button>
-            </div>
-
-            {/* ============================================================ */}
-            {/* MODO 1: FORMULARIO DE CREDENCIALES                           */}
-            {/* ============================================================ */}
-            {accessMode === 'form' && (
-              <form onSubmit={handleFormLogin} className="space-y-4">
-                {error && (
-                  <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-400/40 text-rose-200 text-xs flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
-                    <span>{error}</span>
-                  </div>
-                )}
-
-                {/* 1. ROL INSTITUCIONAL */}
-                <div>
-                  <label
-                    htmlFor="login-role-select"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5"
-                  >
-                    1. ROL INSTITUCIONAL
-                  </label>
-                  <div className="relative">
-                    <SelectedRoleIcon className="w-4 h-4 text-amber-300 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <select
-                      id="login-role-select"
-                      value={selectedRole}
-                      onChange={e => handleRoleSelectChange(e.target.value as RolUsuario)}
-                      className="w-full min-h-[46px] rounded-xl bg-slate-900/70 border border-white/15 pl-10 pr-10 py-3 text-white text-base sm:text-sm font-medium focus:outline-none focus:border-amber-300/60 focus:ring-2 focus:ring-blue-500/30 appearance-none cursor-pointer transition-all"
-                    >
-                      <optgroup label="PROCESO 1: TITULACIÓN (8 Roles)" className="bg-slate-950 text-amber-300">
-                        <option value="Tesista" className="bg-slate-900 text-white">
-                          Tesista — Egresado / Solicitud &amp; Tesis
-                        </option>
-                        <option value="Unidad de Investigación" className="bg-slate-900 text-white">
-                          Unidad de Investigación — Dirección &amp; V°B°
-                        </option>
-                        <option value="Asesor / Coasesor" className="bg-slate-900 text-white">
-                          Asesor / Coasesor — A1, Proyecto &amp; 90 Días
-                        </option>
-                        <option value="Jurado Evaluador" className="bg-slate-900 text-white">
-                          Jurado Evaluador — Dictamen, Aptitud &amp; Acta
-                        </option>
-                        <option value="Comité de Investigación" className="bg-slate-900 text-white">
-                          Comité de Investigación — Terna de Jurados
-                        </option>
-                        <option value="Decanato" className="bg-slate-900 text-white">
-                          Decanato — Resoluciones Decanales (RD)
-                        </option>
-                        <option value="Mesa de Partes (STD)" className="bg-slate-900 text-white">
-                          Mesa de Partes (STD) — Trámite Oficial
-                        </option>
-                        <option value="Biblioteca Central" className="bg-slate-900 text-white">
-                          Biblioteca Central — ALICIA / RENATI
-                        </option>
-                      </optgroup>
-                      <optgroup label="PROCESO 2: FERIAS FINFO &amp; LOGÍSTICA (4 Roles)" className="bg-slate-950 text-amber-300">
-                        <option value="OPP" className="bg-slate-900 text-white">
-                          OPP — Presupuesto &amp; Metas POI
-                        </option>
-                        <option value="DGA" className="bg-slate-900 text-white">
-                          DGA — Dirección General de Administración
-                        </option>
-                        <option value="Oficina de Abastecimiento" className="bg-slate-900 text-white">
-                          Oficina de Abastecimiento — Órdenes &amp; TDR
-                        </option>
-                        <option value="Contabilidad / Tesorería" className="bg-slate-900 text-white">
-                          Contabilidad / Tesorería — SIAF &amp; Pagos
-                        </option>
-                      </optgroup>
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  </div>
-
-                  {/* Tarjeta de Vista Previa del Usuario Seleccionado */}
-                  {currentRoleInfo && (
-                    <div className="rounded-xl bg-slate-800/55 border border-white/15 p-3 mt-2.5 flex items-center gap-3.5">
-                      <div className="w-10 h-10 rounded-full bg-sky-100 text-slate-900 flex items-center justify-center shrink-0 shadow-sm">
-                        <User className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0 flex-1 text-left">
-                        <p className="text-sm font-bold text-white truncate">{currentRoleInfo.nombre}</p>
-                        <p className="text-xs text-slate-300 truncate">{currentRoleInfo.cargo}</p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* 2. CORREO INSTITUCIONAL */}
-                <div>
-                  <label
-                    htmlFor="login-email-input"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-300 mt-4 mb-1.5"
-                  >
-                    2. CORREO INSTITUCIONAL
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="login-email-input"
-                      type="email"
-                      required
-                      value={email}
-                      onChange={e => setEmail(e.target.value)}
-                      placeholder="usuario@undc.edu.pe"
-                      className="w-full min-h-[46px] rounded-xl bg-slate-900/70 border border-white/15 pl-10 pr-4 py-3 text-white text-base sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-amber-300/60 focus:ring-2 focus:ring-blue-500/30 transition-all"
-                    />
-                  </div>
-                </div>
-
-                {/* 3. CONTRASEÑA DE ACCESO */}
-                <div>
-                  <label
-                    htmlFor="login-password-input"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-300 mt-4 mb-1.5"
-                  >
-                    3. CONTRASEÑA DE ACCESO
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="login-password-input"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      value={password}
-                      onChange={e => setPassword(e.target.value)}
-                      placeholder="Contraseña"
-                      className="w-full min-h-[46px] rounded-xl bg-slate-900/70 border border-white/15 pl-10 pr-12 py-3 text-white text-base sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-amber-300/60 focus:ring-2 focus:ring-blue-500/30 transition-all"
-                    />
+              {categoriasOpen && (
+                <div className="absolute left-0 top-full mt-1 w-64 bg-white text-slate-800 rounded-md shadow-xl border border-slate-200 py-1 z-30 normal-case">
+                  {['TODAS', 'PREGRADO', 'POSGRADO', 'SEGUNDA_ESPECIALIDAD', 'PROYECTOS DOCENTES'].map(cat => (
                     <button
+                      key={cat}
                       type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[46px] min-h-[46px] flex items-center justify-center text-slate-400 hover:text-white transition-colors rounded-lg"
-                      aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                      title={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
+                      onClick={() => {
+                        setSelectedCategoria(cat);
+                        setCategoriasOpen(false);
+                        setActiveSection('categorias');
+                      }}
+                      className="w-full text-left px-4 py-2 text-xs font-bold hover:bg-blue-50 text-slate-700"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {cat.replace('_', ' ')}
                     </button>
-                  </div>
+                  ))}
                 </div>
+              )}
+            </div>
 
-                {/* Botón Principal CTA */}
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="w-full min-h-[48px] rounded-full bg-gradient-to-r from-[#1366d6] to-[#1d7dfa] hover:from-[#1870e8] hover:to-[#2b89ff] text-white font-semibold text-base sm:text-sm py-3.5 px-6 mt-6 shadow-lg shadow-blue-600/35 flex items-center justify-center gap-2 transition-all active:scale-[0.99] disabled:opacity-75 cursor-pointer"
-                >
-                  {isSubmitting ? (
-                    <span className="flex items-center gap-2">
-                      <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      <span>Iniciando sesión...</span>
-                    </span>
-                  ) : (
-                    <>
-                      <span>Iniciar Sesión en mi Panel</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-              </form>
+            <button
+              type="button"
+              onClick={() => setActiveSection('buscador')}
+              className={`px-5 py-3.5 inline-flex items-center gap-2 hover:bg-white/10 transition-colors ${
+                activeSection === 'buscador' ? 'bg-white/15' : ''
+              }`}
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>BUSCAR INVESTIGADOR</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('buscador')}
+              className="px-5 py-3.5 inline-flex items-center gap-2 hover:bg-white/10 transition-colors"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>BUSCAR PROYECTO</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('verificar')}
+              className={`px-5 py-3.5 inline-flex items-center gap-2 hover:bg-white/10 transition-colors ${
+                activeSection === 'verificar' ? 'bg-white/15' : ''
+              }`}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>AYUDA / VERIFICACIÓN QR</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('cartelera')}
+              className={`px-5 py-3.5 inline-flex items-center gap-2 hover:bg-white/10 transition-colors ${
+                activeSection === 'cartelera' ? 'bg-white/15' : ''
+              }`}
+            >
+              <span>SUSTENTACIONES 72H</span>
+            </button>
+          </div>
+        </nav>
+
+        {/* PANEL INTERACTIVO SEGÚN BLOQUE O OPCIÓN SELECCIONADA */}
+        {activeSection !== 'none' && (
+          <section className="bg-white rounded-md border border-slate-200 shadow-sm p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <h3 className="text-sm font-black text-[#0b5394] uppercase">
+                {activeSection === 'como-hacer'
+                  ? 'Cómo Hacer un Proyecto de Investigación — Reglamento RCU N° 068-2026'
+                  : activeSection === 'categorias'
+                  ? `Catálogo de Modalidades y Escuelas UNDC (${selectedCategoria})`
+                  : activeSection === 'radar'
+                  ? 'Radar de Pertinencia UNDC — Problemas Prioritarios'
+                  : activeSection === 'verificar'
+                  ? 'Mesa de Ayuda y Verificación de Autenticidad (QR / Hash)'
+                  : activeSection === 'cartelera'
+                  ? 'Cartelera Pública de Sustentaciones (72h)'
+                  : 'Buscador Público de Investigadores y Proyectos UNDC'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActiveSection('none')}
+                className="text-xs font-bold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"
+              >
+                <X className="w-4 h-4" /> Cerrar
+              </button>
+            </div>
+
+            {activeSection === 'como-hacer' && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                {[
+                  {
+                    paso: '1. Registro e Idea',
+                    desc: 'Inicie sesión o elija un tema del Radar de Pertinencia, seleccione su modalidad y genere el Formato N° 01.'
+                  },
+                  {
+                    paso: '2. Anteproyecto, Jurado y Avances',
+                    desc: 'Suba su anteproyecto para V°B° del Asesor, obtenga terna de 3 jurados y presente sus 3 informes parciales (90/180/270 días).'
+                  },
+                  {
+                    paso: '3. Informe Final, Defensa y Repositorio',
+                    desc: 'Valide similitud (RCO 503-2025), sustente ante jurado, obtenga Anexo 9 y publique en ALICIA / RENATI.'
+                  }
+                ].map(item => (
+                  <div key={item.paso} className="p-4 rounded-md bg-cyan-50 border border-cyan-200">
+                    <p className="font-black text-cyan-900">{item.paso}</p>
+                    <p className="text-slate-700 mt-1 leading-relaxed">{item.desc}</p>
+                  </div>
+                ))}
+              </div>
             )}
 
-            {/* ============================================================ */}
-            {/* MODO 2: ACCESO RÁPIDO POR ROL (1 CLIC - 12 ROLES)            */}
-            {/* ============================================================ */}
-            {accessMode === 'quick' && (
-              <div className="space-y-4">
-                <div className="rounded-xl bg-slate-900/65 p-1 border border-white/10 grid grid-cols-2 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setQuickTab('titulacion')}
-                    className={`min-h-[46px] rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-all ${
-                      quickTab === 'titulacion'
-                        ? 'bg-gradient-to-r from-[#1366d6] to-[#1d7dfa] text-white shadow-sm'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    Titulación (8)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setQuickTab('finfo')}
-                    className={`min-h-[46px] rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition-all ${
-                      quickTab === 'finfo'
-                        ? 'bg-amber-500 text-slate-950 shadow-sm'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    FINFO &amp; Logística (4)
-                  </button>
+            {activeSection === 'categorias' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div className="space-y-2">
+                  <p className="font-black text-[#0b5394] uppercase">Modalidades Permitidas</p>
+                  {CATALOGO_MODALIDADES_RCU068.filter(
+                    m =>
+                      selectedCategoria === 'TODAS' ||
+                      m.nivelPermitido.includes(selectedCategoria as any)
+                  ).map(m => (
+                    <div key={m.modalidad} className="p-2.5 rounded border border-slate-200 bg-slate-50">
+                      <p className="font-bold text-slate-900">{m.modalidad}</p>
+                      <p className="text-slate-600 text-[11px]">
+                        Max. autores: {m.maxAutores} • Similitud {'<='} {m.umbralSimilitudMaximo}% • Jurados: {m.juradosTitulares}+{m.juradosAccesitarios}
+                      </p>
+                    </div>
+                  ))}
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[360px] overflow-y-auto pr-1">
-                  {filteredCards.map(card => {
-                    const IconComponent = card.icon;
-                    return (
-                      <button
-                        key={card.rol}
-                        type="button"
-                        onClick={() => handleQuickLogin(card)}
-                        className="w-full min-h-[46px] p-3 rounded-xl bg-slate-800/55 hover:bg-slate-800/90 border border-white/15 hover:border-amber-300/60 transition-all text-left flex flex-col justify-between group cursor-pointer"
-                      >
-                        <div className="flex items-start gap-2.5">
-                          <div className="w-9 h-9 rounded-full bg-sky-100/15 border border-sky-300/30 text-amber-300 flex items-center justify-center shrink-0">
-                            <IconComponent className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <h4 className="text-xs font-bold text-white leading-tight truncate">
-                              {card.rol}
-                            </h4>
-                            <p className="text-[11px] text-slate-300 truncate mt-0.5">{card.nombre}</p>
-                            <p className="text-[10px] text-slate-400 truncate">{card.cargo}</p>
-                          </div>
-                        </div>
-
-                        <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-between text-[11px] font-semibold text-sky-300 group-hover:text-amber-300 transition-colors">
-                          <span>Ingresar directo</span>
-                          <ArrowRight className="w-3.5 h-3.5 transform group-hover:translate-x-1 transition-transform" />
-                        </div>
-                      </button>
-                    );
-                  })}
+                <div className="space-y-2">
+                  <p className="font-black text-[#0b5394] uppercase">Escuelas y Programas UNDC</p>
+                  {ESCUELAS_Y_PROGRAMAS_UNDC.map(ep => (
+                    <div key={ep.id} className="p-2.5 rounded border border-slate-200 bg-slate-50 flex items-center justify-between">
+                      <span className="font-bold">{ep.nombre}</span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-[#0b5394]">{ep.nivel}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
 
-            {/* Acción secundaria: Solicitud de usuario para egresados */}
-            <div className="mt-5 pt-4 border-t border-white/10 flex flex-col items-center gap-2 text-center">
-              <button
-                type="button"
-                onClick={() => setIsSolicitudModalOpen(true)}
-                className="w-full min-h-[46px] rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-200 hover:text-amber-200 transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <UserPlus className="w-4 h-4 text-amber-300 shrink-0" />
-                <span>¿Egresado sin acceso? Solicitar creación de cuenta</span>
-              </button>
-            </div>
+            {(activeSection === 'radar' ||
+              activeSection === 'buscador' ||
+              activeSection === 'verificar' ||
+              activeSection === 'cartelera' ||
+              activeSection === 'guias') && (
+              <div className="rounded-md bg-[#0b1b36] p-4 text-white">
+                <PublicPortalPanel
+                  activeTab={activeSection as PublicPortalTab}
+                  onSelectRadarCode={code => {
+                    try {
+                      localStorage.setItem('gedipi_radar_code_selected', code);
+                    } catch {
+                      // ignore
+                    }
+                    setIsLoginOpen(true);
+                  }}
+                />
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* TABLA INFERIOR CON LOS 6 MANUALES OFICIALES */}
+        <section className="bg-white rounded-md border border-slate-200 shadow-sm overflow-hidden">
+          <div className="bg-[#0b5394] text-white px-4 py-2.5 flex items-center justify-between">
+            <h3 className="text-xs sm:text-sm font-black uppercase tracking-wide flex items-center gap-2">
+              <BookOpen className="w-4 h-4" />
+              <span>Manuales Oficiales del Sistema GEDIPI — UNDC</span>
+            </h3>
+            <span className="text-[11px] font-semibold text-sky-100">6 Documentos Normativos</span>
           </div>
 
-          {/* 6. Píldoras Inferiores de Módulos (Celular / Tablet: debajo de la tarjeta) */}
-          <div className="flex lg:hidden flex-wrap items-center justify-center gap-2 mt-6">
-            {MODULE_PILLS.map(pill => (
-              <span
-                key={pill}
-                className="rounded-full border border-white/15 bg-white/5 backdrop-blur-sm px-4 py-1.5 text-xs sm:text-sm text-slate-300"
-              >
-                {pill}
-              </span>
-            ))}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs sm:text-sm">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase">
+                  <th className="py-2.5 px-4 font-black w-20">Código</th>
+                  <th className="py-2.5 px-4 font-black">Manual Oficial</th>
+                  <th className="py-2.5 px-4 font-black hidden sm:table-cell">Dirigido a</th>
+                  <th className="py-2.5 px-4 font-black text-right w-28">Acción</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {MANUALES_PORTAL.map(manual => (
+                  <tr key={manual.codigo} className="hover:bg-blue-50/40 transition-colors">
+                    <td className="py-2.5 px-4 font-mono font-bold text-[#0b5394]">{manual.codigo}</td>
+                    <td className="py-2.5 px-4 font-bold text-slate-900">{manual.nombre}</td>
+                    <td className="py-2.5 px-4 text-xs text-slate-600 hidden sm:table-cell">{manual.audiencia}</td>
+                    <td className="py-2.5 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedManualCode(manual.codigo)}
+                        className="px-4 py-1.5 bg-[#0b5ed7] hover:bg-[#094db3] text-white text-xs font-black rounded shadow-xs inline-flex items-center gap-1.5"
+                      >
+                        <span>IR</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
-      </div>
+      </main>
 
-      {/* Modal para solicitud de usuario por nuevos egresados */}
+      {/* FOOTER INSTITUCIONAL */}
+      <footer className="bg-white border-t border-slate-200 py-3 px-4 text-center text-[11px] text-slate-500">
+        Universidad Nacional de Cañete (UNDC) — Plataforma GEDIPI • Gestión Digital de Procesos de Investigación (RCU N° 068-2026 & RCO N° 503-2025)
+      </footer>
+
+      {/* MODAL VISOR DEL MANUAL SELECCIONADO */}
+      {activeManual && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200">
+            <div className="bg-[#0b5394] text-white px-5 py-3.5 flex items-center justify-between">
+              <h4 className="font-black text-sm">{activeManual.nombre}</h4>
+              <button type="button" onClick={() => setSelectedManualCode(null)} className="text-white/80 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs text-slate-700">
+              <p>
+                <strong>Público objetivo:</strong> {activeManual.audiencia}
+              </p>
+              <p>{manualMeta?.descripcion}</p>
+              <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-1.5">
+                <p className="font-black text-[#0b5394] uppercase text-[11px]">Capítulos incluidos:</p>
+                {(manualMeta?.capitulosClave || []).map(cap => (
+                  <p key={cap} className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>{cap}</span>
+                  </p>
+                ))}
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => descargarManualHTML(activeManual.codigo, activeManual.nombre)}
+                  className="px-4 py-2 bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold rounded inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Descargar Manual</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL INICIAR SESIÓN (CREDENCIALES + SELECTOR RÁPIDO 12 ROLES PARA PRUEBAS) */}
+      {isLoginOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white text-slate-800 rounded-xl shadow-2xl max-w-xl w-full overflow-hidden border border-slate-200 flex flex-col max-h-[92vh]">
+            <div className="bg-[#0b5394] text-white px-5 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <img src={logoSrc} onError={handleLogoError} alt="UNDC" className="w-8 h-8 rounded-full bg-white p-0.5 object-contain" />
+                <div>
+                  <h3 className="font-black text-sm tracking-wide">INICIAR SESIÓN — GEDIPI UNDC</h3>
+                  <p className="text-[11px] text-sky-100">Acceso Institucional y Selector Rápido de Roles</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setIsLoginOpen(false)} className="text-white/80 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {pendingFirstLoginUser ? (
+                <form
+                  onSubmit={e => {
+                    e.preventDefault();
+                    if (newPass1 !== newPass2) {
+                      setFirstLoginError('Las contraseñas ingresadas no coinciden.');
+                      return;
+                    }
+                    const res = dbService.cambiarPasswordPrimerAcceso(pendingFirstLoginUser.id, newPass1);
+                    if (!res.ok || !res.user) {
+                      setFirstLoginError(res.error || 'No se pudo actualizar la contraseña.');
+                      return;
+                    }
+                    sessionStorage.setItem('gedipi_is_logged_in', 'true');
+                    setPendingFirstLoginUser(null);
+                    setIsLoginOpen(false);
+                    startTransition(() => onLoginSuccess(res.user!));
+                  }}
+                  className="space-y-3"
+                >
+                  <div className="p-3 rounded bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                    <strong>Primer Acceso Obligatorio:</strong> Bienvenido(a) {pendingFirstLoginUser.nombre}. Defina su nueva contraseña personal.
+                  </div>
+                  {firstLoginError && (
+                    <div className="p-2.5 rounded bg-rose-50 border border-rose-200 text-rose-700 text-xs">{firstLoginError}</div>
+                  )}
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newPass1}
+                    onChange={e => setNewPass1(e.target.value)}
+                    placeholder="Nueva contraseña (mín. 6 caracteres)"
+                    className="w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newPass2}
+                    onChange={e => setNewPass2(e.target.value)}
+                    placeholder="Confirmar contraseña"
+                    className="w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <button type="submit" className="w-full py-2.5 rounded bg-[#0b5ed7] text-white font-bold text-sm">
+                    Guardar e Ingresar
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200 text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setAccessMode('form')}
+                      className={`py-2 rounded-md transition-colors ${
+                        accessMode === 'form' ? 'bg-white text-[#0b5394] shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Credenciales Institucionales
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAccessMode('quick')}
+                      className={`py-2 rounded-md transition-colors ${
+                        accessMode === 'quick' ? 'bg-white text-[#0b5394] shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Acceso Rápido (12 Roles)
+                    </button>
+                  </div>
+
+                  {accessMode === 'form' ? (
+                    <form onSubmit={handleFormLogin} className="space-y-3.5 text-xs">
+                      {error && (
+                        <div className="p-2.5 rounded bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                          <span>{error}</span>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block font-bold text-slate-600 uppercase mb-1">1. Rol Institucional</label>
+                        <select
+                          value={selectedRole}
+                          onChange={e => handleRoleSelectChange(e.target.value as RolUsuario)}
+                          className="w-full rounded border border-slate-300 px-3 py-2.5 text-sm bg-white"
+                        >
+                          <optgroup label="PROCESO 1: TITULACIÓN (8 Roles)">
+                            <option value="Tesista">Tesista / Estudiante</option>
+                            <option value="Unidad de Investigación">Unidad de Investigación</option>
+                            <option value="Asesor / Coasesor">Docente Asesor / Coasesor</option>
+                            <option value="Jurado Evaluador">Jurado Evaluador</option>
+                            <option value="Comité de Investigación">Comité de Investigación</option>
+                            <option value="Decanato">Decanato</option>
+                            <option value="Mesa de Partes (STD)">Mesa de Partes (STD)</option>
+                            <option value="Biblioteca Central">Biblioteca Central</option>
+                          </optgroup>
+                          <optgroup label="PROCESO 2: FERIAS FINFO & LOGÍSTICA (4 Roles)">
+                            <option value="OPP">OPP</option>
+                            <option value="DGA">DGA</option>
+                            <option value="Oficina de Abastecimiento">Oficina de Abastecimiento</option>
+                            <option value="Contabilidad / Tesorería">Contabilidad / Tesorería</option>
+                          </optgroup>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block font-bold text-slate-600 uppercase mb-1">2. Correo Institucional</label>
+                        <div className="relative">
+                          <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="email"
+                            required
+                            value={email}
+                            onChange={e => setEmail(e.target.value)}
+                            className="w-full rounded border border-slate-300 pl-9 pr-3 py-2.5 text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block font-bold text-slate-600 uppercase mb-1">3. Contraseña</label>
+                        <div className="relative">
+                          <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type={showPassword ? 'text' : 'password'}
+                            required
+                            value={password}
+                            onChange={e => setPassword(e.target.value)}
+                            className="w-full rounded border border-slate-300 pl-9 pr-10 py-2.5 text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword(!showPassword)}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                          >
+                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={isSubmitting}
+                        className="w-full py-2.5 rounded-md bg-[#0b5ed7] hover:bg-[#094db3] text-white font-black text-sm shadow-sm flex items-center justify-center gap-2"
+                      >
+                        <User className="w-4 h-4" />
+                        <span>{isSubmitting ? 'Verificando...' : 'Ingresar a GEDIPI'}</span>
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-3 gap-1 p-1 rounded bg-slate-100 text-[11px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setQuickTab('academico')}
+                          className={`py-1.5 rounded ${quickTab === 'academico' ? 'bg-[#0b5394] text-white' : 'text-slate-600'}`}
+                        >
+                          Académico (3)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQuickTab('autoridades')}
+                          className={`py-1.5 rounded ${quickTab === 'autoridades' ? 'bg-[#146c43] text-white' : 'text-slate-600'}`}
+                        >
+                          Autoridades (5)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQuickTab('gestion')}
+                          className={`py-1.5 rounded ${quickTab === 'gestion' ? 'bg-[#ffc107] text-slate-900' : 'text-slate-600'}`}
+                        >
+                          Logística (4)
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+                        {filteredCards.map(card => {
+                          const IconComp = card.icon;
+                          return (
+                            <button
+                              key={card.rol}
+                              type="button"
+                              onClick={() => handleQuickLogin(card)}
+                              className="p-2.5 rounded-lg border border-slate-200 hover:border-[#0b5394] hover:bg-blue-50/40 text-left flex items-center gap-2.5 transition-all"
+                            >
+                              <div className="w-8 h-8 rounded-full bg-blue-50 text-[#0b5394] flex items-center justify-center shrink-0">
+                                <IconComp className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-black text-slate-900 truncate">{card.rol}</p>
+                                <p className="text-[11px] text-slate-500 truncate">{card.nombre}</p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="pt-2 border-t border-slate-200 text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsLoginOpen(false);
+                        setIsSolicitudModalOpen(true);
+                      }}
+                      className="text-xs font-bold text-[#0b5394] hover:underline inline-flex items-center gap-1"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>¿Egresado sin acceso? Solicitar creación de cuenta GEDIPI</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL SOLICITUD DE USUARIO */}
       <SolicitudUsuarioGedipiModal
         isOpen={isSolicitudModalOpen}
         onClose={() => setIsSolicitudModalOpen(false)}

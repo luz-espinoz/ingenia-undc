@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Inbox,
   FileCheck,
@@ -14,8 +14,12 @@ import {
   LayoutDashboard
 } from 'lucide-react';
 import { Usuario, ExpedienteTitulacion } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { FlujoActividadCard } from '../common/FlujoActividadCard';
+import { DashboardKpiGrid } from '../common/AnalyticsCharts';
+import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
+import { AdminBandejaPendientes } from './AdminBandejaPendientes';
+import { emitAppToast } from '../common/ToastContainer';
 
 interface MesaPartesDashboardProps {
   currentUser: Usuario;
@@ -30,7 +34,16 @@ export const MesaPartesDashboard: React.FC<MesaPartesDashboardProps> = ({
   activeStepId,
   onSelectStepId
 }) => {
-  const expedientes = dbService.getExpedientes();
+  const [expedientes, setExpedientes] = useState<ExpedienteTitulacion[]>(() => dbService.getExpedientes());
+
+  useEffect(() => {
+    const unsub = dbService.subscribe(() => {
+      setExpedientes(dbService.getExpedientes());
+    });
+    return () => unsub();
+  }, []);
+
+  const isResumen = !activeStepId || activeStepId === 'resumen';
   const [selectedExpId, setSelectedExpId] = useState(expedientes[0]?.id || '');
   const [tipoTramite, setTipoTramite] = useState<'A1_ASESOR' | 'FUT_JURADO' | 'SOLICITUD_REPOSITORIO'>('A1_ASESOR');
   const [codigoSTD, setCodigoSTD] = useState('STD-2026-00418');
@@ -57,11 +70,27 @@ export const MesaPartesDashboard: React.FC<MesaPartesDashboardProps> = ({
 
   const showFeedback = (msg: string) => {
     setFeedback(msg);
+    emitAppToast({ title: 'Mesa de Partes STD', message: msg, variant: 'success' });
     setTimeout(() => setFeedback(null), 4000);
   };
 
   const handleDerivarAUnidad = (e: React.FormEvent) => {
     e.preventDefault();
+    if (tipoTramite === 'A1_ASESOR') {
+      const check = validarPermisoYPrecondicion('E1_DERIVAR_STD', currentUser.rol, selectedExp);
+      if (!check.permitido) {
+        alert(check.motivo);
+        return;
+      }
+      try {
+        dbService.derivarExpedienteSTD(selectedExp.id, 'Mesa de Partes (STD)', 'Unidad de Investigación', observaciones);
+        showFeedback(`Expediente ${codigoSTD} derivado exitosamente a la Unidad de Investigación vía STD.`);
+        return;
+      } catch (err: any) {
+        alert(err.message);
+        return;
+      }
+    }
 
     dbService.agregarNotificacion({
       expediente_id: selectedExp.id,
@@ -69,7 +98,7 @@ export const MesaPartesDashboard: React.FC<MesaPartesDashboardProps> = ({
       origen_rol: 'Mesa de Partes (STD)',
       origen_nombre: currentUser.nombre,
       destino_rol: 'Unidad de Investigación',
-      tipo_documento: tipoTramite === 'A1_ASESOR' ? 'SOLICITUD' : 'FUT',
+      tipo_documento: 'FUT',
       canal: 'Ambos',
       asunto: `${asunto} (${codigoSTD})`,
       mensaje: `Mesa de Partes ha recepcionado y derivado formalmente el expediente ${codigoSTD} remitido por ${remitente}. Requisitos verificados y conforme.`,
@@ -112,6 +141,41 @@ export const MesaPartesDashboard: React.FC<MesaPartesDashboardProps> = ({
           </button>
         </div>
       </div>
+
+      <TurnoEstadoBanner currentUser={currentUser} expediente={selectedExp} />
+
+      {!isResumen && (
+        <div className="flex items-center justify-between gap-2 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onSelectStepId?.('resumen')}
+              className="text-slate-600 dark:text-slate-300 hover:text-undc-primary font-bold flex items-center gap-1"
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              <span>Ver Trámites Pendientes</span>
+            </button>
+            <span className="text-slate-300">/</span>
+            <span className="font-mono font-black text-undc-primary bg-blue-50 px-2 py-0.5 rounded">MP1</span>
+            <span className="font-bold">Derivación a Unidad (STD)</span>
+          </div>
+        </div>
+      )}
+
+      {isResumen && (
+        <>
+          <AdminBandejaPendientes currentUser={currentUser} onOpenSTDBandeja={onOpenSTDBandeja} />
+
+          <DashboardKpiGrid
+            items={[
+              { label: 'Expedientes en STD', value: expedientes.length, sublabel: 'Foliados en Sistema', tone: 'primary' },
+              { label: 'Registro Activo', value: codigoSTD, sublabel: 'Mesa de Partes Virtual', tone: 'emerald' },
+              { label: 'Tipo de Trámite', value: tipoTramite, sublabel: 'FUT / Formato A1 / Repo', tone: 'amber' },
+              { label: 'Ventanilla Única', value: 'ONLINE', sublabel: 'Derivación Inmediata UI', tone: 'emerald' }
+            ]}
+          />
+        </>
+      )}
 
       {feedback && (
         <div className="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold rounded-xl flex items-center gap-2 animate-in fade-in shadow-xs">

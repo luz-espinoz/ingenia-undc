@@ -1,25 +1,25 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  DollarSign,
-  Truck,
   CheckCircle,
   FileCheck,
   Send,
-  Sparkles,
-  ShieldCheck,
   Building2,
-  Receipt,
   BarChart3,
   Landmark,
   Package,
   CreditCard,
   Inbox,
   FileText,
-  Award
+  Award,
+  LayoutDashboard
 } from 'lucide-react';
-import { Usuario, FeriaFinfoLogistica, RolUsuario } from '../../types';
-import { dbService } from '../../services/db';
+import { Usuario, FeriaFinfoLogistica } from '../../types';
+import { dbService, validarPermisoFinfo } from '../../services/db';
 import { FlujoActividadCard } from '../common/FlujoActividadCard';
+import { DashboardKpiGrid, SiafProgressBarChart } from '../common/AnalyticsCharts';
+import { TurnoEstadoBanner, CandadoAccionAlert } from '../common/TurnoEstadoBanner';
+import { AdminBandejaPendientes } from './AdminBandejaPendientes';
+import { emitAppToast } from '../common/ToastContainer';
 
 interface LogisticaDashboardProps {
   currentUser: Usuario;
@@ -36,49 +36,55 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
   activeStepId,
   onSelectStepId
 }) => {
-  const ferias = dbService.getFeriasFinfo();
-  const finfo = ferias[0] || {
+  const [ferias, setFerias] = useState<FeriaFinfoLogistica[]>(() => dbService.getFeriasFinfo());
+  useEffect(() => {
+    const unsub = dbService.subscribe(() => {
+      setFerias(dbService.getFeriasFinfo());
+    });
+    return () => unsub();
+  }, []);
+
+  const finfo = (ferias[0] || {
     id: 'finfo-2026-001',
-    codigo_expediente: 'EXP-FINFO-2026-01',
     nombre_feria: 'Feria de Investigación e Innovación Tecnológica (FINFO 2026)',
+    edicion: 'VII Edición 2026',
     ano: 2026,
-    estado_general: 'EN_PLANIFICACION',
-    plan_trabajo: { elaborado: true, fecha: '2026-01-15' },
-    presupuesto_ceplan_opp: { monto: 45000, estado: 'APROBADO', codigo_meta_poi: 'POI-2026-UNDC-INV-04' },
-    aprobacion_decanato: { aprobada: true, resolucion: 'RD-015-2026-UNDC-FIA' },
-    tdr_especificaciones: { elaborado: true, fecha_elaboracion: '2026-02-01' },
-    orden_compra_servicio: { numero_orden: 'OCS-2026-0089', fecha: '2026-02-15', proveedor: 'Logística & Eventos del Sur S.A.C.', ruc: '20601234567', monto: 42500 },
-    conformidad_unidad: { emitida: true, informe_conformidad: 'INF-CONF-UI-004-2026' },
+    sede: 'Sede Casa Blanca',
+    plan_trabajo_estado: 'APROBADO_DECANATO',
+    presupuesto_ceplan_opp: { monto: 45000, estado: 'APROBADO', codigo_poi: 'POI-2026-UNDC-INV-04' },
+    resolucion_decanato: 'RD-015-2026-UNDC-FIA',
+    requerimiento_tdr_poi: { codigo_tdr: 'TDR-014-2026', meta_poi: 'META-0042', items_requeridos: [], estado: 'VALIDADO_DGA' },
+    orden_compra_servicio: { numero_orden: 'OCS-2026-0089', tipo: 'SERVICIO', proveedor: 'Logística & Eventos del Sur S.A.C.', monto: 42500, estado: 'EMITIDA' },
+    conformidad_unidad: { emitida: true },
     estado_pago_siaf: 'DEVENGADO'
-  };
+  }) as FeriaFinfoLogistica;
 
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  // OPP states
-  const [ccpCodigo, setCcpCodigo] = useState('CCP-2026-00185');
-  const [metaPoi, setMetaPoi] = useState(finfo.presupuesto_ceplan_opp.codigo_poi);
-
-  // DGA states
-  const [aprobacionDga, setAprobacionDga] = useState(true);
-
-  // Abastecimiento states
-  const [numOrden, setNumOrden] = useState(finfo.orden_compra_servicio.numero_orden);
-  const [proveedor, setProveedor] = useState(finfo.orden_compra_servicio.proveedor);
-
-  // Tesoreria states
-  const [faseSiaf, setFaseSiaf] = useState(finfo.estado_pago_siaf);
-  const [cutComprobante, setCutComprobante] = useState('CUT-BN-0041892');
+  const ccpCodigo = finfo.certificacion_opp_data?.numero_certificacion || 'CCP-2026-00185';
+  const metaPoi = finfo.presupuesto_ceplan_opp?.codigo_poi || 'POI-2026-UNDC-INV-04';
+  const numOrden = finfo.orden_compra_servicio?.numero_orden || 'Pendiente OCS';
+  const proveedor = finfo.orden_compra_servicio?.proveedor || 'Por adjudicar';
+  const faseSiaf = finfo.estado_pago_siaf || 'PENDIENTE';
+  const cutComprobante = finfo.siaf_expediente_data?.fase_girado?.comprobante_pago || 'CUT-BN-0041892';
 
   const showFeedback = (msg: string) => {
     setFeedback(msg);
+    emitAppToast({ title: 'Proceso 2 FINFO', message: msg, variant: 'success' });
     setTimeout(() => setFeedback(null), 4000);
   };
+
+  const isResumen = !activeStepId || activeStepId === 'resumen';
 
   const isOPP = currentUser.rol === 'OPP';
   const isDGA = currentUser.rol === 'DGA';
   const isAbastecimiento = currentUser.rol === 'Oficina de Abastecimiento';
   const isTesoreria = currentUser.rol === 'Contabilidad / Tesorería';
   const isGenericLogistica = !isOPP && !isDGA && !isAbastecimiento && !isTesoreria;
+
+  const permOpp = validarPermisoFinfo('FINFO_EVALUAR_OPP', currentUser.rol, finfo as FeriaFinfoLogistica);
+  const permOcs = validarPermisoFinfo('FINFO_ORDEN_SERVICIO', currentUser.rol, finfo as FeriaFinfoLogistica);
+  const permSiaf = validarPermisoFinfo('FINFO_SIAF_PAGO', currentUser.rol, finfo as FeriaFinfoLogistica);
 
   return (
     <div className="space-y-6">
@@ -123,6 +129,54 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
         </div>
       </div>
 
+      {/* Estado de Turno FINFO */}
+      <TurnoEstadoBanner currentUser={currentUser} feria={finfo as FeriaFinfoLogistica} />
+
+      {!isResumen && (
+        <div className="flex items-center justify-between gap-2 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onSelectStepId?.('resumen')}
+              className="text-slate-600 dark:text-slate-300 hover:text-undc-primary font-bold flex items-center gap-1"
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              <span>Ver Todos los Módulos</span>
+            </button>
+            <span className="text-slate-300">/</span>
+            <span className="font-mono font-black text-undc-primary bg-blue-50 px-2 py-0.5 rounded uppercase">
+              {activeStepId}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {isResumen && (
+        <>
+          <AdminBandejaPendientes
+            currentUser={currentUser}
+            onOpenSTDBandeja={onOpenSTDBandeja}
+            onOpenFinfoModal={() => onOpenFinfo('siaf')}
+          />
+
+          {/* Visualización Ejecutiva y Avance Financiero SIAF-SP */}
+          <DashboardKpiGrid
+            items={[
+              {
+                label: 'Presupuesto Certificado',
+                value: `S/ ${(finfo.presupuesto_ceplan_opp?.monto || 45200).toLocaleString('es-PE')}`,
+                sublabel: metaPoi,
+                tone: 'primary'
+              },
+              { label: 'Certificación OPP', value: ccpCodigo, sublabel: 'Disponibilidad CEPLAN/POI', tone: 'emerald' },
+              { label: 'Orden de Servicio', value: numOrden, sublabel: proveedor, tone: 'amber' },
+              { label: 'Fase SIAF-SP Actual', value: faseSiaf, sublabel: cutComprobante, tone: 'emerald' }
+            ]}
+          />
+          <SiafProgressBarChart feria={finfo as any} />
+        </>
+      )}
+
       {feedback && (
         <div className="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold rounded-xl flex items-center gap-2 animate-in fade-in">
           <CheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
@@ -135,6 +189,7 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
       {/* ========================================================================= */}
       {(isOPP || isGenericLogistica) && (
         <div className="space-y-4">
+          {(isResumen || activeStepId === 'paso-opp1') && (
           <FlujoActividadCard
             id="paso-opp1"
             metadatos={{
@@ -163,7 +218,9 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
               </span>
             </div>
           </FlujoActividadCard>
+          )}
 
+          {(isResumen || activeStepId === 'paso-opp2') && (
           <FlujoActividadCard
             id="paso-opp2"
             metadatos={{
@@ -188,14 +245,21 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
                 </p>
               </div>
               <button
-                onClick={() => showFeedback(`Certificación ${ccpCodigo} ratificada en el sistema presupuestal.`)}
-                className="px-3.5 py-1.5 bg-undc-primary text-white text-xs font-bold rounded-lg flex items-center gap-1.5"
+                type="button"
+                disabled={!permOpp.permitido}
+                onClick={() => {
+                  if (!permOpp.permitido) return;
+                  showFeedback(`Certificación ${ccpCodigo} ratificada en el sistema presupuestal.`);
+                }}
+                className="px-3.5 py-1.5 bg-undc-primary text-white text-xs font-bold rounded-lg flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <FileCheck className="w-3.5 h-3.5 text-undc-accent" />
                 <span>Certificación Validada</span>
               </button>
             </div>
+            {!permOpp.permitido && <div className="mt-2"><CandadoAccionAlert permiso={permOpp} /></div>}
           </FlujoActividadCard>
+          )}
         </div>
       )}
 
@@ -204,6 +268,7 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
       {/* ========================================================================= */}
       {(isDGA || isGenericLogistica) && (
         <div className="space-y-4">
+          {(isResumen || activeStepId === 'paso-dga1') && (
           <FlujoActividadCard
             id="paso-dga1"
             metadatos={{
@@ -232,7 +297,9 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
               </span>
             </div>
           </FlujoActividadCard>
+          )}
 
+          {(isResumen || activeStepId === 'paso-dga2') && (
           <FlujoActividadCard
             id="paso-dga2"
             metadatos={{
@@ -265,6 +332,7 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
               </button>
             </div>
           </FlujoActividadCard>
+          )}
         </div>
       )}
 
@@ -273,6 +341,7 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
       {/* ========================================================================= */}
       {(isAbastecimiento || isGenericLogistica) && (
         <div className="space-y-4">
+          {(isResumen || activeStepId === 'paso-ab1') && (
           <FlujoActividadCard
             id="paso-ab1"
             metadatos={{
@@ -301,7 +370,9 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
               </span>
             </div>
           </FlujoActividadCard>
+          )}
 
+          {(isResumen || activeStepId === 'paso-ab2') && (
           <FlujoActividadCard
             id="paso-ab2"
             metadatos={{
@@ -326,15 +397,23 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
                 </p>
               </div>
               <button
-                onClick={() => alert(`Visualizando Orden de Servicio ${numOrden}`)}
-                className="px-3.5 py-1.5 bg-undc-primary text-white text-xs font-bold rounded-lg flex items-center gap-1.5"
+                type="button"
+                disabled={!permOcs.permitido}
+                onClick={() => {
+                  if (!permOcs.permitido) return;
+                  showFeedback(`Orden de Servicio ${numOrden} verificada para ejecución logística.`);
+                }}
+                className="px-3.5 py-1.5 bg-undc-primary text-white text-xs font-bold rounded-lg flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <FileText className="w-3.5 h-3.5 text-undc-accent" />
                 <span>Ver Orden OCS</span>
               </button>
             </div>
+            {!permOcs.permitido && <div className="mt-2"><CandadoAccionAlert permiso={permOcs} /></div>}
           </FlujoActividadCard>
+          )}
 
+          {(isResumen || activeStepId === 'paso-ab3') && (
           <FlujoActividadCard
             id="paso-ab3"
             metadatos={{
@@ -363,6 +442,7 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
               </span>
             </div>
           </FlujoActividadCard>
+          )}
         </div>
       )}
 
@@ -371,6 +451,7 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
       {/* ========================================================================= */}
       {(isTesoreria || isGenericLogistica) && (
         <div className="space-y-4">
+          {(isResumen || activeStepId === 'paso-tes1') && (
           <FlujoActividadCard
             id="paso-tes1"
             metadatos={{
@@ -399,7 +480,9 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
               </span>
             </div>
           </FlujoActividadCard>
+          )}
 
+          {(isResumen || activeStepId === 'paso-tes2') && (
           <FlujoActividadCard
             id="paso-tes2"
             metadatos={{
@@ -428,7 +511,9 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
               </span>
             </div>
           </FlujoActividadCard>
+          )}
 
+          {(isResumen || activeStepId === 'paso-tes3') && (
           <FlujoActividadCard
             id="paso-tes3"
             metadatos={{
@@ -457,7 +542,9 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
               </span>
             </div>
           </FlujoActividadCard>
+          )}
 
+          {(isResumen || activeStepId === 'paso-tes4') && (
           <FlujoActividadCard
             id="paso-tes4"
             metadatos={{
@@ -482,14 +569,21 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
                 </p>
               </div>
               <button
-                onClick={() => showFeedback('Constancia de abono interbancario y liquidación SIAF verificada.')}
-                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs"
+                type="button"
+                disabled={!permSiaf.permitido}
+                onClick={() => {
+                  if (!permSiaf.permitido) return;
+                  showFeedback('Constancia de abono interbancario y liquidación SIAF verificada.');
+                }}
+                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Award className="w-3.5 h-3.5" />
                 <span>Liquidación SIAF Completa</span>
               </button>
             </div>
+            {!permSiaf.permitido && <div className="mt-2"><CandadoAccionAlert permiso={permSiaf} /></div>}
           </FlujoActividadCard>
+          )}
         </div>
       )}
     </div>

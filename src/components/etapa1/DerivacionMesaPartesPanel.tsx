@@ -12,6 +12,7 @@ import {
 import { ExpedienteTitulacion } from '../../types';
 import { dbService } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface DerivacionMesaPartesPanelProps {
   expediente: ExpedienteTitulacion;
@@ -31,28 +32,38 @@ export const DerivacionMesaPartesPanel: React.FC<DerivacionMesaPartesPanelProps>
   const [modalTipo, setModalTipo] = useState<'FORMATO_A1' | 'FUT'>('FUT');
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const permisoDerivar = dbService.checkPermisoAccion('E1_DERIVAR_STD', expediente);
   const yaDerivado =
     expediente.subactividad_etapa1 === 'DERIVADO_UNIDAD' ||
+    expediente.subactividad_etapa1 === 'EN_EVALUACION_ASESOR_UI' ||
     expediente.subactividad_etapa1 === 'INFORME_TECNICO_EMITIDO' ||
+    expediente.subactividad_etapa1 === 'PENDIENTE_RD_ASESOR' ||
     expediente.subactividad_etapa1 === 'RESOLUCION_EMITIDA' ||
     expediente.subactividad_etapa1 === 'NOTIFICADO_ETAPA2';
 
   const handleDerivar = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoDerivar.permitido) {
+      alert(permisoDerivar.motivo);
+      return;
+    }
     if (!futVisado || !a1Visado) {
       alert('Debe verificar ambos requisitos formales (FUT y Formato A1) antes de derivar.');
       return;
     }
 
-    dbService.derivarExpedienteSTD(
-      expediente.id,
-      'Mesa de Partes (STD)',
-      'Unidad de Investigación',
-      proveido
-    );
-
-    setFeedback(`Expediente ${expediente.codigo_std} derivado formalmente a la Unidad de Investigación.`);
-    if (onDerivadoSuccess) onDerivadoSuccess();
+    try {
+      dbService.derivarExpedienteSTD(
+        expediente.id,
+        'Mesa de Partes (STD)',
+        'Unidad de Investigación',
+        proveido
+      );
+      setFeedback(`Expediente ${expediente.codigo_std} derivado formalmente a la Unidad de Investigación.`);
+      if (onDerivadoSuccess) onDerivadoSuccess();
+    } catch (err: any) {
+      alert(err.message);
+    }
   };
 
   const docData = {
@@ -179,7 +190,12 @@ export const DerivacionMesaPartesPanel: React.FC<DerivacionMesaPartesPanelProps>
           />
         </div>
 
-        <div className="flex justify-end pt-2">
+        <div className="flex flex-col items-end gap-2 pt-2">
+          {!yaDerivado && !permisoDerivar.permitido && (
+            <div className="w-full">
+              <CandadoAccionAlert permiso={permisoDerivar} />
+            </div>
+          )}
           {yaDerivado ? (
             <div className="flex items-center gap-2 text-emerald-700 font-bold bg-emerald-50 px-4 py-2 rounded-xl border border-emerald-300">
               <CheckCircle className="w-4 h-4" />
@@ -188,7 +204,8 @@ export const DerivacionMesaPartesPanel: React.FC<DerivacionMesaPartesPanelProps>
           ) : (
             <button
               type="submit"
-              className="px-5 py-2.5 bg-undc-primary hover:bg-undc-primaryDark text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-md transition-colors"
+              disabled={!permisoDerivar.permitido}
+              className="px-5 py-2.5 bg-undc-primary hover:bg-undc-primaryDark disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-md transition-colors"
             >
               <Send className="w-4 h-4 text-undc-accent" />
               <span>Derivar a Unidad de Investigación vía STD</span>

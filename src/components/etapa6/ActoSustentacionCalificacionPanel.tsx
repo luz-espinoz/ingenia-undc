@@ -14,8 +14,9 @@ import {
   Users
 } from 'lucide-react';
 import { ExpedienteTitulacion, SustentacionesYCierre, Usuario } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 
 interface ActoSustentacionCalificacionPanelProps {
   expediente: ExpedienteTitulacion;
@@ -59,6 +60,9 @@ export const ActoSustentacionCalificacionPanel: React.FC<ActoSustentacionCalific
   const [showDocModal, setShowDocModal] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
 
+  const permisoCalificar = validarPermisoYPrecondicion('E6_CALIFICAR_SUSTENTACION', currentUser.rol, expediente, {
+    sust: sustentacion
+  });
   const yaSustentado =
     Boolean(expediente.acta_sustentacion_data) ||
     Boolean(sustentacion?.acta_sustentacion_data) ||
@@ -96,20 +100,29 @@ export const ActoSustentacionCalificacionPanel: React.FC<ActoSustentacionCalific
 
   const handleFirmarActa = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoCalificar.permitido) {
+      alert(permisoCalificar.motivo);
+      return;
+    }
     setIsSubmitting(true);
 
     setTimeout(() => {
-      dbService.calificarActoSustentacion(expediente.id, {
-        notaCuantitativa: notaCuantitativa,
-        calificacionCualitativa: calificacionCualitativa,
-        numeroActa: numeroActa,
-        acuerdos: acuerdos
-      });
-      setIsSubmitting(false);
-      setMensajeExito(
-        `¡Acta de Sustentación N° ${numeroActa} registrada con éxito! Calificación: ${notaCuantitativa}/20 (${calificacionCualitativa}).`
-      );
-      onRefresh();
+      try {
+        dbService.calificarActoSustentacion(expediente.id, {
+          notaCuantitativa: notaCuantitativa,
+          calificacionCualitativa: calificacionCualitativa,
+          numeroActa: numeroActa,
+          acuerdos: acuerdos
+        });
+        setMensajeExito(
+          `¡Acta de Sustentación N° ${numeroActa} registrada con éxito! Calificación: ${notaCuantitativa}/20 (${calificacionCualitativa}).`
+        );
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 600);
   };
 
@@ -310,6 +323,10 @@ export const ActoSustentacionCalificacionPanel: React.FC<ActoSustentacionCalific
             </div>
           )}
 
+          {!yaSustentado && !permisoCalificar.permitido && (
+            <CandadoAccionAlert permiso={permisoCalificar} />
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
             <button
               type="button"
@@ -323,8 +340,8 @@ export const ActoSustentacionCalificacionPanel: React.FC<ActoSustentacionCalific
             {!yaSustentado ? (
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                disabled={isSubmitting || !permisoCalificar.permitido}
+                className="flex items-center gap-2 px-6 py-2.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <FileCheck className="w-4 h-4 text-undc-accent" />
                 <span>

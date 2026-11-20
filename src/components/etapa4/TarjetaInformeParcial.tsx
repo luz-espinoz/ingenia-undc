@@ -92,22 +92,27 @@ export const TarjetaInformeParcial: React.FC<TarjetaInformeParcialProps> = ({
   const handleEvaluarAsesor = (conformidad: 'APROBADO' | 'OBSERVADO') => {
     setIsSubmitting(true);
     setTimeout(() => {
-      dbService.evaluarInformeParcialAsesor(
-        expediente.id,
-        informe.numero_informe,
-        conformidad,
-        comentariosAsesor ||
-          (conformidad === 'APROBADO'
-            ? 'Conformidad técnica otorgada. El avance cumple satisfactoriamente con el cronograma y objetivos experimentales.'
-            : 'Se requiere subsanar las observaciones técnicas de metodología antes de otorgar la conformidad.')
-      );
-      setIsSubmitting(false);
-      setMensajeLocal(
-        conformidad === 'APROBADO'
-          ? '¡Conformidad y Visto Bueno otorgado al informe de avance!'
-          : 'Observaciones registradas. Se ha notificado al tesista para ajuste.'
-      );
-      onRefresh();
+      try {
+        dbService.evaluarInformeParcialAsesor(
+          expediente.id,
+          informe.numero_informe,
+          conformidad,
+          comentariosAsesor ||
+            (conformidad === 'APROBADO'
+              ? 'Conformidad técnica otorgada. El avance cumple satisfactoriamente con el cronograma y objetivos experimentales.'
+              : 'Se requiere subsanar las observaciones técnicas de metodología antes de otorgar la conformidad.')
+        );
+        setMensajeLocal(
+          conformidad === 'APROBADO'
+            ? '¡Conformidad y Visto Bueno otorgado al informe de avance!'
+            : 'Observaciones registradas. Se ha notificado al tesista para ajuste.'
+        );
+        onRefresh();
+      } catch (err: any) {
+        alert(err.message || 'Error al evaluar el informe parcial.');
+      } finally {
+        setIsSubmitting(false);
+      }
     }, 600);
   };
 
