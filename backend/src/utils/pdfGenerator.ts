@@ -1062,8 +1062,9 @@ export interface FutOficialUndcData {
   asesorNombre?: string;
   tituloProyecto?: string;
   facultad?: string;
+  escuelaProfesional?: string;
   fechaStr?: string;
-  tipoFut?: 'ASESOR' | 'JURADO';
+  tipoFut?: 'ASESOR' | 'JURADO' | 'USUARIO_GEDIPI';
 }
 
 function splitNombreCompletoPeru(raw?: string): { paterno: string; materno: string; nombres: string } {
@@ -1180,7 +1181,9 @@ export function generarPdfFutAsesorEnBlancoBuffer(data: FutOficialUndcData = {})
   y -= 13;
   drawBox(L, y - 17, W, 17);
   const solicitoTxt =
-    data.tipoFut === 'JURADO'
+    data.tipoFut === 'USUARIO_GEDIPI'
+      ? 'Solicitud de Cuenta de USUARIO GEDIPI'
+      : data.tipoFut === 'JURADO'
       ? 'SOLICITUD DE DESIGNACIÓN DE JURADOS PARA EL PROYECTO DE TESIS'
       : 'SOLICITO DESIGNACIÓN DE ASESOR DE TESIS PARA OBTENER EL GRADO DE TITULO PROFESIONAL';
   drawText(L + 5, y - 12, solicitoTxt, 'F1', 9);
@@ -1369,12 +1372,17 @@ export function generarPdfFutAsesorEnBlancoBuffer(data: FutOficialUndcData = {})
   drawBox(L, y - fundH, W, fundH);
   const asesorTxt = asesor || '__________________________________';
   const tituloTxt = titulo ? `"${titulo}"` : '"________________________________________________________________________"';
+  const escuelaTxt = clean(data.escuelaProfesional) || 'Ingeniería de Sistemas';
   const p1Fund =
-    data.tipoFut === 'JURADO'
+    data.tipoFut === 'USUARIO_GEDIPI'
+      ? `Solicito la creación de mi cuenta en la plataforma GEDIPI con la finalidad de registrar y presentar el título de mi proyecto de tesis, iniciar los trámites académicos correspondientes y avanzar progresivamente en el desarrollo de mi investigación.`
+      : data.tipoFut === 'JURADO'
       ? `- Solicitud para la Designación de Jurado Evaluador para continuar con el proceso de mi tesis titulada ${tituloTxt}.`
       : `Mediante la presente, solicito la designación como asesor al ${asesorTxt} para el proyecto de tesis titulado ${tituloTxt}.`;
   const p2Fund =
-    data.tipoFut === 'JURADO'
+    data.tipoFut === 'USUARIO_GEDIPI'
+      ? `Cumpliendo con los procedimientos y requisitos establecidos por la institución para la obtención de mi título profesional en la Escuela Profesional de ${escuelaTxt}.`
+      : data.tipoFut === 'JURADO'
       ? `ASESOR Y/O COASESOR: ${asesorTxt}. El proyecto cuenta con el Visto Bueno (V°B°) y firma del asesor designado.`
       : 'La presente solicitud tiene como finalidad contar con el asesoramiento académico correspondiente para el desarrollo de nuestro proyecto de tesis, como parte del proceso para la obtención del título profesional.';
 
@@ -1398,7 +1406,9 @@ export function generarPdfFutAsesorEnBlancoBuffer(data: FutOficialUndcData = {})
 
   const anexH = 68;
   drawBox(L, y - anexH, W, anexH);
-  if (data.tipoFut === 'JURADO') {
+  if (data.tipoFut === 'USUARIO_GEDIPI') {
+    drawText(L + 6, y - 14, '- DNI', 'F1', 9.5);
+  } else if (data.tipoFut === 'JURADO') {
     drawText(L + 6, y - 14, '1.- DNI', 'F1', 9.5);
     drawText(L + 6, y - 28, '2.- Proyecto de Tesis (Anteproyecto PDF) con Visto Bueno y firma del Asesor', 'F1', 9);
     drawText(L + 6, y - 42, '3.- Copia de Resolución de Decanato de Designación de Asesor', 'F1', 9);

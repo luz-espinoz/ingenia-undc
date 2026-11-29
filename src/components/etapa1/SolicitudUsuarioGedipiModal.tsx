@@ -559,9 +559,29 @@ export const SolicitudUsuarioGedipiModal: React.FC<SolicitudUsuarioGedipiModalPr
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Sustento en PDF (F.U.T. / Constancia de matrícula o egresado) *
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <label className="block font-bold text-slate-700">
+                      Sustento en PDF (F.U.T. / Constancia de matrícula o egresado) *
+                    </label>
+                    <a
+                      href={`/api/plantillas/fut-solicitud-usuario-gedipi?${new URLSearchParams({
+                        dni: dni.trim(),
+                        apellidoPaterno: apellidoPaterno.trim(),
+                        apellidoMaterno: apellidoMaterno.trim(),
+                        nombres: nombres.trim(),
+                        email: email.trim(),
+                        celular: celular.trim(),
+                        escuela: escuela,
+                        facultad: 'Facultad de Ingeniería'
+                      }).toString()}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-[#0b5394] border border-blue-200 font-bold text-[11px] transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Descargar F.U.T. Solicitud de Usuario</span>
+                    </a>
+                  </div>
                   <label className="flex items-center justify-between gap-3 p-3 border border-dashed border-slate-300 hover:border-[#0b5394] rounded-lg bg-slate-50/70 cursor-pointer transition-colors">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <FileText className="w-5 h-5 text-[#0b5394] shrink-0" />

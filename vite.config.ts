@@ -9,6 +9,9 @@ export default defineConfig({
     port: 5173,
     strictPort: false,
     open: true,
+    watch: {
+      ignored: ['**/*.pdf', '**/*.docx', '**/backend/**']
+    },
     proxy: {
       '/api': {
         target: 'http://localhost:4000',
@@ -52,5 +55,3 @@ export default defineConfig({
     }
   }
 });
-
-

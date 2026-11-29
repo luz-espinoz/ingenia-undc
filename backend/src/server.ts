@@ -4245,6 +4245,37 @@ app.get('/api/plantillas/fut-designacion-jurado-blanco', async (req: Request, re
   }
 });
 
+app.get('/api/plantillas/fut-solicitud-usuario-gedipi', (req: Request, res: Response) => {
+  try {
+    const q = req.query;
+    const dniClean = String(q.dni || '').trim();
+    const futData: FutOficialUndcData = {
+      tipoFut: 'USUARIO_GEDIPI',
+      apellidoPaterno: String(q.apellidoPaterno || '').trim() || undefined,
+      apellidoMaterno: String(q.apellidoMaterno || '').trim() || undefined,
+      nombres: String(q.nombres || '').trim() || undefined,
+      dni: dniClean || undefined,
+      email: String(q.email || '').trim() || undefined,
+      celular: String(q.celular || '').trim() || undefined,
+      escuelaProfesional: String(q.escuela || '').trim() || undefined,
+      facultad: String(q.facultad || 'FACULTAD DE INGENIERÍA').trim(),
+      distrito: 'San Vicente',
+      provincia: 'Cañete',
+      departamento: 'Lima'
+    };
+    const pdfBuffer = generarPdfFutAsesorEnBlancoBuffer(futData);
+    const filename = dniClean
+      ? `FUT_Solicitud_Cuenta_GEDIPI_${dniClean.replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`
+      : 'FUT_Solicitud_Cuenta_GEDIPI.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.get('/api/plantillas/informe-tecnico-asesor', async (req: Request, res: Response) => {
   try {
     const expId = String(req.query.expedienteId || '').trim();
