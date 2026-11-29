@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Printer,
@@ -14,10 +14,19 @@ import {
   DollarSign,
   Truck,
   Receipt,
-  Calendar
+  Calendar,
+  ExternalLink,
+  AlertTriangle,
+  Loader2
 } from 'lucide-react';
 import { UndcLogo } from './UndcLogo';
 import { SelloVerificacionDigitalQR } from './SelloVerificacionDigitalQR';
+import {
+  isRealPdfUrl,
+  fetchAuthenticatedPdfBlobUrl,
+  downloadRealPdf,
+  openRealPdfInNewTab
+} from '../../utils/pdfViewer';
 
 export type TipoDocumentoOficial =
   | 'FUT'
@@ -47,18 +56,85 @@ interface DocumentViewerModalProps {
   onClose: () => void;
   tipo: TipoDocumentoOficial;
   data: any;
+  pdfUrl?: string | null;
+  pdfNombre?: string;
 }
 
 export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   isOpen,
   onClose,
   tipo,
-  data
+  data,
+  pdfUrl,
+  pdfNombre
 }) => {
+  const effectivePdfUrl = pdfUrl || data?.pdfUrl || data?.archivo_pdf_url || null;
+  const hasRealPdf = isRealPdfUrl(effectivePdfUrl);
+  const [viewMode, setViewMode] = useState<'PDF_ORIGINAL' | 'FICHA_HTML'>(hasRealPdf ? 'PDF_ORIGINAL' : 'FICHA_HTML');
+  const [resolvedBlobUrl, setResolvedBlobUrl] = useState<string | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setViewMode(hasRealPdf ? 'PDF_ORIGINAL' : 'FICHA_HTML');
+  }, [isOpen, hasRealPdf, effectivePdfUrl]);
+
+  useEffect(() => {
+    if (!isOpen || !hasRealPdf || !effectivePdfUrl) {
+      setResolvedBlobUrl(null);
+      setPdfError(null);
+      return;
+    }
+    let active = true;
+    let objectUrlToRevoke: string | null = null;
+    setPdfLoading(true);
+    setPdfError(null);
+
+    fetchAuthenticatedPdfBlobUrl(effectivePdfUrl)
+      .then(({ blobUrl, revokeNeeded }) => {
+        if (!active) {
+          if (revokeNeeded) URL.revokeObjectURL(blobUrl);
+          return;
+        }
+        if (revokeNeeded) objectUrlToRevoke = blobUrl;
+        setResolvedBlobUrl(blobUrl);
+        setPdfLoading(false);
+      })
+      .catch((err: any) => {
+        if (!active) return;
+        setPdfError(err?.message || 'No se pudo cargar el archivo PDF original desde el servidor.');
+        setPdfLoading(false);
+      });
+
+    return () => {
+      active = false;
+      if (objectUrlToRevoke) {
+        URL.revokeObjectURL(objectUrlToRevoke);
+      }
+    };
+  }, [isOpen, hasRealPdf, effectivePdfUrl]);
+
   if (!isOpen || !data) return null;
 
   const handlePrint = () => {
     window.print();
+  };
+
+  const handleDownloadReal = async () => {
+    if (!hasRealPdf || !effectivePdfUrl) {
+      window.print();
+      return;
+    }
+    try {
+      const targetName =
+        pdfNombre ||
+        data?.archivo_pdf_nombre ||
+        (data?.numero_resolucion ? `${String(data.numero_resolucion).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf` : undefined) ||
+        `${data?.codigo_std || 'Documento'}_UNDC.pdf`;
+      await downloadRealPdf(effectivePdfUrl, targetName);
+    } catch (err: any) {
+      setPdfError(err?.message || 'No se pudo descargar el PDF original.');
+    }
   };
 
   const renderDocumentContent = () => {
@@ -2319,26 +2395,62 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {hasRealPdf && (
+              <div className="inline-flex rounded-lg bg-white/10 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('PDF_ORIGINAL')}
+                  className={`px-2.5 py-1 rounded transition-colors ${
+                    viewMode === 'PDF_ORIGINAL' ? 'bg-white text-undc-primary' : 'text-white/85 hover:text-white'
+                  }`}
+                >
+                  PDF Original
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('FICHA_HTML')}
+                  className={`px-2.5 py-1 rounded transition-colors ${
+                    viewMode === 'FICHA_HTML' ? 'bg-white text-undc-primary' : 'text-white/85 hover:text-white'
+                  }`}
+                >
+                  Ficha GEDIPI
+                </button>
+              </div>
+            )}
+            {hasRealPdf && (
+              <button
+                type="button"
+                onClick={() => openRealPdfInNewTab(effectivePdfUrl).catch(err => setPdfError(err?.message || 'Error al abrir PDF.'))}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition-colors"
+                title="Abrir documento PDF original en nueva pestaña"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-undc-accent" />
+                <span>Abrir Pestaña</span>
+              </button>
+            )}
+            {(!hasRealPdf || viewMode === 'FICHA_HTML') && (
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition-colors"
+                title="Imprimir ficha oficial"
+              >
+                <Printer className="w-3.5 h-3.5 text-undc-accent" />
+                <span>Imprimir</span>
+              </button>
+            )}
             <button
-              onClick={handlePrint}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition-colors"
-              title="Imprimir documento oficial en papel membretado"
-            >
-              <Printer className="w-3.5 h-3.5 text-undc-accent" />
-              <span>Imprimir</span>
-            </button>
-            <button
-              onClick={() => {
-                window.print();
-              }}
+              type="button"
+              onClick={handleDownloadReal}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-undc-accent hover:bg-undc-accentHover text-slate-950 rounded-lg text-xs font-bold transition-colors shadow"
-              title="Descargar copia certificada en PDF (Guardar como PDF)"
+              title={hasRealPdf ? 'Descargar archivo PDF binario original' : 'Guardar vista como PDF'}
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Descargar PDF</span>
+              <span>{hasRealPdf ? 'Descargar PDF Original' : 'Descargar PDF'}</span>
             </button>
             <button
+              type="button"
               onClick={onClose}
               className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors ml-2"
             >
@@ -2349,16 +2461,52 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
 
         {/* Paper Container (Forzado siempre en modo hoja blanca oficial UNDC incluso en Dark Mode) */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-8 bg-slate-100 flex justify-center printable-scroll force-light-surface">
-          <div className="bg-white text-slate-900 shadow-xl rounded-lg p-6 sm:p-12 max-w-3xl w-full border border-slate-300 min-h-[600px] relative printable-document-container">
-            {/* Watermark */}
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.03] select-none no-print">
-              <span className="text-9xl font-black font-serif text-slate-900 rotate-[-30deg]">
-                UNDC
-              </span>
+          {hasRealPdf && viewMode === 'PDF_ORIGINAL' ? (
+            <div className="bg-white text-slate-900 shadow-xl rounded-lg p-3 sm:p-4 max-w-4xl w-full border border-slate-300 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 bg-emerald-50 border border-emerald-200 rounded text-xs text-emerald-900">
+                <span className="font-bold flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <span>Documento PDF Binario Original ({pdfNombre || data?.archivo_pdf_nombre || 'Archivo Adjunto'})</span>
+                </span>
+                <span className="font-mono text-[10px] text-emerald-700 truncate max-w-xs">{effectivePdfUrl}</span>
+              </div>
+              {pdfLoading ? (
+                <div className="h-[68vh] flex flex-col items-center justify-center gap-2 text-slate-500 text-xs">
+                  <Loader2 className="w-6 h-6 animate-spin text-undc-primary" />
+                  <span>Cargando documento PDF original autenticado...</span>
+                </div>
+              ) : pdfError ? (
+                <div className="h-[50vh] flex flex-col items-center justify-center gap-3 text-center p-6 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 text-xs">
+                  <AlertTriangle className="w-8 h-8 text-rose-600" />
+                  <p className="font-bold">{pdfError}</p>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('FICHA_HTML')}
+                    className="px-4 py-2 bg-undc-primary text-white rounded-lg font-bold"
+                  >
+                    Ver Ficha de Metadatos
+                  </button>
+                </div>
+              ) : resolvedBlobUrl ? (
+                <iframe
+                  src={resolvedBlobUrl}
+                  title="Visor de Documento PDF Original"
+                  className="w-full h-[70vh] rounded border border-slate-300 bg-white"
+                />
+              ) : null}
             </div>
+          ) : (
+            <div className="bg-white text-slate-900 shadow-xl rounded-lg p-6 sm:p-12 max-w-3xl w-full border border-slate-300 min-h-[600px] relative printable-document-container">
+              {/* Watermark */}
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.03] select-none no-print">
+                <span className="text-9xl font-black font-serif text-slate-900 rotate-[-30deg]">
+                  UNDC
+                </span>
+              </div>
 
-            {renderDocumentContent()}
-          </div>
+              {renderDocumentContent()}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -3,7 +3,8 @@ import {
   CheckCircle2,
   ClipboardList,
   ArrowRight,
-  Clock
+  Clock,
+  X
 } from 'lucide-react';
 import {
   ExpedienteTitulacion,
@@ -15,8 +16,12 @@ import {
   validarPermisoYPrecondicion,
   validarPermisoFinfo
 } from '../../services/db';
+import { proyectosApi } from '../../services/proyectosApi';
 import { CATALOGO_DOCENTES_UNDC } from '../../data/docentesCatalog';
 import { emitAppToast } from '../common/ToastContainer';
+import { ChecklistRequisitosEtapa1Panel } from '../etapa1/ChecklistRequisitosEtapa1Panel';
+import { MesaPartesBandejaTabla } from '../gedipi/MesaPartesBandejaTabla';
+import { SolicitudesUsuarioUiPanel } from '../etapa1/SolicitudesUsuarioUiPanel';
 
 interface AdminBandejaPendientesProps {
   currentUser: Usuario;
@@ -41,9 +46,10 @@ export function buildAdminPendientesRows(params: {
   ferias: FeriaFinfoLogistica[];
   onFirmarDecanato?: (expediente: ExpedienteTitulacion, tipo: 'ASESOR' | 'JURADOS' | 'PROYECTO' | 'SUSTENTACION' | 'FINFO') => void;
   onOpenFinfoModal?: () => void;
+  onInspectEtapa1?: (expediente: ExpedienteTitulacion) => void;
   onDone?: () => void;
 }): TramitePendienteRow[] {
-  const { currentUser, expedientes, ferias, onFirmarDecanato, onOpenFinfoModal, onDone } = params;
+  const { currentUser, expedientes, ferias, onFirmarDecanato, onOpenFinfoModal, onInspectEtapa1, onDone } = params;
   const rows: TramitePendienteRow[] = [];
   const rol = currentUser.rol;
   const hoy = new Date().toISOString().substring(0, 10);
@@ -54,32 +60,72 @@ export function buildAdminPendientesRows(params: {
     // -----------------------------------------------------------------------
     if (rol === 'Mesa de Partes (STD)') {
       for (const exp of expedientes) {
-        if (exp.etapa_actual === 1 && (exp.subactividad_etapa1 === 'INGRESADO_STD' || exp.subactividad_etapa1 === 'PENDIENTE_DERIVACION_STD' || exp.subactividad_etapa1 === 'SOLICITUD_USUARIO')) {
-          const check = validarPermisoYPrecondicion('E1_DERIVAR_STD', rol, exp);
+        const docsExp = dbService.getDocumentosPorExpediente(exp.id);
+        const extraDocs = docsExp.length > 0 || exp.requiere_checklist_etapa1 ? docsExp : undefined;
+        const enBandejaMpE1 =
+          exp.etapa_actual === 1 &&
+          (exp.estado_std_etapa1 === 'INGRESADO_STD' ||
+            (!exp.requiere_checklist_etapa1 &&
+              (exp.subactividad_etapa1 === 'INGRESADO_STD' ||
+                exp.subactividad_etapa1 === 'PENDIENTE_DERIVACION_STD' ||
+                exp.subactividad_etapa1 === 'SOLICITUD_USUARIO')));
+
+        if (enBandejaMpE1) {
+          const check = validarPermisoYPrecondicion('E1_DERIVAR_STD', rol, exp, { documentos: extraDocs });
           if (check.permitido) {
+            const realStdLabel = exp.codigo_tramite_std_externo || exp.codigo_std || exp.codigo_proyecto_institucional || exp.id;
             rows.push({
               id: `std-e1-${exp.id}`,
-              codigo: exp.codigo_std,
+              codigo: realStdLabel,
               titulo: exp.titulo,
-              subtitulo: `Tesista: ${exp.tesista_nombre} • Solicitud de Asesor (Formato 01)`,
-              estadoEtapa: 'Ingreso en Mesa de Partes (Etapa 1)',
-              accionLabel: 'Derivar Expediente a Unidad (STD)',
+              subtitulo: `Proyecto ${exp.codigo_proyecto_institucional || exp.id} • Tesista: ${exp.tesista_nombre} • Solicitud Designación de Asesor`,
+              estadoEtapa: `Trámite STD (${realStdLabel}) — Verificación de Cargo y Derivación`,
+              accionLabel: onInspectEtapa1 ? 'Derivar a UI' : 'Derivar a UI',
               onExecute: () => {
-                try {
-                  dbService.derivarExpedienteSTD(
-                    exp.id,
-                    'Mesa de Partes (STD)',
-                    'Unidad de Investigación',
-                    'Expediente foliado y derivado por Mesa de Partes (STD) a la Unidad de Investigación.'
-                  );
-                  emitAppToast({ title: 'Derivado vía STD', message: `${exp.codigo_std} enviado a Unidad de Investigación.`, variant: 'success' });
-                  refresh();
-                } catch (err: any) {
-                  emitAppToast({ title: 'Bloqueo', message: err.message, variant: 'warning' });
+                if (onInspectEtapa1) {
+                  onInspectEtapa1(exp);
+                  return;
                 }
+                void (async () => {
+                  try {
+                    await proyectosApi.derivarUiEtapa1(
+                      exp.id,
+                      'Cargo y requisitos conformes en STD. Derivado a la Unidad de Investigación.'
+                    ).catch(() => {});
+                    dbService.derivarExpedienteSTD(
+                      exp.id,
+                      'Mesa de Partes (STD)',
+                      'Unidad de Investigación',
+                      'Expediente foliado y derivado por Mesa de Partes (STD) a la Unidad de Investigación.'
+                    );
+                    emitAppToast({ title: 'Derivado vía STD', message: `${realStdLabel} enviado a Unidad de Investigación.`, variant: 'success' });
+                    refresh();
+                  } catch (err: any) {
+                    emitAppToast({ title: 'Bloqueo', message: err.message, variant: 'warning' });
+                  }
+                })();
               }
             });
           }
+        }
+        if (exp.etapa_actual === 2 && validarPermisoYPrecondicion('E2_RECEPCIONAR_DERIVAR_FUT_MP', rol, exp).permitido && !exp.solicitud_jurado_fut_data?.derivado_a_ui) {
+          rows.push({
+            id: `std-e2-fut-${exp.id}`,
+            codigo: exp.codigo_std,
+            titulo: exp.titulo,
+            subtitulo: `Tesista: ${exp.tesista_nombre} • FUT (${exp.solicitud_jurado_fut_data?.codigo_fut || exp.codigo_std}) solicitando Jurados`,
+            estadoEtapa: 'Ingreso FUT en Mesa de Partes (Etapa 2)',
+            accionLabel: 'Derivar a UI',
+            onExecute: () => {
+              try {
+                dbService.recepcionarDerivarFutJuradoMesaPartes(exp.id);
+                emitAppToast({ title: 'FUT Derivado', message: `FUT de ${exp.codigo_std} recepcionado y derivado a la Unidad de Investigación.`, variant: 'success' });
+                refresh();
+              } catch (err: any) {
+                emitAppToast({ title: 'Bloqueo', message: err.message, variant: 'warning' });
+              }
+            }
+          });
         }
         const sust = dbService.getSustentacionByExpediente(exp.id);
         const checkTupa = validarPermisoYPrecondicion('E5_VALIDAR_TASAS_TUPA', rol, exp, { sust });
@@ -118,14 +164,64 @@ export function buildAdminPendientesRows(params: {
         const jur = dbService.getJuradoByExpedienteId(exp.id);
         const sust = dbService.getSustentacionByExpediente(exp.id);
 
+        if (
+          exp.etapa_actual === 2 &&
+          !exp.acta_comite_data &&
+          (exp.estado_eleccion_jurado === 'EN_UI' ||
+            (exp.solicitud_jurado_fut_data?.derivado_a_ui &&
+              exp.estado_eleccion_jurado !== 'EN_COMITE_INVESTIGACION' &&
+              exp.estado_eleccion_jurado !== 'EN_DECANATO_RD' &&
+              exp.estado_eleccion_jurado !== 'JURADO_DESIGNADO'))
+        ) {
+          rows.push({
+            id: `ui-elevar-comite-${exp.id}`,
+            codigo: exp.codigo_proyecto_institucional || exp.codigo_std || exp.id,
+            titulo: exp.titulo,
+            subtitulo: `Tesista: ${exp.tesista_nombre} • Solicitud de Jurado derivada por Mesa de Partes (STD)`,
+            estadoEtapa: 'Etapa 2 — Recepción UI y Elevación a Comité de Investigación',
+            accionLabel: 'Elevar al Comité de Investigación',
+            onExecute: () => {
+              void (async () => {
+                try {
+                  await proyectosApi
+                    .elevarJuradoAComite(
+                      exp.id,
+                      'FUT de Designación de Jurados verificado por la Unidad de Investigación. Se eleva al Comité de Investigación.'
+                    )
+                    .catch(err => {
+                      if (String(err?.message || '').includes('409')) throw err;
+                    });
+                  try {
+                    dbService.derivarComiteInvestigacionSTD(exp.id);
+                  } catch {
+                    // Sincronizado con PostgreSQL
+                  }
+                  emitAppToast({
+                    title: 'Elevado al Comité de Investigación',
+                    message: `${exp.codigo_proyecto_institucional || exp.codigo_std} pasó a turno de Comité de Investigación.`,
+                    variant: 'success'
+                  });
+                  refresh();
+                } catch (err: any) {
+                  emitAppToast({ title: 'Bloqueo', message: err.message, variant: 'warning' });
+                }
+              })();
+            }
+          });
+        }
+
         if (exp.etapa_actual === 1 && !exp.informe_tecnico_data) {
-          const c = validarPermisoYPrecondicion('E1_INFORME_TECNICO_ASESOR', rol, exp);
+          const docsExpUi = dbService.getDocumentosPorExpediente(exp.id);
+          const extraDocsUi = docsExpUi.length > 0 || exp.requiere_checklist_etapa1 ? docsExpUi : undefined;
+          const c = validarPermisoYPrecondicion('E1_INFORME_TECNICO_ASESOR', rol, exp, { documentos: extraDocsUi });
+          const codigoUiLabel = exp.codigo_tramite_std_externo || exp.codigo_std || exp.codigo_proyecto_institucional || exp.id;
+
           if (c.permitido) {
             rows.push({
               id: `ui-inf-${exp.id}`,
-              codigo: exp.codigo_std,
+              codigo: codigoUiLabel,
               titulo: exp.titulo,
-              subtitulo: `Tesista: ${exp.tesista_nombre} • Asesor: ${exp.asesor_nombre}`,
+              subtitulo: `Proyecto ${exp.codigo_proyecto_institucional || exp.id} • Tesista: ${exp.tesista_nombre} • Asesor: ${exp.asesor_nombre}`,
               estadoEtapa: 'Etapa 1 — Emisión de Informe Técnico',
               accionLabel: 'Dar V°B° a Requisitos y Emitir Informe Técnico',
               onExecute: () => {
@@ -141,26 +237,56 @@ export function buildAdminPendientesRows(params: {
                     resolucion_propuesta: 'Se recomienda designación oficial por Decanato.',
                     firma_directora: currentUser.nombre
                   });
-                  emitAppToast({ title: 'Informe Técnico Emitido', message: `${exp.codigo_std} elevado a Decanato.`, variant: 'success' });
+                  emitAppToast({ title: 'Informe Técnico Emitido', message: `${codigoUiLabel} elevado a Decanato.`, variant: 'success' });
                   refresh();
                 } catch (err: any) {
                   emitAppToast({ title: 'Error', message: err.message, variant: 'warning' });
                 }
               }
             });
+          } else if (exp.estado_std_etapa1 === 'DERIVADO_A_UI' && onInspectEtapa1) {
+            rows.push({
+              id: `ui-verif-e1-${exp.id}`,
+              codigo: codigoUiLabel,
+              titulo: exp.titulo,
+              subtitulo: `Proyecto ${exp.codigo_proyecto_institucional || exp.id} • Tesista: ${exp.tesista_nombre} • STD: ${exp.codigo_tramite_std_externo || 'Derivado por MP'}`,
+              estadoEtapa: 'Etapa 1 — Verificación de 3 PDFs (Derivado por Mesa de Partes)',
+              accionLabel: 'Revisar PDFs y Verificar Requisitos',
+              onExecute: () => onInspectEtapa1(exp)
+            });
           }
         }
 
         if (exp.etapa_actual === 1 && exp.resolucion_asesor_nro) {
+          const checkRecUI = validarPermisoYPrecondicion('E1_RECEPCIONAR_RD_UI', rol, exp);
+          if (checkRecUI.permitido && !exp.resolucion_asesor_data?.recepcionada_ui) {
+            rows.push({
+              id: `ui-rec-rd1-${exp.id}`,
+              codigo: exp.codigo_std,
+              titulo: exp.titulo,
+              subtitulo: `RD Asesor derivada por Decanato: ${exp.resolucion_asesor_nro}`,
+              estadoEtapa: 'Etapa 1 — Recepción Formal de RD Asesor',
+              accionLabel: 'Registrar Recepción de RD',
+              onExecute: () => {
+                try {
+                  dbService.recepcionarResolucionAsesorUnidad(exp.id);
+                  emitAppToast({ title: 'RD Recepcionada', message: `Recepción formal registrada para ${exp.resolucion_asesor_nro}.`, variant: 'success' });
+                  refresh();
+                } catch (err: any) {
+                  emitAppToast({ title: 'Bloqueo', message: err.message, variant: 'warning' });
+                }
+              }
+            });
+          }
           const c = validarPermisoYPrecondicion('E1_NOTIFICAR_PASE_ETAPA2', rol, exp);
           if (c.permitido) {
             rows.push({
               id: `ui-p2-${exp.id}`,
               codigo: exp.codigo_std,
               titulo: exp.titulo,
-              subtitulo: `RD Asesor: ${exp.resolucion_asesor_nro}`,
-              estadoEtapa: 'Etapa 1 — Pase a Etapa 2',
-              accionLabel: 'Notificar RD Asesor y Pasar a Etapa 2',
+              subtitulo: `RD Asesor recepcionada: ${exp.resolucion_asesor_nro}`,
+              estadoEtapa: 'Etapa 1 — Envío a Tesista/Asesor y Pase a Etapa 2',
+              accionLabel: 'Enviar RD al Tesista/Asesor y Pasar a Etapa 2',
               onExecute: () => {
                 dbService.notificarResolucionYPasarEtapa2(exp.id);
                 emitAppToast({ title: 'Pase a Etapa 2', message: `${exp.codigo_std} habilitado para subir Anteproyecto.`, variant: 'success' });
@@ -385,42 +511,80 @@ export function buildAdminPendientesRows(params: {
     // 3. COMITÉ DE INVESTIGACIÓN
     // -----------------------------------------------------------------------
     if (rol === 'Comité de Investigación') {
+      const catalogoLive = dbService.getCatalogoDocentes();
+      const listaBase = catalogoLive.length > 0 ? catalogoLive : CATALOGO_DOCENTES_UNDC;
       for (const exp of expedientes) {
         if (exp.etapa_actual === 2 && !exp.acta_comite_data) {
           const checkTerna = validarPermisoYPrecondicion('E2_PROPONER_TERNA_COMITE', rol, exp);
           if (checkTerna.permitido) {
             rows.push({
               id: `com-terna-${exp.id}`,
-              codigo: exp.codigo_std,
+              codigo: exp.codigo_proyecto_institucional || exp.codigo_std || exp.id,
               titulo: exp.titulo,
-              subtitulo: `Asesor (Excluido Art. 42): ${exp.asesor_nombre}`,
-              estadoEtapa: 'Etapa 2 — Designación de Jurado Evaluador',
-              accionLabel: 'Asignar 3 Jurados',
+              subtitulo: `Asesor excluido automáticamente: ${exp.asesor_nombre}`,
+              estadoEtapa: 'Designación de Jurado Evaluador',
+              accionLabel: 'Confirmar Terna y Enviar a Decanato',
               onExecute: () => {
-                const candidatos = CATALOGO_DOCENTES_UNDC.filter(
-                  d => d.nombre.toLowerCase() !== exp.asesor_nombre.toLowerCase()
-                );
-                const pres = candidatos[0] || CATALOGO_DOCENTES_UNDC[1];
-                const sec = candidatos[1] || CATALOGO_DOCENTES_UNDC[2];
-                const voc = candidatos[2] || CATALOGO_DOCENTES_UNDC[3];
-                const acc = candidatos[3] || CATALOGO_DOCENTES_UNDC[4];
-                try {
-                  dbService.proponerTernaJuradosComite(exp.id, {
-                    numero_acta: `ACTA-CI-${String(Math.floor(10 + Math.random() * 89))}-2026`,
-                    fecha_sesion: hoy,
-                    expediente_id: exp.id,
-                    presidente: { id: pres.id, nombre: pres.nombre, categoria: pres.categoria, renacyt: pres.renacyt },
-                    secretario: { id: sec.id, nombre: sec.nombre, categoria: sec.categoria, renacyt: sec.renacyt },
-                    vocal: { id: voc.id, nombre: voc.nombre, categoria: voc.categoria, renacyt: voc.renacyt },
-                    accesitario: { id: acc.id, nombre: acc.nombre, categoria: acc.categoria, renacyt: acc.renacyt },
-                    acuerdo: 'Terna aprobada en sesión ordinaria conforme al Art. 42 RCU N° 068-2026.',
-                    firma_presidente_comite: currentUser.nombre
-                  });
-                  emitAppToast({ title: 'Terna Asignada', message: `Jurados propuestos para ${exp.codigo_std} y remitidos a Decanato.`, variant: 'success' });
-                  refresh();
-                } catch (err: any) {
-                  emitAppToast({ title: 'Bloqueo Art. 42', message: err.message, variant: 'warning' });
-                }
+                const normA = (exp.asesor_nombre || '').toLowerCase();
+                const normC = (exp.coasesor_nombre || '').toLowerCase();
+                const candidatos = listaBase.filter(d => {
+                  const nom = (d.nombre || '').toLowerCase();
+                  if (normA && nom === normA) return false;
+                  if (normC && nom === normC) return false;
+                  return d.disponible !== false && (d.jurados_activos ?? 0) < (d.tope_jurados ?? 5);
+                });
+                const pres = candidatos[0] || listaBase[1];
+                const sec = candidatos[1] || listaBase[2];
+                const voc = candidatos[2] || listaBase[3];
+                const acc = candidatos[3] || listaBase[4];
+                const numActa = `ACTA-CI-${String(Math.floor(10 + Math.random() * 89))}-2026`;
+                const criterio = 'Terna aprobada en sesión ordinaria conforme al Art. 42 RCU N° 068-2026.';
+                void (async () => {
+                  try {
+                    await proyectosApi
+                      .elegirJuradoComite(exp.id, {
+                        presidente_id: pres.usuario_id || pres.id,
+                        secretario_id: sec.usuario_id || sec.id,
+                        vocal_id: voc.usuario_id || voc.id,
+                        accesitario_1_id: acc?.usuario_id || acc?.id,
+                        acta_criterio_comite: criterio,
+                        numero_acta: numActa
+                      })
+                      .catch(err => {
+                        if (String(err?.message || '').includes('409') || String(err?.message || '').includes('403')) {
+                          throw err;
+                        }
+                      });
+                    try {
+                      dbService.proponerTernaJuradosComite(exp.id, {
+                        numero_acta: numActa,
+                        fecha_sesion: hoy,
+                        expediente_id: exp.id,
+                        presidente: { id: pres.id, nombre: pres.nombre, categoria: pres.categoria, renacyt: pres.renacyt },
+                        secretario: { id: sec.id, nombre: sec.nombre, categoria: sec.categoria, renacyt: sec.renacyt },
+                        vocal: { id: voc.id, nombre: voc.nombre, categoria: voc.categoria, renacyt: voc.renacyt },
+                        accesitario: {
+                          id: (acc || voc).id,
+                          nombre: (acc || voc).nombre,
+                          categoria: (acc || voc).categoria,
+                          renacyt: (acc || voc).renacyt
+                        },
+                        acuerdo: criterio,
+                        firma_presidente_comite: currentUser.nombre
+                      });
+                    } catch {
+                      // Sincronizado con PostgreSQL
+                    }
+                    emitAppToast({
+                      title: 'Terna Asignada',
+                      message: `Jurados elegidos para ${exp.codigo_proyecto_institucional || exp.codigo_std} y remitidos a Decanato.`,
+                      variant: 'success'
+                    });
+                    refresh();
+                  } catch (err: any) {
+                    emitAppToast({ title: 'Bloqueo Art. 42', message: err.message, variant: 'warning' });
+                  }
+                })();
               }
             });
           }
@@ -445,6 +609,25 @@ export function buildAdminPendientesRows(params: {
             estadoEtapa: 'Etapa 1 — Firma RD de Asesor',
             accionLabel: 'Firmar Resolución Decanal',
             onExecute: () => onFirmarDecanato?.(exp, 'ASESOR')
+          });
+        }
+        if (exp.etapa_actual === 1 && exp.resolucion_asesor_nro && !exp.resolucion_asesor_data?.derivado_a_ui_por && validarPermisoYPrecondicion('E1_DERIVAR_RD_UI', rol, exp).permitido) {
+          rows.push({
+            id: `dec-der-rd1-${exp.id}`,
+            codigo: exp.codigo_std,
+            titulo: exp.titulo,
+            subtitulo: `RD firmada (${exp.resolucion_asesor_nro}) lista para remitir a UI`,
+            estadoEtapa: 'Etapa 1 — Derivación Administrativa de RD a UI',
+            accionLabel: 'Derivar RD a Unidad de Investigación',
+            onExecute: () => {
+              try {
+                dbService.derivarResolucionAsesorAUnidad(exp.id);
+                emitAppToast({ title: 'RD Derivada', message: `${exp.resolucion_asesor_nro} derivada a la Unidad de Investigación.`, variant: 'success' });
+                refresh();
+              } catch (err: any) {
+                emitAppToast({ title: 'Bloqueo', message: err.message, variant: 'warning' });
+              }
+            }
           });
         }
         if (exp.etapa_actual === 2 && !exp.resolucion_jurado_nro && validarPermisoYPrecondicion('E2_EMITIR_RD_JURADOS', rol, exp, { jurado: jur }).permitido) {
@@ -644,7 +827,7 @@ export function buildAdminPendientesRows(params: {
                   numero_expediente_siaf: f.siaf_expediente_data?.numero_expediente_siaf || '004128',
                   fase_actual: nextFase
                 });
-                emitAppToast({ title: `SIAF ${nextFase}`, message: `Fase financiera ${nextFase} procesada en ingenia_undc.`, variant: 'success' });
+                emitAppToast({ title: `Pago ${nextFase}`, message: `Fase financiera ${nextFase} procesada.`, variant: 'success' });
                 refresh();
               } catch (err: any) {
                 emitAppToast({ title: 'Bloqueo FINFO', message: err.message, variant: 'warning' });
@@ -683,6 +866,25 @@ export const AdminBandejaPendientes: React.FC<AdminBandejaPendientesProps> = ({
   };
 
   const [filtroBusqueda, setFiltroBusqueda] = useState('');
+  const [etapa1ModalExp, setEtapa1ModalExp] = useState<ExpedienteTitulacion | null>(null);
+  const [uiSubTab, setUiSubTab] = useState<'expedientes' | 'solicitudes-usuario'>('expedientes');
+  const [solUiPendientesCount, setSolUiPendientesCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (currentUser.rol !== 'Unidad de Investigación') return;
+    let mounted = true;
+    proyectosApi
+      .fetchSolicitudesUsuarioRol()
+      .then(res => {
+        if (mounted && res?.ok && Array.isArray(res.solicitudes)) {
+          setSolUiPendientesCount(res.solicitudes.filter(s => s.estado_flujo === 'DERIVADO_A_UI').length);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [currentUser.rol, version]);
 
   const filas = useMemo<TramitePendienteRow[]>(
     () =>
@@ -692,6 +894,7 @@ export const AdminBandejaPendientes: React.FC<AdminBandejaPendientesProps> = ({
         ferias,
         onFirmarDecanato,
         onOpenFinfoModal,
+        onInspectEtapa1: exp => setEtapa1ModalExp(exp),
         onDone: refresh
       }),
     [expedientes, ferias, currentUser, version, onFirmarDecanato, onOpenFinfoModal]
@@ -714,142 +917,197 @@ export const AdminBandejaPendientes: React.FC<AdminBandejaPendientesProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* KPIs Superiores de Consola Operativa (grid-cols-1 md:grid-cols-4) */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-3.5 shadow-sm hover:shadow-md transition-all duration-200">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
-            Acciones en Mi Turno
-          </span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+      {currentUser.rol !== 'Mesa de Partes (STD)' && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex items-center justify-between">
+            <div>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                Pendientes por atender
+              </span>
+              <span className="text-3xl font-black tracking-tight text-slate-900 dark:text-white mt-1 block">
+                {filas.length}
+              </span>
+            </div>
+            <div className="w-11 h-11 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
+              <Clock className="w-5 h-5" />
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex items-center justify-between">
+            <div>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                Proyectos en curso
+              </span>
+              <span className="text-3xl font-black tracking-tight text-slate-900 dark:text-white mt-1 block">
+                {totalExpedientesActivos}
+              </span>
+            </div>
+            <div className="w-11 h-11 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center">
+              <ClipboardList className="w-5 h-5" />
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex items-center justify-between">
+            <div>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                Proyectos concluidos
+              </span>
+              <span className="text-3xl font-black tracking-tight text-slate-900 dark:text-white mt-1 block">
+                {totalConcluidos}
+              </span>
+            </div>
+            <div className="w-11 h-11 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {currentUser.rol === 'Unidad de Investigación' && (
+        <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => setUiSubTab('expedientes')}
+            className={`px-3.5 py-1.5 rounded-lg transition-colors inline-flex items-center gap-2 ${
+              uiSubTab === 'expedientes'
+                ? 'bg-white dark:bg-slate-900 text-[#0b5394] dark:text-sky-300 shadow-2xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+            }`}
+          >
+            <span>Expedientes</span>
+            <span className="px-2 py-0.2 rounded-full bg-slate-200/80 dark:bg-slate-700 text-[10px]">
               {filas.length}
             </span>
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-              Prioridad SLA
+          </button>
+          <button
+            type="button"
+            onClick={() => setUiSubTab('solicitudes-usuario')}
+            className={`px-3.5 py-1.5 rounded-lg transition-colors inline-flex items-center gap-2 ${
+              uiSubTab === 'solicitudes-usuario'
+                ? 'bg-white dark:bg-slate-900 text-[#0b5394] dark:text-sky-300 shadow-2xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+            }`}
+          >
+            <span>Solicitudes de Usuario</span>
+            <span
+              className={`px-2 py-0.2 rounded-full text-[10px] font-black ${
+                solUiPendientesCount > 0 ? 'bg-amber-400 text-slate-950' : 'bg-slate-200/80 dark:bg-slate-700'
+              }`}
+            >
+              {solUiPendientesCount}
             </span>
-          </div>
+          </button>
         </div>
+      )}
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-3.5 shadow-sm hover:shadow-md transition-all duration-200">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
-            Expedientes en Giro
-          </span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              {totalExpedientesActivos}
-            </span>
-            <span className="font-mono text-xs bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded text-slate-700 dark:text-slate-300">
-              Etapas 1-7
-            </span>
+      {currentUser.rol === 'Mesa de Partes (STD)' ? (
+        <MesaPartesBandejaTabla currentUser={currentUser} onRefreshDashboard={refresh} />
+      ) : currentUser.rol === 'Unidad de Investigación' && uiSubTab === 'solicitudes-usuario' ? (
+        <SolicitudesUsuarioUiPanel onUpdated={refresh} />
+      ) : (
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                Pendientes prioritarios
+              </h3>
+              <p className="text-xs text-slate-500">Trámites que requieren su atención</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={filtroBusqueda}
+                onChange={e => setFiltroBusqueda(e.target.value)}
+                placeholder="Buscar código o tesista..."
+                className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:border-[#0b5394]"
+              />
+            </div>
           </div>
-        </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-3.5 shadow-sm hover:shadow-md transition-all duration-200">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
-            Plazo Reglamentario
-          </span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-xl font-bold tracking-tight text-emerald-700 dark:text-emerald-400">
-              15 días háb.
-            </span>
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-              Art. 25 UNDC
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-3.5 shadow-sm hover:shadow-md transition-all duration-200">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
-            Cerrados / FINFO
-          </span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              {totalConcluidos} / {ferias.length}
-            </span>
-            <span className="font-mono text-xs bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded text-emerald-700 dark:text-emerald-300">
-              ALICIA + SIAF
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <section className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
-        <div className="bg-indigo-950 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <ClipboardList className="w-4 h-4 text-amber-400" />
-            <h3 className="text-xs sm:text-sm font-semibold tracking-tight uppercase">
-              Trámites Pendientes de mi Área ({currentUser.rol})
-            </h3>
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={filtroBusqueda}
-              onChange={e => setFiltroBusqueda(e.target.value)}
-              placeholder="Filtrar por código STD, tesista o etapa..."
-              className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-white placeholder:text-slate-300 text-xs focus:outline-none focus:ring-1 focus:ring-amber-400"
-            />
-            <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[11px] font-black">
-              {filasFiltradas.length} Pendiente(s)
-            </span>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 uppercase">
-                <th className="py-2.5 px-4 font-black w-36">EXPEDIENTE</th>
-                <th className="py-2.5 px-4 font-black">DETALLE DEL TRÁMITE</th>
-                <th className="py-2.5 px-4 font-black">FASE / SLA ART. 25</th>
-                <th className="py-2.5 px-4 font-black text-right">ACCIÓN INMEDIATA</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {filasFiltradas.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="py-6 px-4 text-center text-slate-500">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-300">
-                      <CheckCircle2 className="w-4 h-4" />
-                      No hay trámites pendientes bloqueando el turno de su área en este momento.
-                    </span>
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50/80 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-3 px-4 font-bold w-36">Código</th>
+                  <th className="py-3 px-4 font-bold">Solicitante / Trámite</th>
+                  <th className="py-3 px-4 font-bold">Plazo / Estado</th>
+                  <th className="py-3 px-4 font-bold text-right">Acción</th>
                 </tr>
-              ) : (
-                filasFiltradas.map(row => (
-                  <tr key={row.id} className="bg-emerald-50/40 dark:bg-emerald-950/20 hover:bg-emerald-50/80 transition-colors">
-                    <td className="py-3 px-4">
-                      <span className="font-mono text-xs bg-slate-100 dark:bg-slate-800 text-indigo-950 dark:text-sky-300 font-bold px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
-                        {row.codigo}
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filasFiltradas.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-8 px-4 text-center text-slate-500">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="w-4 h-4" />
+                        Todo al día. No tiene trámites pendientes en este momento.
                       </span>
-                    </td>
-                    <td className="py-3 px-4">
-                      <p className="font-semibold tracking-tight text-slate-900 dark:text-slate-100 leading-snug">{row.titulo}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{row.subtitulo}</p>
-                    </td>
-                    <td className="py-3 px-4">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[10px]">
-                        <Clock className="w-3 h-3" />
-                        {row.estadoEtapa}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={row.onExecute}
-                        className="px-4 py-2 bg-indigo-950 hover:bg-blue-900 text-white font-bold rounded-lg text-xs inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap transition-all duration-200"
-                      >
-                        <span>{row.accionLabel}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  filasFiltradas.map(row => (
+                    <tr key={row.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
+                      <td className="py-3.5 px-4">
+                        <span className="font-mono text-xs font-bold text-[#0b5394] dark:text-sky-300">
+                          {row.codigo}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <p className="font-bold text-slate-900 dark:text-slate-100 leading-snug">{row.titulo}</p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{row.subtitulo}</p>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[11px]">
+                          <Clock className="w-3 h-3" />
+                          {row.estadoEtapa}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={row.onExecute}
+                          className="px-4 py-2 bg-[#0b5394] hover:bg-[#083e70] text-white font-bold rounded-xl text-xs inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap transition-colors"
+                        >
+                          <span>{row.accionLabel}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {etapa1ModalExp && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700">
+            <div className="sticky top-0 z-10 bg-indigo-950 text-white px-4 py-3 flex items-center justify-between">
+              <span className="text-xs font-black uppercase">
+                Revisión de Expediente Digital Etapa 1 — {etapa1ModalExp.codigo_proyecto_institucional || etapa1ModalExp.id}
+              </span>
+              <button
+                type="button"
+                onClick={() => setEtapa1ModalExp(null)}
+                className="p-1 rounded hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4">
+              <ChecklistRequisitosEtapa1Panel
+                expediente={dbService.getExpedienteById(etapa1ModalExp.id) || etapa1ModalExp}
+                currentUser={currentUser}
+                onChecklistChange={() => {
+                  refresh();
+                }}
+              />
+            </div>
+          </div>
         </div>
-      </section>
+      )}
     </div>
   );
 };

@@ -274,7 +274,8 @@ export const CentroDocumentosModal: React.FC<CentroDocumentosModalProps> = ({
         numero_resolucion: resFirmada.codigoResolucion,
         fecha_emision: resFirmada.fechaEmision,
         asesor_nombre: resFirmada.docentesAsignados || exp.asesor_nombre,
-        firma_decano: resFirmada.firmadoPor
+        firma_decano: resFirmada.firmadoPor,
+        archivo_pdf_url: resFirmada.archivoPdfUrl
       };
     }
 
@@ -282,6 +283,20 @@ export const CentroDocumentosModal: React.FC<CentroDocumentosModalProps> = ({
       return feria;
     }
     return exp;
+  };
+
+  const getDocumentoPdfUrl = (doc: DocumentoCatalogo): string | null => {
+    const resFirmada = resolucionesLista.find(rf => rf.codigoResolucion === doc.codigoMuestra);
+    if (resFirmada?.archivoPdfUrl) return resFirmada.archivoPdfUrl;
+    if (!exp) return null;
+    if (doc.tipo === 'RESOLUCION_ASESOR') return exp.resolucion_asesor_data?.archivo_pdf_url || null;
+    if (doc.tipo === 'FUT') return exp.solicitud_jurado_fut_data?.archivo_pdf_url || null;
+    if (doc.tipo === 'RESOLUCION_JURADOS') return exp.resolucion_jurados_data?.archivo_pdf_url || null;
+    if (doc.tipo === 'RESOLUCION_APROBACION_PROYECTO') {
+      return exp.resolucion_aprobacion_proyecto_data?.archivo_pdf_url || null;
+    }
+    if (doc.tipo === 'RESOLUCION_SUSTENTACION') return exp.resolucion_sustentacion_data?.archivo_pdf_url || null;
+    return null;
   };
 
   const documentosFiltrados = catalogoCompleto.filter(doc => {
@@ -480,6 +495,8 @@ export const CentroDocumentosModal: React.FC<CentroDocumentosModalProps> = ({
           onClose={() => setDocumentoSeleccionado(null)}
           tipo={documentoSeleccionado.tipo}
           data={getDocumentoData(documentoSeleccionado)}
+          pdfUrl={getDocumentoPdfUrl(documentoSeleccionado)}
+          pdfNombre={`${documentoSeleccionado.codigoMuestra}.pdf`}
         />
       )}
     </>

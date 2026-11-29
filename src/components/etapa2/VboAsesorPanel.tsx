@@ -7,11 +7,13 @@ import {
   ShieldCheck,
   Send,
   Download,
-  Clock
+  Clock,
+  Eye
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
 import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
+import { isRealPdfUrl, downloadRealPdf, openRealPdfInNewTab, getPdfDisplayName } from '../../utils/pdfViewer';
 
 interface VboAsesorPanelProps {
   expediente: ExpedienteTitulacion;
@@ -128,28 +130,50 @@ export const VboAsesorPanel: React.FC<VboAsesorPanelProps> = ({
         </div>
 
         {/* Archivo del Proyecto Adjunto */}
-        <div className="border border-blue-200 bg-blue-50/50 rounded-xl p-4 flex items-center justify-between">
+        <div className="border border-blue-200 bg-blue-50/50 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-undc-primary text-white rounded-lg">
               <FileText className="w-5 h-5" />
             </div>
             <div>
               <p className="text-xs font-bold text-slate-800">
-                {expediente.proyecto_url ? expediente.proyecto_url.split('/').pop() : 'Proyecto_Tesis_Borrador_Completo.pdf'}
+                {isRealPdfUrl(expediente.proyecto_url)
+                  ? expediente.proyecto_nombre || getPdfDisplayName(expediente.proyecto_url, `Anteproyecto_${expediente.codigo_std}.pdf`)
+                  : 'Pendiente de carga de PDF real por el tesista'}
               </p>
               <p className="text-[11px] text-slate-500">
-                Documento de Proyecto de Investigación — 48 páginas (3.4 MB)
+                {expediente.proyecto_hash_sha256
+                  ? `SHA-256: ${expediente.proyecto_hash_sha256.slice(0, 16)}...`
+                  : 'Documento de Proyecto de Investigación'}
               </p>
             </div>
           </div>
 
-          <button
-            onClick={() => alert(`Previsualizando borrador del proyecto de investigación...`)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-undc-primary text-undc-primary hover:bg-undc-primary hover:text-white rounded-lg text-xs font-bold transition-all shadow-sm"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Descargar / Revisar</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={!isRealPdfUrl(expediente.proyecto_url)}
+              onClick={() => void openRealPdfInNewTab(expediente.proyecto_url)}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-undc-primary text-undc-primary hover:bg-undc-primary hover:text-white rounded-lg text-xs font-bold transition-all shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Ver PDF</span>
+            </button>
+            <button
+              type="button"
+              disabled={!isRealPdfUrl(expediente.proyecto_url)}
+              onClick={() =>
+                void downloadRealPdf(
+                  expediente.proyecto_url,
+                  expediente.proyecto_nombre || getPdfDisplayName(expediente.proyecto_url, `Anteproyecto_${expediente.codigo_std}.pdf`)
+                )
+              }
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-lg text-xs font-bold transition-all shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Descargar PDF</span>
+            </button>
+          </div>
         </div>
 
         {/* Estado actual de V°B° */}

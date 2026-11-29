@@ -1,28 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Mail,
+  X,
   Inbox,
   Send,
-  Star,
-  Clock,
   Paperclip,
-  CheckCircle,
-  AlertCircle,
   Eye,
-  X,
-  Search,
-  Filter,
-  Building,
-  Calendar,
+  CheckCircle2,
   ShieldCheck,
+  Search,
+  KeyRound,
+  FileSignature,
+  Award,
+  Calendar,
+  BookOpen,
+  DollarSign,
+  Download,
   CheckCheck,
-  Check,
-  History
+  Building
 } from 'lucide-react';
-import { Usuario, RolUsuario } from '../../types';
-import { UndcLogo } from '../common/UndcLogo';
+import { Usuario, TramiteSTDNotificacion } from '../../types';
+import { dbService } from '../../services/db';
 import { DocumentViewerModal, TipoDocumentoOficial } from '../common/DocumentViewerModal';
-import { matchesRol, dbService } from '../../services/db';
+import { isRealPdfUrl, downloadRealPdf, getPdfDisplayName } from '../../utils/pdfViewer';
 
 interface BuzonCorreoModalProps {
   isOpen: boolean;
@@ -30,25 +30,66 @@ interface BuzonCorreoModalProps {
   currentUser: Usuario;
 }
 
-interface CorreoInstitucional {
-  id: string;
-  de: string;
-  deEmail: string;
-  para: string;
-  paraEmail: string;
-  origenRol: RolUsuario;
-  destinoRol: RolUsuario;
-  asunto: string;
-  cuerpo: string;
-  fecha: string;
-  leido: boolean;
-  prioridad: 'URGENTE' | 'ALTA' | 'NORMAL';
-  categoria: 'USUARIOS' | 'ASESOR' | 'JURADO' | 'SUSTENTACION' | 'REPOSITORIO' | 'FINFO' | 'STD';
-  documentoAdjunto?: {
-    nombre: string;
-    tipo: TipoDocumentoOficial;
-    data?: any;
-  };
+type CategoriaCorreo =
+  | 'TODOS'
+  | 'USUARIOS'
+  | 'ASESOR'
+  | 'JURADO'
+  | 'SUSTENTACION'
+  | 'REPOSITORIO'
+  | 'FINFO'
+  | 'STD';
+
+type CarpetaCorreo = 'RECIBIDOS' | 'ENVIADOS';
+
+function inferCategoriaCorreo(n: TramiteSTDNotificacion): Exclude<CategoriaCorreo, 'TODOS'> {
+  const haystack = `${n.codigo_std || ''} ${n.asunto || ''} ${n.mensaje || ''}`.toLowerCase();
+  if (haystack.includes('finfo') || haystack.includes('siaf') || haystack.includes('logística') || haystack.includes('logistica')) {
+    return 'FINFO';
+  }
+  if (haystack.includes('credenciales') || haystack.includes('creación de usuario') || haystack.includes('creacion de usuario') || haystack.includes('solicitud de usuario')) {
+    return 'USUARIOS';
+  }
+  if (haystack.includes('repositorio') || haystack.includes('alicia') || haystack.includes('renati')) {
+    return 'REPOSITORIO';
+  }
+  if (haystack.includes('sustentación') || haystack.includes('sustentacion') || haystack.includes('defensa') || haystack.includes('acta de sustentación')) {
+    return 'SUSTENTACION';
+  }
+  if (haystack.includes('jurado') || haystack.includes('terna') || haystack.includes('dictamen')) {
+    return 'JURADO';
+  }
+  if (haystack.includes('asesor') || haystack.includes('formato a1') || haystack.includes('formato f1')) {
+    return 'ASESOR';
+  }
+  return 'STD';
+}
+
+function inferRemitenteEmail(rol: string): string {
+  const r = String(rol || '').toLowerCase();
+  if (r.includes('unidad')) return 'unidad.investigacion@undc.edu.pe';
+  if (r.includes('decanato')) return 'decanato@undc.edu.pe';
+  if (r.includes('mesa de partes')) return 'mesadepartes.std@undc.edu.pe';
+  if (r.includes('comité') || r.includes('comite')) return 'comite.investigacion@undc.edu.pe';
+  if (r.includes('biblioteca')) return 'repositorio.biblioteca@undc.edu.pe';
+  if (r.includes('opp')) return 'opp.presupuesto@undc.edu.pe';
+  if (r.includes('dga')) return 'dga@undc.edu.pe';
+  if (r.includes('abastecimiento')) return 'abastecimiento@undc.edu.pe';
+  if (r.includes('tesorería') || r.includes('tesoreria') || r.includes('contabilidad')) return 'tesoreria.siaf@undc.edu.pe';
+  return 'notificaciones.gedipi@undc.edu.pe';
+}
+
+function mapTipoDocViewer(n: TramiteSTDNotificacion): TipoDocumentoOficial {
+  if (n.tipo_documento === 'RESOLUCION') {
+    const a = n.asunto.toLowerCase();
+    if (a.includes('finfo')) return 'RESOLUCION_FINFO';
+    if (a.includes('sustentación') || a.includes('sustentacion')) return 'RESOLUCION_SUSTENTACION';
+    if (a.includes('jurado')) return 'RESOLUCION_JURADOS';
+    return 'RESOLUCION_ASESOR';
+  }
+  if (n.tipo_documento === 'FUT') return 'FUT';
+  if (n.tipo_documento === 'CONSTANCIA') return 'CONSTANCIA_REPOSITORIO';
+  return 'INFORME_TECNICO';
 }
 
 export const BuzonCorreoModal: React.FC<BuzonCorreoModalProps> = ({
@@ -56,698 +97,514 @@ export const BuzonCorreoModal: React.FC<BuzonCorreoModalProps> = ({
   onClose,
   currentUser
 }) => {
-  const [mainTab, setMainTab] = useState<'RECIBIDOS' | 'ENVIADOS'>('RECIBIDOS');
-  const [correos, setCorreos] = useState<CorreoInstitucional[]>([]);
-  const [selectedCorreo, setSelectedCorreo] = useState<CorreoInstitucional | null>(null);
+  const [, setTick] = useState(0);
+  const [carpeta, setCarpeta] = useState<CarpetaCorreo>('RECIBIDOS');
+  const [filtroCat, setFiltroCat] = useState<CategoriaCorreo>('TODOS');
   const [searchTerm, setSearchTerm] = useState('');
-  const [filtroCategoria, setFiltroCategoria] = useState<string>('TODOS');
-  const [filtroNoLeidos, setFiltroNoLeidos] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
-  // Document Viewer Modal
+  // Visor estricto de PDF binario adjunto
   const [viewerOpen, setViewerOpen] = useState(false);
-  const [viewerTipo, setViewerTipo] = useState<TipoDocumentoOficial>('RESOLUCION_ASESOR');
-  const [viewerData, setViewerData] = useState<any>(null);
+  const [viewerPdfUrl, setViewerPdfUrl] = useState<string | null>(null);
+  const [viewerPdfNombre, setViewerPdfNombre] = useState<string | undefined>(undefined);
+  const [viewerTipo, setViewerTipo] = useState<TipoDocumentoOficial>('INFORME_TECNICO');
 
-  // Construir la lista completa de correos oficiales institucionales
   useEffect(() => {
-    const listaCorreos: CorreoInstitucional[] = [
-      // 1. Solicitud y confirmación de creación de usuario GEDIPI
-      {
-        id: 'email-001-req',
-        de: `${currentUser.nombre}`,
-        deEmail: currentUser.email || 'carlos.mendoza@undc.edu.pe',
-        para: 'Mesa de Ayuda GEDIPI — Unidad de Investigación',
-        paraEmail: 'gedipi.soporte@undc.edu.pe',
-        origenRol: 'Tesista',
-        destinoRol: 'Unidad de Investigación',
-        asunto: 'Solicitud de Creación de Usuario en la Plataforma GEDIPI — UNDC',
-        cuerpo: `Estimada Unidad de Investigación,\n\nPor medio del presente solicito la creación de mis credenciales de acceso a la Plataforma GEDIPI para dar inicio formal al proceso de titulación profesional para la carrera de Agronomía.\n\nDatos del postulante:\n• Nombres: ${currentUser.nombre}\n• Código: 2019120412\n• Escuela: Ingeniería Agrónoma`,
-        fecha: '2026-09-08 09:15:00',
-        leido: true,
-        prioridad: 'ALTA',
-        categoria: 'USUARIOS'
-      },
-      {
-        id: 'email-001',
-        de: 'Mesa de Ayuda GEDIPI — Unidad de Investigación',
-        deEmail: 'gedipi.soporte@undc.edu.pe',
-        para: `${currentUser.nombre}`,
-        paraEmail: currentUser.email || 'carlos.mendoza@undc.edu.pe',
-        origenRol: 'Unidad de Investigación',
-        destinoRol: 'Tesista',
-        asunto: 'Confirmación y Credenciales de Acceso a la Plataforma GEDIPI — UNDC',
-        cuerpo: `Estimado(a) ${currentUser.nombre},\n\nNos complace informarle que su solicitud de creación de usuario en la Plataforma GEDIPI ha sido APROBADA satisfactoriamente por la Unidad de Investigación de la Universidad Nacional de Cañete.\n\nSus credenciales oficiales de acceso son:\n• Usuario / Correo: ${currentUser.email || 'carlos.mendoza@undc.edu.pe'}\n• Rol Asignado: ${currentUser.rol}\n• Perfil Institucional: Habilitado para tramitación académica y de titulación.\n\nPuede acceder ingresando al portal institucional https://gedipi.undc.edu.pe con su contraseña temporal. Por motivos de seguridad, se le solicitará actualizar su clave en el primer inicio de sesión.`,
-        fecha: '2026-09-10 08:30:00',
-        leido: true,
-        prioridad: 'ALTA',
-        categoria: 'USUARIOS'
-      },
+    const unsub = dbService.subscribe(() => setTick(t => t + 1));
+    return () => unsub();
+  }, []);
 
-      // 2. Notificación de Resolución de Designación de Asesor
-      {
-        id: 'email-002',
-        de: 'Decanato de la Facultad de Ingeniería Agraria',
-        deEmail: 'decanato.fia@undc.edu.pe',
-        para: `${currentUser.nombre}`,
-        paraEmail: currentUser.email || 'carlos.mendoza@undc.edu.pe',
-        origenRol: 'Decanato',
-        destinoRol: 'Tesista',
-        asunto: 'NOTIFICACIÓN OFICIAL: Resolución de Decanato N° RD-0142-2026-UNDC/FIA (Designación de Asesor)',
-        cuerpo: `Por disposición del señor Decano de la Facultad de Ingeniería Agraria de la Universidad Nacional de Cañete, se le notifica formalmente la emisión de la Resolución de Decanato N° RD-0142-2026-UNDC/FIA.\n\nMediante el citado acto administrativo se oficializa la designación del Dr. Víctor Raúl Sánchez Paredes (Docente RENACYT N° P0018420) como su Asesor Principal de Tesis.\n\nSe le instruye a coordinar con su asesor las sesiones de tutoría y registrar el proyecto formal formalmente en el módulo Etapa 2 de GEDIPI.`,
-        fecha: '2026-09-20 09:30:00',
-        leido: true,
-        prioridad: 'URGENTE',
-        categoria: 'ASESOR',
-        documentoAdjunto: {
-          nombre: 'RD_0142_2026_Designacion_Asesor.pdf',
-          tipo: 'RESOLUCION_ASESOR',
-          data: { numero_resolucion: 'RD-N°-0142-2026-UNDC/FIA' }
-        }
-      },
-      {
-        id: 'email-002-asesor',
-        de: 'Decanato de la Facultad de Ingeniería Agraria',
-        deEmail: 'decanato.fia@undc.edu.pe',
-        para: 'Dr. Víctor Raúl Sánchez Paredes',
-        paraEmail: 'victor.sanchez@undc.edu.pe',
-        origenRol: 'Decanato',
-        destinoRol: 'Asesor / Coasesor',
-        asunto: 'NOTIFICACIÓN OFICIAL: RD-N°-0142-2026-UNDC/FIA — Designación como Asesor de Tesis',
-        cuerpo: `Estimado Dr. Sánchez Paredes,\n\nSe le notifica que mediante RD-0142-2026 ha sido designado formalmente como Asesor Principal de la tesis del Bach. Carlos Mendoza. Puede ingresar a GEDIPI para revisar el proyecto.`,
-        fecha: '2026-09-20 09:35:00',
-        leido: true,
-        prioridad: 'URGENTE',
-        categoria: 'ASESOR',
-        documentoAdjunto: {
-          nombre: 'RD_0142_2026_Designacion_Asesor.pdf',
-          tipo: 'RESOLUCION_ASESOR',
-          data: { numero_resolucion: 'RD-N°-0142-2026-UNDC/FIA' }
-        }
-      },
+  const recibidos = dbService.getNotificacionesRecibidas(currentUser.rol, currentUser.id);
+  const enviados = dbService.getNotificacionesEnviadas(currentUser.rol, currentUser.id);
+  const baseCorreos = carpeta === 'RECIBIDOS' ? recibidos : enviados;
 
-      // 3. Remisión de oficio del proyecto de tesis a los 3 Jurados Evaluadores
-      {
-        id: 'email-003',
-        de: 'Unidad de Investigación — Mesa de Partes',
-        deEmail: 'investigacion@undc.edu.pe',
-        para: 'Dr. Roberto Flores, Mg. Carlos Solano, Dr. Manuel Carrión',
-        paraEmail: 'jurados.evaluadores@undc.edu.pe',
-        origenRol: 'Unidad de Investigación',
-        destinoRol: 'Jurado Evaluador',
-        asunto: 'Oficio Múltiple N° 045-2026-UI: Remisión de Proyecto de Tesis para Dictamen Individual (15 días)',
-        cuerpo: `Estimados miembros del Jurado Evaluador,\n\nDe conformidad con la Resolución Decanal RD-N°-0384-2026-UNDC/FIA, se les remite en formato digital el Proyecto de Tesis titulado:\n"OPTIMIZACIÓN DEL RENDIMIENTO EN CULTIVO DE VID MEDIANTE RIEGO POR GOTEO EN EL VALLE DE CAÑETE"\nPresentado por el Bach. Carlos Alberto Mendoza Vega.\n\nSe les recuerda que disponen del plazo perentorio de quince (15) días hábiles para emitir su dictamen individual en la Plataforma GEDIPI conforme a la rúbrica oficial institucional.`,
-        fecha: '2026-09-28 09:15:00',
-        leido: true,
-        prioridad: 'URGENTE',
-        categoria: 'JURADO',
-        documentoAdjunto: {
-          nombre: 'RD_0384_2026_Jurados.pdf',
-          tipo: 'RESOLUCION_JURADOS',
-          data: { numero_resolucion: 'RD-N°-0384-2026-UNDC/FIA' }
-        }
-      },
-      {
-        id: 'email-003-tesista',
-        de: 'Decanato de la Facultad de Ingeniería Agraria',
-        deEmail: 'decanato.fia@undc.edu.pe',
-        para: `${currentUser.nombre}`,
-        paraEmail: currentUser.email || 'carlos.mendoza@undc.edu.pe',
-        origenRol: 'Decanato',
-        destinoRol: 'Tesista',
-        asunto: 'Notificación de RD-N°-0384-2026: Nombramiento de Jurado Evaluador',
-        cuerpo: `Se le informa que la Facultad ha emitido la Resolución Decanal que oficializa la terna de jurados evaluadores para su dictamen de proyecto.`,
-        fecha: '2026-09-28 09:20:00',
-        leido: true,
-        prioridad: 'ALTA',
-        categoria: 'JURADO',
-        documentoAdjunto: {
-          nombre: 'RD_0384_2026_Jurados.pdf',
-          tipo: 'RESOLUCION_JURADOS',
-          data: { numero_resolucion: 'RD-N°-0384-2026-UNDC/FIA' }
-        }
-      },
+  const correosFiltrados = useMemo(() => {
+    return baseCorreos.filter(c => {
+      const cat = inferCategoriaCorreo(c);
+      const matchCat = filtroCat === 'TODOS' || cat === filtroCat;
+      const q = searchTerm.trim().toLowerCase();
+      const matchSearch =
+        !q ||
+        c.asunto.toLowerCase().includes(q) ||
+        c.origen_nombre.toLowerCase().includes(q) ||
+        c.origen_rol.toLowerCase().includes(q) ||
+        c.destino_rol.toLowerCase().includes(q) ||
+        c.codigo_std.toLowerCase().includes(q) ||
+        c.mensaje.toLowerCase().includes(q);
+      return matchCat && matchSearch;
+    });
+  }, [baseCorreos, filtroCat, searchTerm]);
 
-      // 4. Dictamen de aptitud y fecha de defensa / Notificación al tesista para pagos
-      {
-        id: 'email-004',
-        de: 'Coordinación de Grados y Títulos — Unidad de Investigación',
-        deEmail: 'gradosytitulos@undc.edu.pe',
-        para: `${currentUser.nombre}`,
-        paraEmail: currentUser.email || 'carlos.mendoza@undc.edu.pe',
-        origenRol: 'Unidad de Investigación',
-        destinoRol: 'Tesista',
-        asunto: 'Dictamen Favorable de Aptitud y Requerimiento de Abono de Tasa de Sustentación',
-        cuerpo: `Estimado(a) graduando,\n\nSe le comunica que el Jurado Evaluador ha emitido el DICTAMEN DE APTITUD FAVORABLE para la sustentación pública de su tesis.\n\nA fin de proceder con la programación de la fecha y expedición de la Resolución Decanal respectiva, deberá registrar en el módulo de la Etapa 5 de GEDIPI:\n1. Voucher de pago por Derecho de Sustentación (Tasa TUPA UNDC: S/ 380.00 al Banco de la Nación).\n2. Constancia de no adeudo de biblioteca y laboratorios.\n3. Ejemplar completo en PDF del informe final con visto bueno de su asesor.`,
-        fecha: '2026-10-22 14:00:00',
-        leido: true,
-        prioridad: 'ALTA',
-        categoria: 'SUSTENTACION',
-        documentoAdjunto: {
-          nombre: 'Dictamen_Aptitud_Jurado.pdf',
-          tipo: 'FORMATO_DICTAMEN',
-          data: {}
-        }
-      },
-
-      // 5. Solicitud formal de sustentación y RD de Sustentación
-      {
-        id: 'email-005',
-        de: 'Decanato de la Facultad de Ingeniería Agraria',
-        deEmail: 'decanato.fia@undc.edu.pe',
-        para: `${currentUser.nombre}`,
-        paraEmail: currentUser.email || 'carlos.mendoza@undc.edu.pe',
-        origenRol: 'Decanato',
-        destinoRol: 'Tesista',
-        asunto: 'NOTIFICACIÓN OFICIAL: RD-N°-0512-2026-UNDC/FIA — Programación de Sustentación Pública',
-        cuerpo: `Se notifica formalmente la Resolución de Decanato N° RD-0512-2026-UNDC/FIA, mediante la cual se AUTORIZA la sustentación pública de la tesis para optar el Título Profesional de Ingeniero Agrónomo.\n\nDatos de la convocatoria:\n• Fecha: 28 de noviembre de 2026\n• Hora: 10:00 horas (tolerancia máxima 10 minutos)\n• Lugar: Paraninfo Institucional, Campus San Luis (San Vicente de Cañete)\n• Modalidad: Presencial con transmisión institucional\n• Jurado: Dr. Roberto Flores (Pres.), Mg. Carlos Solano (Sec.), Dr. Manuel Carrión (Voc.)`,
-        fecha: '2026-10-28 14:25:00',
-        leido: false,
-        prioridad: 'URGENTE',
-        categoria: 'SUSTENTACION',
-        documentoAdjunto: {
-          nombre: 'RD_0512_2026_Autorizacion_Sustentacion.pdf',
-          tipo: 'RESOLUCION_SUSTENTACION',
-          data: { numero_resolucion: 'RD-N°-0512-2026-UNDC/FIA' }
-        }
-      },
-
-      // 6. Constancia de Repositorio Institucional
-      {
-        id: 'email-006',
-        de: 'Biblioteca Central — Repositorio Institucional ALICIA / RENATI',
-        deEmail: 'repositorio@undc.edu.pe',
-        para: `${currentUser.nombre}`,
-        paraEmail: currentUser.email || 'carlos.mendoza@undc.edu.pe',
-        origenRol: 'Biblioteca Central',
-        destinoRol: 'Tesista',
-        asunto: 'Constancia Oficial de Repositorio Institucional N° CR-2026-0142 — Publicación en ALICIA/SUNEDU',
-        cuerpo: `Estimado(a) Bach. ${currentUser.nombre},\n\nLa Dirección de Biblioteca Central de la Universidad Nacional de Cañete certifica que su trabajo de investigación ha superado satisfactoriamente el control bibliométrico, validación de metadatos Dublin Core y verificación de la Hoja de Conformidad firmada por el Jurado Evaluador.\n\nSu tesis ha quedado depositada y publicada en acceso abierto en el Repositorio Institucional:\n• Handle URI: http://repositorio.undc.edu.pe/handle/undc/2026/0412\n• Identificador ALICIA CONCYTEC: PE-UNDC-AGR-2026-00412\n• Código ORCID vinculado: 0000-0002-1845-9874\n\nSe adjunta la Constancia Oficial de Repositorio Institucional con firma digital y código de validación QR.`,
-        fecha: '2026-11-06 16:30:00',
-        leido: false,
-        prioridad: 'ALTA',
-        categoria: 'REPOSITORIO',
-        documentoAdjunto: {
-          nombre: 'Constancia_Repositorio_CR_2026_0142.pdf',
-          tipo: 'CONSTANCIA_REPOSITORIO',
-          data: { numero_constancia: 'CR-2026-0142' }
-        }
-      },
-
-      // 7. Proceso 2: FINFO y Adquisición Logística SIAF
-      {
-        id: 'email-007',
-        de: 'Dirección General de Administración — Oficina de Tesorería',
-        deEmail: 'tesoreria.siaf@undc.edu.pe',
-        para: 'Dra. Elizabeth Ramos Huamán (Unidad de Investigación)',
-        paraEmail: 'investigacion@undc.edu.pe',
-        origenRol: 'Contabilidad / Tesorería',
-        destinoRol: 'Unidad de Investigación',
-        asunto: 'Liquidación Financiera y Notificación de Pago SIAF N° 00004589 — VII Feria FINFO 2026',
-        cuerpo: `Se comunica que la Oficina de Tesorería ha culminado la fase de GIRO y PAGO del expediente de contratación logística para la VII Feria FINFO 2026 (Orden de Servicio OCS-2026-001842).\n\nDetalle de la transacción SIAF-SP:\n• Expediente SIAF: 00004589-2026 (Pliego 542 UNDC)\n• Monto Liquidado: S/ 8,500.00\n• Comprobante de Pago CUT: CP-2026-00389\n• Abono Confirmado: CCI Banco de la Nación N° 018-000-0000458912-45\n• Estado: PAGADO Y ARCHIVADO AL 100%`,
-        fecha: '2026-11-09 11:35:00',
-        leido: false,
-        prioridad: 'ALTA',
-        categoria: 'FINFO',
-        documentoAdjunto: {
-          nombre: 'Expediente_SIAF_00004589_2026.pdf',
-          tipo: 'EXPEDIENTE_SIAF',
-          data: { numero_expediente_siaf: '00004589-2026' }
-        }
-      },
-
-      // 8. FINFO: Derivación de Plan de Trabajo por UI hacia OPP
-      {
-        id: 'email-008',
-        de: 'Dra. Elizabeth Ramos Huamán (Unidad de Investigación)',
-        deEmail: 'investigacion@undc.edu.pe',
-        para: 'Oficina de Planificación y Presupuesto (OPP)',
-        paraEmail: 'opp@undc.edu.pe',
-        origenRol: 'Unidad de Investigación',
-        destinoRol: 'OPP',
-        asunto: 'Remisión de Plan de Trabajo Anual Feria FINFO 2026 para Certificación CEPLAN',
-        cuerpo: `Estimado Director de Planificación y Presupuesto,\n\nSe eleva formalmente el Plan de Trabajo Institucional de la VII Feria FINFO 2026 con un presupuesto estimado de S/ 45,200.00 para la expedición de la Certificación de Crédito Presupuestario (CCP) y su vinculación con la Meta POI AOI00014500028.`,
-        fecha: '2026-11-02 10:05:00',
-        leido: true,
-        prioridad: 'ALTA',
-        categoria: 'FINFO'
-      },
-
-      // 9. Mesa de Partes: Ingreso de Expediente STD
-      {
-        id: 'email-009',
-        de: 'Mesa de Partes General (STD)',
-        deEmail: 'mesadepartes@undc.edu.pe',
-        para: 'Comité de Ética e Investigación - FIA',
-        paraEmail: 'comite.investigacion@undc.edu.pe',
-        origenRol: 'Mesa de Partes (STD)',
-        destinoRol: 'Comité de Investigación',
-        asunto: 'Derivación de Expediente STD-2026-00412 con FUT para Nombramiento de Jurado',
-        cuerpo: `Se deriva el expediente documentario presentado por el Bach. Carlos Mendoza con FUT N° 00412 para la evaluación de requisitos y propuesta de la terna de jurados evaluadores.`,
-        fecha: '2026-09-22 10:20:00',
-        leido: true,
-        prioridad: 'ALTA',
-        categoria: 'STD'
-      }
-    ];
-
-    setCorreos(listaCorreos);
-  }, [currentUser]);
+  const selectedEmail = useMemo(() => {
+    if (correosFiltrados.length === 0) return null;
+    return correosFiltrados.find(c => c.id === selectedId) || correosFiltrados[0];
+  }, [correosFiltrados, selectedId]);
 
   if (!isOpen) return null;
 
-  // Filtrado estricto: Recibidos (destino === currentUser.rol && origen !== currentUser.rol)
-  // vs Enviados (origen === currentUser.rol)
-  const correosRecibidos = correos.filter(
-    c => matchesRol(c.destinoRol, currentUser.rol) && !matchesRol(c.origenRol, currentUser.rol)
-  );
+  const unreadCount = recibidos.filter(c => !(c.leidoPorDestino ?? c.leido)).length;
 
-  const correosEnviados = correos.filter(
-    c => matchesRol(c.origenRol, currentUser.rol)
-  );
-
-  const currentList = mainTab === 'RECIBIDOS' ? correosRecibidos : correosEnviados;
-
-  const filteredCorreos = currentList.filter(c => {
-    const matchesSearch =
-      c.asunto.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.de.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.para.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.cuerpo.toLowerCase().includes(searchTerm.toLowerCase());
-
-    const matchesCat = filtroCategoria === 'TODOS' || c.categoria === filtroCategoria;
-    const matchesNoLeido = !filtroNoLeidos || !c.leido;
-
-    return matchesSearch && matchesCat && matchesNoLeido;
-  });
-
-  const unreadReceivedCount = correosRecibidos.filter(c => !c.leido).length;
-
-  const handleSelectEmail = (c: CorreoInstitucional) => {
-    setSelectedCorreo(c);
-    c.leido = true;
-  };
-
-  const handleOpenAttachment = (c: CorreoInstitucional) => {
-    if (c.documentoAdjunto) {
-      setViewerTipo(c.documentoAdjunto.tipo);
-      setViewerData(c.documentoAdjunto.data || {});
-      setViewerOpen(true);
+  const handleSelectEmail = (correo: TramiteSTDNotificacion) => {
+    setSelectedId(correo.id);
+    if (carpeta === 'RECIBIDOS' && !(correo.leidoPorDestino ?? correo.leido)) {
+      dbService.marcarNotificacionLeida(correo.id);
     }
   };
 
+  const handleMarcarTodosLeidos = () => {
+    dbService.marcarTodasLeidas(currentUser.rol, currentUser.id);
+  };
+
+  const handleOpenRealPdf = (correo: TramiteSTDNotificacion) => {
+    if (!isRealPdfUrl(correo.documento_url)) return;
+    setViewerTipo(mapTipoDocViewer(correo));
+    setViewerPdfUrl(correo.documento_url!);
+    setViewerPdfNombre(
+      correo.documento_nombre || getPdfDisplayName(correo.documento_url, `${correo.codigo_std}.pdf`)
+    );
+    setViewerOpen(true);
+  };
+
+  const handleDownloadAttachment = async (correo: TramiteSTDNotificacion) => {
+    if (!isRealPdfUrl(correo.documento_url)) return;
+    setDownloadingPdf(true);
+    try {
+      await downloadRealPdf(
+        correo.documento_url,
+        correo.documento_nombre || `${correo.codigo_std}.pdf`
+      );
+    } catch (err: any) {
+      alert(err?.message || 'No se pudo descargar el PDF adjunto.');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const getCategoryIcon = (cat: Exclude<CategoriaCorreo, 'TODOS'>) => {
+    switch (cat) {
+      case 'USUARIOS':
+        return <KeyRound className="w-4 h-4 text-amber-600" />;
+      case 'ASESOR':
+        return <FileSignature className="w-4 h-4 text-blue-600" />;
+      case 'JURADO':
+        return <Award className="w-4 h-4 text-purple-600" />;
+      case 'SUSTENTACION':
+        return <Calendar className="w-4 h-4 text-emerald-600" />;
+      case 'REPOSITORIO':
+        return <BookOpen className="w-4 h-4 text-cyan-600" />;
+      case 'FINFO':
+        return <DollarSign className="w-4 h-4 text-rose-600" />;
+      default:
+        return <Building className="w-4 h-4 text-slate-600" />;
+    }
+  };
+
+  const selectedHasRealPdf = Boolean(selectedEmail && isRealPdfUrl(selectedEmail.documento_url));
+
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-sm animate-in fade-in">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-6xl h-[88vh] flex flex-col overflow-hidden border-2 border-undc-accent font-sans">
-        {/* Top Header Webmail UNDC */}
-        <div className="bg-undc-primary px-6 py-3 text-white flex items-center justify-between border-b-2 border-undc-accent">
-          <div className="flex items-center gap-3">
-            <UndcLogo size="sm" />
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-black text-sm tracking-wide">UNDC Webmail</span>
-                <span className="bg-undc-accent text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">
-                  @undc.edu.pe
-                </span>
-                <span className="bg-white/10 text-white text-[10px] font-mono px-2 py-0.5 rounded-full border border-white/20">
-                  Rol: {currentUser.rol}
-                </span>
+    <>
+      <div className="fixed inset-0 z-[10000] flex items-center justify-center p-2 sm:p-5 bg-slate-950/75 backdrop-blur-sm animate-in fade-in duration-200 font-sans">
+        <div className="bg-white rounded-2xl shadow-2xl w-full max-w-6xl h-[88vh] flex flex-col overflow-hidden border border-slate-300">
+          {/* Top Webmail Header */}
+          <div className="bg-slate-900 px-5 py-3.5 text-white flex items-center justify-between border-b-2 border-undc-accent">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-undc-primary flex items-center justify-center border border-undc-accent text-undc-accent shadow">
+                <Mail className="w-5 h-5" />
               </div>
-              <p className="text-[10px] text-slate-200">
-                Buzón Institucional Separado: Recibidos de Otros Roles vs Mi Historial de Enviados
-              </p>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    Buzón Institucional Sincronizado
+                  </span>
+                  <span className="text-xs text-slate-400 font-mono hidden sm:inline">
+                    {currentUser.email}
+                  </span>
+                </div>
+                <h2 className="text-sm sm:text-base font-bold tracking-tight text-white">
+                  Buzón Oficial de Correo & Notificaciones GEDIPI — {currentUser.nombre}
+                </h2>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarcarTodosLeidos}
+                  className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-amber-300 transition-colors"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  <span>Marcar todos como leídos ({unreadCount})</span>
+                </button>
+              )}
+              <button
+                onClick={onClose}
+                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+                title="Cerrar Buzón"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="hidden sm:flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-xs border border-white/20">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="font-mono text-slate-200">{currentUser.email || 'carlos.mendoza@undc.edu.pe'}</span>
-            </div>
-
-            <button
-              onClick={onClose}
-              className="p-1 rounded-lg hover:bg-white/10 text-white/80 hover:text-white transition-colors"
-              title="Cerrar Webmail"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Main Webmail Layout: Sidebar + List + Reader */}
-        <div className="flex-1 flex overflow-hidden">
-          {/* Sub-Sidebar de Carpetas y Filtros */}
-          <div className="w-60 bg-slate-50 border-r border-slate-200 p-3 space-y-4 flex flex-col justify-between text-xs flex-shrink-0 hidden md:flex">
-            <div className="space-y-3">
-              {/* Selector de Pestañas: Recibidos vs Enviados */}
-              <div className="bg-slate-200/80 p-1 rounded-xl flex flex-col gap-1">
-                <button
-                  onClick={() => {
-                    setMainTab('RECIBIDOS');
-                    setSelectedCorreo(null);
-                  }}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-bold transition-all ${
-                    mainTab === 'RECIBIDOS'
-                      ? 'bg-undc-primary text-white shadow-sm'
-                      : 'text-slate-700 hover:bg-white/60'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <Inbox className="w-4 h-4 text-undc-accent" />
-                    <span>Bandeja de Entrada</span>
-                  </div>
-                  {unreadReceivedCount > 0 ? (
-                    <span className="bg-rose-500 text-white text-[10px] font-black px-1.5 py-0.2 rounded-full">
-                      {unreadReceivedCount}
-                    </span>
-                  ) : (
-                    <span className="text-[10px] text-slate-400">({correosRecibidos.length})</span>
-                  )}
-                </button>
-
-                <button
-                  onClick={() => {
-                    setMainTab('ENVIADOS');
-                    setSelectedCorreo(null);
-                  }}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-bold transition-all ${
-                    mainTab === 'ENVIADOS'
-                      ? 'bg-undc-primary text-white shadow-sm'
-                      : 'text-slate-700 hover:bg-white/60'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <History className="w-4 h-4 text-sky-400" />
-                    <span>Mi Historial / Enviados</span>
-                  </div>
-                  <span className="text-[10px] text-slate-400">({correosEnviados.length})</span>
-                </button>
-              </div>
-
-              {/* Categorías institucionales */}
-              <div className="space-y-1 pt-2 border-t border-slate-200">
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider px-2">
-                  Filtros Temáticos
+          {/* Main Layout: 3 Columns */}
+          <div className="flex-1 flex overflow-hidden">
+            {/* Column 1: Folders & Categories */}
+            <div className="w-56 bg-slate-50 border-r border-slate-200 p-3 hidden md:flex flex-col justify-between">
+              <div className="space-y-1">
+                <p className="px-2.5 py-1.5 text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
+                  Bandejas Personales
                 </p>
 
                 <button
-                  onClick={() => setFiltroCategoria('TODOS')}
-                  className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg font-semibold transition-all ${
-                    filtroCategoria === 'TODOS' ? 'bg-undc-primary/10 text-undc-primary font-bold' : 'text-slate-600 hover:bg-slate-200/50'
+                  type="button"
+                  onClick={() => {
+                    setCarpeta('RECIBIDOS');
+                    setSelectedId(null);
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
+                    carpeta === 'RECIBIDOS'
+                      ? 'bg-undc-primary text-white shadow-sm'
+                      : 'text-slate-700 hover:bg-slate-200/70'
                   }`}
                 >
-                  <span>Todos los correos</span>
+                  <span className="flex items-center gap-2">
+                    <Inbox className="w-4 h-4" />
+                    Recibidos ({recibidos.length})
+                  </span>
+                  {unreadCount > 0 && (
+                    <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-undc-accent text-slate-950 font-black">
+                      {unreadCount}
+                    </span>
+                  )}
                 </button>
 
                 <button
-                  onClick={() => setFiltroCategoria('ASESOR')}
-                  className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg font-semibold transition-all ${
-                    filtroCategoria === 'ASESOR' ? 'bg-undc-primary/10 text-undc-primary font-bold' : 'text-slate-600 hover:bg-slate-200/50'
+                  type="button"
+                  onClick={() => {
+                    setCarpeta('ENVIADOS');
+                    setSelectedId(null);
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
+                    carpeta === 'ENVIADOS'
+                      ? 'bg-undc-primary text-white shadow-sm'
+                      : 'text-slate-700 hover:bg-slate-200/70'
                   }`}
                 >
-                  <Star className="w-3.5 h-3.5 text-amber-500" />
-                  <span>R.D. de Asesor</span>
+                  <span className="flex items-center gap-2">
+                    <Send className="w-4 h-4" />
+                    Enviados ({enviados.length})
+                  </span>
                 </button>
 
-                <button
-                  onClick={() => setFiltroCategoria('JURADO')}
-                  className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg font-semibold transition-all ${
-                    filtroCategoria === 'JURADO' ? 'bg-undc-primary/10 text-undc-primary font-bold' : 'text-slate-600 hover:bg-slate-200/50'
-                  }`}
-                >
-                  <Building className="w-3.5 h-3.5 text-purple-600" />
-                  <span>R.D. de Jurados</span>
-                </button>
+                <p className="px-2.5 pt-4 pb-1 text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
+                  Filtrar por Proceso
+                </p>
 
-                <button
-                  onClick={() => setFiltroCategoria('SUSTENTACION')}
-                  className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg font-semibold transition-all ${
-                    filtroCategoria === 'SUSTENTACION' ? 'bg-undc-primary/10 text-undc-primary font-bold' : 'text-slate-600 hover:bg-slate-200/50'
-                  }`}
-                >
-                  <Calendar className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Sustentación</span>
-                </button>
+                {(
+                  [
+                    { id: 'TODOS', label: 'Todas las categorías' },
+                    { id: 'USUARIOS', label: '0. Accesos GEDIPI' },
+                    { id: 'ASESOR', label: '1. Asesoría y F1/A1' },
+                    { id: 'JURADO', label: '2-3. Jurados y Dictamen' },
+                    { id: 'SUSTENTACION', label: '5-6. Sustentación' },
+                    { id: 'REPOSITORIO', label: '7. Repositorio ALICIA' },
+                    { id: 'FINFO', label: 'FINFO & SIAF' },
+                    { id: 'STD', label: 'Pases STD Generales' }
+                  ] as { id: CategoriaCorreo; label: string }[]
+                ).map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setFiltroCat(item.id)}
+                    className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                      filtroCat === item.id
+                        ? 'bg-slate-800 text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
 
-                <button
-                  onClick={() => setFiltroCategoria('REPOSITORIO')}
-                  className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg font-semibold transition-all ${
-                    filtroCategoria === 'REPOSITORIO' ? 'bg-undc-primary/10 text-undc-primary font-bold' : 'text-slate-600 hover:bg-slate-200/50'
-                  }`}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>ALICIA / Repositorio</span>
-                </button>
-
-                <button
-                  onClick={() => setFiltroCategoria('FINFO')}
-                  className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg font-semibold transition-all ${
-                    filtroCategoria === 'FINFO' ? 'bg-undc-primary/10 text-undc-primary font-bold' : 'text-slate-600 hover:bg-slate-200/50'
-                  }`}
-                >
-                  <Paperclip className="w-3.5 h-3.5 text-rose-600" />
-                  <span>Ferias FINFO & SIAF</span>
-                </button>
+              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-[11px] text-emerald-900 space-y-1">
+                <div className="flex items-center gap-1.5 font-bold">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Aislamiento Individual</span>
+                </div>
+                <p className="text-[10px] text-emerald-700 leading-relaxed">
+                  Solo visualiza notificaciones dirigidas o emitidas por <strong>{currentUser.nombre}</strong> ({currentUser.rol}).
+                </p>
               </div>
             </div>
 
-            {/* Banner inferior de validez legal */}
-            <div className="p-2.5 bg-blue-50/70 border border-blue-200 rounded-xl text-[10px] text-blue-900 leading-tight space-y-1">
-              <p className="font-bold flex items-center gap-1 text-undc-primary">
-                <CheckCircle className="w-3 h-3 text-emerald-600" />
-                <span>Notificación Oficial</span>
-              </p>
-              <p className="text-slate-600">
-                Los correos emitidos en GEDIPI tienen valor de notificación formal conforme al TUO de la Ley N° 27444.
-              </p>
-            </div>
-          </div>
-
-          {/* Columna Central: Lista de Mensajes */}
-          <div className="w-full md:w-80 lg:w-96 border-r border-slate-200 flex flex-col bg-slate-50/50 flex-shrink-0">
-            {/* Buscador de Correos */}
-            <div className="p-3 border-b border-slate-200 bg-white">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  placeholder={mainTab === 'RECIBIDOS' ? 'Buscar en recibidos...' : 'Buscar en enviados...'}
-                  value={searchTerm}
-                  onChange={e => setSearchTerm(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-100 rounded-xl border-none focus:ring-2 focus:ring-undc-accent focus:bg-white transition-all placeholder:text-slate-400"
-                />
+            {/* Column 2: Email List */}
+            <div className="w-full sm:w-80 lg:w-96 border-r border-slate-200 flex flex-col bg-white">
+              {/* Mobile Folder Switch + Search */}
+              <div className="p-3 border-b border-slate-200 bg-slate-50 space-y-2">
+                <div className="flex md:hidden gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCarpeta('RECIBIDOS')}
+                    className={`flex-1 py-1.5 rounded-lg text-xs font-bold ${
+                      carpeta === 'RECIBIDOS' ? 'bg-undc-primary text-white' : 'bg-white border border-slate-300 text-slate-700'
+                    }`}
+                  >
+                    Recibidos ({recibidos.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCarpeta('ENVIADOS')}
+                    className={`flex-1 py-1.5 rounded-lg text-xs font-bold ${
+                      carpeta === 'ENVIADOS' ? 'bg-undc-primary text-white' : 'bg-white border border-slate-300 text-slate-700'
+                    }`}
+                  >
+                    Enviados ({enviados.length})
+                  </button>
+                </div>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={e => setSearchTerm(e.target.value)}
+                    placeholder="Buscar asunto, código STD o remitente..."
+                    className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-undc-primary"
+                  />
+                </div>
               </div>
 
-              {mainTab === 'RECIBIDOS' && (
-                <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-                  <label className="flex items-center gap-1.5 cursor-pointer font-medium">
-                    <input
-                      type="checkbox"
-                      checked={filtroNoLeidos}
-                      onChange={e => setFiltroNoLeidos(e.target.checked)}
-                      className="rounded border-slate-300 text-undc-primary focus:ring-undc-accent"
-                    />
-                    <span>Solo no leídos</span>
-                  </label>
-                  <span>{filteredCorreos.length} mensaje(s)</span>
-                </div>
-              )}
-            </div>
+              {/* Message List */}
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+                {correosFiltrados.length === 0 ? (
+                  <div className="p-8 text-center text-slate-400 text-xs">
+                    No existen notificaciones en {carpeta === 'RECIBIDOS' ? 'Recibidos' : 'Enviados'} para este filtro.
+                  </div>
+                ) : (
+                  correosFiltrados.map(correo => {
+                    const isSelected = selectedEmail?.id === correo.id;
+                    const isRead = carpeta === 'ENVIADOS' ? true : Boolean(correo.leidoPorDestino ?? correo.leido);
+                    const cat = inferCategoriaCorreo(correo);
+                    const hasRealPdf = isRealPdfUrl(correo.documento_url);
 
-            {/* Lista Scrollable */}
-            <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-              {filteredCorreos.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 text-xs">
-                  <Mail className="w-8 h-8 mx-auto mb-2 text-slate-300" />
-                  <p className="font-semibold">
-                    {mainTab === 'RECIBIDOS'
-                      ? 'No hay correos recibidos para este filtro'
-                      : 'No hay correos enviados registrados'}
-                  </p>
-                </div>
-              ) : (
-                filteredCorreos.map(correo => {
-                  const isSelected = selectedCorreo?.id === correo.id;
-                  return (
-                    <div
-                      key={correo.id}
-                      onClick={() => handleSelectEmail(correo)}
-                      className={`p-3.5 cursor-pointer transition-all border-l-4 ${
-                        isSelected
-                          ? 'bg-blue-50/80 border-undc-primary'
-                          : !correo.leido && mainTab === 'RECIBIDOS'
-                          ? 'bg-white border-undc-accent shadow-xs'
-                          : 'bg-white/60 border-transparent hover:bg-slate-100'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <span
-                          className={`text-xs truncate ${
-                            !correo.leido && mainTab === 'RECIBIDOS' ? 'font-black text-slate-900' : 'font-semibold text-slate-700'
-                          }`}
-                        >
-                          {mainTab === 'RECIBIDOS' ? correo.de : `Para: ${correo.para}`}
-                        </span>
-                        <span className="text-[10px] text-slate-400 font-mono flex-shrink-0">
-                          {correo.fecha.split(' ')[0].substring(5)}
-                        </span>
-                      </div>
-
-                      <div className="text-xs text-slate-800 font-semibold truncate leading-tight">
-                        {correo.asunto}
-                      </div>
-
-                      <p className="text-[11px] text-slate-500 line-clamp-2 mt-1 leading-snug">
-                        {correo.cuerpo}
-                      </p>
-
-                      <div className="flex items-center justify-between gap-2 mt-2">
-                        <div className="flex items-center gap-1.5">
-                          {correo.documentoAdjunto && (
-                            <span className="inline-flex items-center gap-1 text-[10px] text-undc-primary bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 font-semibold">
-                              <Paperclip className="w-3 h-3" />
-                              <span>Adjunto Oficial</span>
+                    return (
+                      <div
+                        key={correo.id}
+                        onClick={() => handleSelectEmail(correo)}
+                        className={`p-3.5 cursor-pointer transition-all border-l-4 ${
+                          isSelected
+                            ? 'bg-blue-50/80 border-l-undc-primary'
+                            : !isRead
+                            ? 'bg-amber-50/40 border-l-undc-accent hover:bg-amber-50/70'
+                            : 'border-l-transparent hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {getCategoryIcon(cat)}
+                            <span
+                              className={`text-xs truncate ${
+                                !isRead ? 'font-extrabold text-slate-900' : 'font-semibold text-slate-700'
+                              }`}
+                            >
+                              {carpeta === 'RECIBIDOS' ? correo.origen_nombre : `Para: ${correo.destino_rol}`}
                             </span>
-                          )}
-                          {correo.prioridad === 'URGENTE' && (
-                            <span className="text-[9px] bg-rose-100 text-rose-800 font-black px-1.5 py-0.2 rounded uppercase">
-                              Urgente
-                            </span>
-                          )}
+                          </div>
+                          <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                            {String(correo.fecha || '').slice(0, 10)}
+                          </span>
                         </div>
 
-                        {mainTab === 'ENVIADOS' && (
-                          <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded flex items-center gap-0.5 border border-emerald-200">
-                            <Check className="w-2.5 h-2.5" />
-                            <span>Entregado</span>
+                        <p
+                          className={`text-xs line-clamp-1 mb-1 ${
+                            !isRead ? 'font-bold text-slate-900' : 'font-medium text-slate-800'
+                          }`}
+                        >
+                          {correo.asunto}
+                        </p>
+
+                        <p className="text-[11px] text-slate-500 line-clamp-2 leading-snug">
+                          {correo.mensaje}
+                        </p>
+
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-mono font-bold text-undc-primary bg-blue-50 px-1.5 py-0.5 rounded border border-blue-100">
+                            {correo.codigo_std}
+                          </span>
+                          {hasRealPdf && (
+                            <div className="flex items-center gap-1 text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                              <Paperclip className="w-3 h-3 text-undc-primary shrink-0" />
+                              <span className="truncate max-w-[120px]">
+                                {correo.documento_nombre || 'PDF Adjunto'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Column 3: Email Reading Pane */}
+            <div className="hidden sm:flex flex-1 flex-col bg-slate-50 overflow-y-auto">
+              {selectedEmail ? (
+                <div className="p-6 max-w-3xl mx-auto w-full space-y-5">
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                    {/* Institutional Header Banner */}
+                    <div className="bg-gradient-to-r from-undc-primary to-undc-secondary px-6 py-4 text-white flex items-center justify-between">
+                      <div>
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-undc-accent">
+                          Universidad Nacional de Cañete — Plataforma GEDIPI
+                        </p>
+                        <h3 className="text-sm font-bold mt-0.5">
+                          Notificación Electrónica Oficial • {selectedEmail.codigo_std}
+                        </h3>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-full bg-white/15 text-[10px] font-mono font-bold">
+                        {selectedEmail.tipo_documento}
+                      </span>
+                    </div>
+
+                    {/* Subject & Sender Metadata */}
+                    <div className="p-6 border-b border-slate-100 space-y-4">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
+                          Canal: {selectedEmail.canal}
+                        </span>
+                        {selectedEmail.prioridad === 'URGENTE' && (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-rose-100 text-rose-800">
+                            Prioridad Urgente
                           </span>
                         )}
                       </div>
+
+                      <h2 className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug">
+                        {selectedEmail.asunto}
+                      </h2>
+
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs">
+                        <div className="space-y-0.5">
+                          <p className="text-slate-800 font-bold">
+                            De: {selectedEmail.origen_nombre}{' '}
+                            <span className="text-slate-500 font-mono font-normal">
+                              &lt;{inferRemitenteEmail(selectedEmail.origen_rol)}&gt;
+                            </span>
+                          </p>
+                          <p className="text-slate-600">
+                            Para:{' '}
+                            <strong className="text-slate-800">
+                              {carpeta === 'RECIBIDOS'
+                                ? `${currentUser.nombre} (${currentUser.rol})`
+                                : selectedEmail.destino_rol}
+                            </strong>
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                            <CheckCircle2 className="w-3 h-3" /> Trazabilidad STD Verificada
+                          </span>
+                          <p className="text-[11px] text-slate-400 font-mono mt-1">
+                            {selectedEmail.fecha}
+                          </p>
+                        </div>
+                      </div>
                     </div>
-                  );
-                })
+
+                    {/* Body */}
+                    <div className="p-6 space-y-5 text-xs sm:text-sm text-slate-700 leading-relaxed">
+                      <p className="whitespace-pre-line text-slate-800 leading-relaxed">
+                        {selectedEmail.mensaje}
+                      </p>
+
+                      {/* PDF Attachment Block: ONLY when a real binary PDF URL is attached */}
+                      {selectedHasRealPdf ? (
+                        <div className="mt-4 p-4 rounded-xl bg-blue-50/70 border border-blue-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center font-black text-xs shadow shrink-0">
+                              PDF
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-slate-900 truncate">
+                                {selectedEmail.documento_nombre ||
+                                  getPdfDisplayName(
+                                    selectedEmail.documento_url,
+                                    `Documento_${selectedEmail.codigo_std}.pdf`
+                                  )}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                Archivo PDF binario oficial disponible para lectura y descarga
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenRealPdf(selectedEmail)}
+                              className="px-3.5 py-2 bg-undc-primary hover:bg-undc-secondary text-white text-xs font-bold rounded-xl shadow flex items-center gap-1.5 transition-all"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Ver PDF</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={downloadingPdf}
+                              onClick={() => void handleDownloadAttachment(selectedEmail)}
+                              className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all disabled:opacity-50"
+                            >
+                              <Download className="w-3.5 h-3.5 text-undc-primary" />
+                              <span>{downloadingPdf ? 'Descargando...' : 'Descargar'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-500 flex items-center gap-2">
+                          <Mail className="w-4 h-4 text-slate-400 shrink-0" />
+                          <span>
+                            Comunicación electrónica institucional sin archivo PDF binario adjunto.
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Institutional Signature Footer */}
+                      <div className="pt-4 border-t border-slate-200 text-[11px] text-slate-500 space-y-1">
+                        <p className="font-bold text-slate-700">
+                          Plataforma de Gestión de Investigación y Titulación GEDIPI — UNDC
+                        </p>
+                        <p>
+                          Fundo Don Luis s/n, San Luis — Cañete, Lima, Perú • Código STD:{' '}
+                          <span className="font-mono font-semibold">{selectedEmail.codigo_std}</span>
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex-1 flex items-center justify-center text-slate-400 text-sm">
+                  Seleccione una notificación para leer su contenido.
+                </div>
               )}
             </div>
-          </div>
-
-          {/* Panel Derecho: Lector de Correo Detallado */}
-          <div className="flex-1 flex flex-col bg-white overflow-y-auto p-6">
-            {selectedCorreo ? (
-              <div className="max-w-3xl w-full mx-auto space-y-6 animate-in fade-in">
-                {/* Encabezado del Mensaje */}
-                <div className="border-b pb-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <span className="px-2.5 py-0.5 bg-undc-primary/10 text-undc-primary font-mono text-xs font-bold rounded-md">
-                      GEDIPI NOTIFICACIÓN ELECTRÓNICA
-                    </span>
-                    <span className="text-xs font-mono text-slate-500 flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5" />
-                      {selectedCorreo.fecha}
-                    </span>
-                  </div>
-
-                  <h2 className="text-lg font-black text-slate-900 leading-snug">
-                    {selectedCorreo.asunto}
-                  </h2>
-
-                  <div className="mt-3 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-500">De:</span>
-                      <span className="font-bold text-slate-900">
-                        {selectedCorreo.de} &lt;{selectedCorreo.deEmail}&gt; ({selectedCorreo.origenRol})
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-500">Para:</span>
-                      <span className="font-semibold text-undc-primary">
-                        {selectedCorreo.para} &lt;{selectedCorreo.paraEmail}&gt; ({selectedCorreo.destinoRol})
-                      </span>
-                    </div>
-                    {mainTab === 'ENVIADOS' && (
-                      <div className="flex items-center justify-between pt-1 border-t border-slate-200">
-                        <span className="text-slate-500">Estado de Entrega:</span>
-                        <span className="font-bold text-emerald-700 flex items-center gap-1">
-                          <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                          Entregado con acuse de recibo en servidor institucional
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Cuerpo del Mensaje con Plantilla Institucional */}
-                <div className="p-6 bg-slate-50/50 rounded-2xl border border-slate-200 text-xs text-slate-800 leading-relaxed font-sans space-y-4">
-                  <div className="border-b border-slate-200 pb-3 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <UndcLogo size="sm" />
-                      <span className="font-bold text-undc-primary tracking-wide uppercase text-[11px]">
-                        UNIVERSIDAD NACIONAL DE CAÑETE
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-400 font-mono">Validez Legal Ley N° 27269</span>
-                  </div>
-
-                  <div className="whitespace-pre-line text-[12.5px] leading-relaxed text-slate-800">
-                    {selectedCorreo.cuerpo}
-                  </div>
-
-                  {/* Documento Adjunto Oficial si existe */}
-                  {selectedCorreo.documentoAdjunto && (
-                    <div className="mt-4 p-3.5 bg-white rounded-xl border-2 border-undc-primary/30 flex items-center justify-between shadow-sm">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-lg bg-red-50 text-red-600 flex items-center justify-center font-bold text-xs border border-red-200">
-                          PDF
-                        </div>
-                        <div>
-                          <p className="font-bold text-slate-900 text-xs">
-                            {selectedCorreo.documentoAdjunto.nombre}
-                          </p>
-                          <p className="text-[10px] text-slate-500">
-                            Documento Oficial Institucional con Firma Digital y Código QR
-                          </p>
-                        </div>
-                      </div>
-
-                      <button
-                        onClick={() => handleOpenAttachment(selectedCorreo)}
-                        className="px-3 py-1.5 bg-undc-primary hover:bg-undc-primaryDark text-white font-bold rounded-lg text-xs shadow flex items-center gap-1.5 transition-colors"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-undc-accent" />
-                        <span>Visualizar Doc</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Firma de correo institucional */}
-                  <div className="border-t border-slate-200 pt-4 text-[11px] text-slate-500 space-y-1">
-                    <p className="font-bold text-slate-800">Plataforma GEDIPI — Unidad de Investigación</p>
-                    <p>Universidad Nacional de Cañete • Licenciada por SUNEDU</p>
-                    <p>Campus San Luis: Km 158 Panamericana Sur, San Vicente de Cañete, Lima - Perú</p>
-                    <p className="text-[10px] text-slate-400 italic pt-1">
-                      Este mensaje y sus anexos son confidenciales y para uso exclusivo del destinatario registrado en GEDIPI.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="flex-1 flex flex-col items-center justify-center text-slate-400 text-xs">
-                <Mail className="w-12 h-12 text-slate-300 mb-2" />
-                <p>Seleccione un correo electrónico para leer su contenido oficial.</p>
-              </div>
-            )}
           </div>
         </div>
       </div>
 
-      {/* Visor Oficial de Documentos */}
-      {viewerOpen && viewerData && (
+      {/* Visor de PDF binario real adjunto */}
+      {viewerOpen && viewerPdfUrl && (
         <DocumentViewerModal
           isOpen={viewerOpen}
           onClose={() => setViewerOpen(false)}
           tipo={viewerTipo}
-          data={viewerData}
+          data={{}}
+          pdfUrl={viewerPdfUrl}
+          pdfNombre={viewerPdfNombre}
         />
       )}
-    </div>
+    </>
   );
 };

@@ -8,9 +8,11 @@ import {
   Users,
   CheckCircle,
   Building,
-  ShieldCheck
+  ShieldCheck,
+  Eye
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
+import { isRealPdfUrl, downloadRealPdf, openRealPdfInNewTab, getPdfDisplayName } from '../../utils/pdfViewer';
 
 interface NotificacionPlazo15DiasPanelProps {
   expediente: ExpedienteTitulacion;
@@ -116,13 +118,37 @@ export const NotificacionPlazo15DiasPanel: React.FC<NotificacionPlazo15DiasPanel
               <span className="text-[10px] font-bold text-slate-500 uppercase">PROYECTO SUJETO A DICTAMEN:</span>
               <h4 className="font-bold text-slate-900 text-sm">{expediente.titulo}</h4>
             </div>
-            <button
-              onClick={() => alert(`Descargando proyecto completo para revisión del jurado...`)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-undc-primary text-white rounded-lg text-xs font-bold shadow-sm hover:bg-undc-secondary transition-all"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Descargar PDF del Proyecto</span>
-            </button>
+            {(() => {
+              const docUrl = expediente.proyecto_subsanado_url || expediente.proyecto_url;
+              const docNombre =
+                expediente.proyecto_subsanado_nombre ||
+                expediente.proyecto_nombre ||
+                getPdfDisplayName(docUrl, `Anteproyecto_${expediente.codigo_std}.pdf`);
+              return isRealPdfUrl(docUrl) ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void openRealPdfInNewTab(docUrl)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-undc-primary text-undc-primary rounded-lg text-xs font-bold shadow-xs hover:bg-slate-100 transition-all"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Ver PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void downloadRealPdf(docUrl, docNombre)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-undc-primary text-white rounded-lg text-xs font-bold shadow-sm hover:bg-undc-secondary transition-all"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Descargar PDF del Proyecto</span>
+                  </button>
+                </div>
+              ) : (
+                <span className="text-[11px] text-amber-700 font-semibold">
+                  Sin archivo PDF adjunto en el servidor
+                </span>
+              );
+            })()}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-slate-700">

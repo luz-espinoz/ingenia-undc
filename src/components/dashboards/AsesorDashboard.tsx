@@ -1,6 +1,6 @@
 import React from 'react';
 import { Usuario } from '../../types';
-import { DocenteGedipiPortal } from './DocenteGedipiPortal';
+import { DocentePortalView } from './DocentePortalView';
 
 interface AsesorDashboardProps {
   currentUser: Usuario;
@@ -16,7 +16,7 @@ export const AsesorDashboard: React.FC<AsesorDashboardProps> = ({
   onSelectStepId
 }) => {
   return (
-    <DocenteGedipiPortal
+    <DocentePortalView
       currentUser={currentUser}
       activeSection={activeStepId}
       onSelectSection={sec => onSelectStepId?.(sec)}

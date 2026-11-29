@@ -16,6 +16,7 @@ import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
 import { OriginalityGaugeSVG } from '../common/AnalyticsCharts';
 import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
+import { isRealPdfUrl, downloadRealPdf, openRealPdfInNewTab, getPdfDisplayName } from '../../utils/pdfViewer';
 
 interface SubidaInformeFinalPanelProps {
   expediente: ExpedienteTitulacion;
@@ -31,10 +32,10 @@ export const SubidaInformeFinalPanel: React.FC<SubidaInformeFinalPanelProps> = (
   onAdvance
 }) => {
   const [nombreArchivo, setNombreArchivo] = useState(
-    expediente.informe_final_url
-      ? expediente.informe_final_url.split('/').pop() || ''
-      : 'Tesis_Final_Completa_Carlos_Mendoza_2026.pdf'
+    expediente.informe_final_nombre ||
+      (expediente.informe_final_url ? expediente.informe_final_url.split('/').pop() || '' : '')
   );
+  const [archivoFile, setArchivoFile] = useState<File | null>(null);
   const [paginas, setPaginas] = useState<number>(142);
   const [comentariosAsesor, setComentariosAsesor] = useState(
     expediente.vbo_asesor_informe_final?.comentarios ||
@@ -116,7 +117,7 @@ export const SubidaInformeFinalPanel: React.FC<SubidaInformeFinalPanelProps> = (
   };
 
   // Tesista sube el archivo de informe final
-  const handleSubirInformeTesista = (e: React.FormEvent) => {
+  const handleSubirInformeTesista = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!permisoSubirFinal.permitido) {
       alert(permisoSubirFinal.motivo);
@@ -126,41 +127,50 @@ export const SubidaInformeFinalPanel: React.FC<SubidaInformeFinalPanelProps> = (
       alert('Regla institucional: Debe contar con el Visto Bueno (V°B°) formal de su asesor antes de presentar el informe final a los jurados.');
       return;
     }
+    if (!archivoFile) {
+      alert('Debe seleccionar un archivo PDF real (.pdf) desde su equipo para cargar el Informe Final.');
+      return;
+    }
 
     setIsSubmitting(true);
-    dbService
-      .subirArchivoRealServidor({
-        filename: nombreArchivo,
+    try {
+      const up = await dbService.subirArchivoRealServidor({
+        file: archivoFile,
+        filename: archivoFile.name,
         expedienteId: expediente.id,
-        categoria: 'INFORME_FINAL_ETAPA5'
-      })
-      .catch(() => {});
-
-    dbService.registrarDeclaracionUsoIA(expediente.id, {
-      uso_ia_declarado: usoIaDeclarado,
-      modelo_ia: usoIaDeclarado ? modeloIa : 'Ninguno',
-      prompts_principales: usoIaDeclarado ? promptsIa : 'No aplica',
-      seccion_aplicada: usoIaDeclarado ? seccionIa : 'Ninguna',
-      declaracion_etica_aceptada: true,
-      fecha_declaracion: new Date().toISOString()
-    });
-
-    setTimeout(() => {
-      try {
-        dbService.subirInformeFinalTesista(expediente.id, {
-          archivoNombre: nombreArchivo,
-          paginas: paginas
-        });
-        setMensajeExito(
-          '¡Informe Final de Tesis y Declaración Jurada de IA (Ley N° 31814) registrados!'
-        );
-        onRefresh();
-      } catch (err: any) {
-        alert(err.message);
-      } finally {
-        setIsSubmitting(false);
+        categoria: 'INFORME_FINAL_ETAPA5',
+        skipExpedienteUpdate: true
+      });
+      if (!up.ok || !up.url) {
+        alert(up.error || 'No se pudo almacenar el Informe Final PDF en el servidor.');
+        return;
       }
-    }, 600);
+
+      dbService.registrarDeclaracionUsoIA(expediente.id, {
+        uso_ia_declarado: usoIaDeclarado,
+        modelo_ia: usoIaDeclarado ? modeloIa : 'Ninguno',
+        prompts_principales: usoIaDeclarado ? promptsIa : 'No aplica',
+        seccion_aplicada: usoIaDeclarado ? seccionIa : 'Ninguna',
+        declaracion_etica_aceptada: true,
+        fecha_declaracion: new Date().toISOString()
+      });
+
+      dbService.subirInformeFinalTesista(expediente.id, {
+        archivoNombre: up.originalName || archivoFile.name,
+        archivoUrl: up.url,
+        hashSha256: up.hashSha256,
+        paginas: paginas
+      });
+      setArchivoFile(null);
+      setMensajeExito(
+        '¡Informe Final de Tesis (PDF real) y Declaración Jurada de IA (Ley N° 31814) registrados!'
+      );
+      onRefresh();
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleEjecutarBot = () => {
@@ -231,6 +241,50 @@ export const SubidaInformeFinalPanel: React.FC<SubidaInformeFinalPanelProps> = (
               <p className="font-mono text-emerald-700 text-[11px] font-semibold">
                 {expediente.vbo_asesor_informe_final?.firma_digital}
               </p>
+            </div>
+          </div>
+        )}
+
+        {isRealPdfUrl(expediente.informe_final_url) && (
+          <div className="border border-blue-200 bg-blue-50/60 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="p-2 bg-undc-primary text-white rounded-lg shrink-0">
+                <FileText className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-800 truncate">
+                  {expediente.informe_final_nombre ||
+                    getPdfDisplayName(expediente.informe_final_url, `Informe_Final_${expediente.codigo_std}.pdf`)}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {expediente.informe_final_hash_sha256
+                    ? `SHA-256: ${expediente.informe_final_hash_sha256.slice(0, 16)}...`
+                    : 'Informe Final registrado en el servidor'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void openRealPdfInNewTab(expediente.informe_final_url)}
+                className="px-3 py-1.5 bg-white border border-undc-primary text-undc-primary hover:bg-undc-primary hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Ver PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadRealPdf(
+                    expediente.informe_final_url,
+                    expediente.informe_final_nombre || `Informe_Final_${expediente.codigo_std}.pdf`
+                  )
+                }
+                className="px-3 py-1.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-lg text-xs font-bold inline-flex items-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Descargar Informe Final (PDF)</span>
+              </button>
             </div>
           </div>
         )}
@@ -308,10 +362,11 @@ export const SubidaInformeFinalPanel: React.FC<SubidaInformeFinalPanelProps> = (
               <label className="cursor-pointer px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-xl shadow-xs transition-all whitespace-nowrap">
                 <input
                   type="file"
-                  accept=".pdf"
+                  accept="application/pdf,.pdf"
                   className="hidden"
                   onChange={e => {
-                    const f = e.target.files?.[0];
+                    const f = e.target.files?.[0] || null;
+                    setArchivoFile(f);
                     if (f) setNombreArchivo(f.name);
                   }}
                 />

@@ -34,7 +34,9 @@ import {
 } from 'lucide-react';
 import { Usuario, RolUsuario } from '../../types';
 import { dbService } from '../../services/db';
-import { SolicitudUsuarioGedipiModal } from '../etapa1/SolicitudUsuarioGedipiModal';
+import { proyectosApi, resolveBackendApiUrl } from '../../services/proyectosApi';
+import { SolicitudUsuarioGedipiModal, GoogleAccountPrefill } from '../etapa1/SolicitudUsuarioGedipiModal';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import { PublicPortalPanel, PublicPortalTab } from './PublicPortalPanel';
 import { MANUALES_OFICIALES_GEDIPI, ESCUELAS_Y_PROGRAMAS_UNDC, CATALOGO_MODALIDADES_RCU068 } from '../../data/undcCatalogos';
 
@@ -253,12 +255,28 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   const [newPass2, setNewPass2] = useState('');
   const [firstLoginError, setFirstLoginError] = useState('');
 
-  // Registro de nuevo egresado
+  // Olvidé mi contraseña
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [forgotMsg, setForgotMsg] = useState<string | null>(null);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+
+  // Estados de Google Auth (SOLICITUD_EN_TRAMITE / REQUIERE_SOLICITUD)
+  const [googleTramiteState, setGoogleTramiteState] = useState<{
+    codigo_std: string | null;
+    estado_flujo: string;
+    motivo_observacion: string | null;
+    cargo_pdf_url: string | null;
+  } | null>(null);
+  const [googleRequiereState, setGoogleRequiereState] = useState<GoogleAccountPrefill | null>(null);
+
+  // Registro / Solicitud de acceso
   const [isSolicitudModalOpen, setIsSolicitudModalOpen] = useState(false);
+  const [solicitudGooglePrefill, setSolicitudGooglePrefill] = useState<GoogleAccountPrefill | null>(null);
 
   useEffect(() => {
     let mounted = true;
-    fetch('http://localhost:4000/api/health')
+    fetch(`${resolveBackendApiUrl()}/health`)
       .then(r => (r.ok ? r.json() : null))
       .then(d => {
         if (mounted) setServerOnline(Boolean(d?.ok));
@@ -286,28 +304,38 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     }
   };
 
-  const handleFormLogin = (e: React.FormEvent) => {
+  const handleFormLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
     setError('');
+    setGoogleTramiteState(null);
+    setGoogleRequiereState(null);
 
-    setTimeout(() => {
-      const allUsers = dbService.getUsers();
-      const cleanEmail = email.trim().toLowerCase();
-      const roleMatch = ROLES_CATALOG.find(
-        r => r.defaultEmail.toLowerCase() === cleanEmail || r.aliasEmail.toLowerCase() === cleanEmail
-      );
-      let identifierToAuth = cleanEmail;
-      if (roleMatch) {
-        const matchedUser =
-          allUsers.find(u => u.id === roleMatch.userId) || allUsers.find(u => u.rol === roleMatch.rol);
-        if (matchedUser) identifierToAuth = matchedUser.email;
-      }
+    const allUsers = dbService.getUsers();
+    const cleanInput = email.trim();
+    const cleanLower = cleanInput.toLowerCase();
+    const roleMatch = ROLES_CATALOG.find(
+      r => r.defaultEmail.toLowerCase() === cleanLower || r.aliasEmail.toLowerCase() === cleanLower
+    );
+    let identifierToAuth = cleanInput;
+    if (roleMatch) {
+      const matchedUser =
+        allUsers.find(u => u.id === roleMatch.userId) || allUsers.find(u => u.rol === roleMatch.rol);
+      if (matchedUser) identifierToAuth = matchedUser.email;
+    }
 
-      const authResult = dbService.loginByCredentials(identifierToAuth, password);
-      if (authResult.user) {
-        if (authResult.user.debe_cambiar_clave) {
-          setPendingFirstLoginUser(authResult.user);
+    try {
+      const apiRes = await proyectosApi.loginBackend(identifierToAuth, password);
+      if (apiRes?.token && apiRes?.user) {
+        sessionStorage.setItem('gedipi_auth_token', apiRes.token);
+        await dbService.syncFromPostgres().catch(() => {});
+        const syncedUser: Usuario = {
+          ...apiRes.user,
+          nombre: apiRes.user.nombre || apiRes.user.nombres_apellidos || identifierToAuth
+        };
+        dbService.setCurrentUser(syncedUser);
+        if (syncedUser.debe_cambiar_password || syncedUser.debe_cambiar_clave) {
+          setPendingFirstLoginUser(syncedUser);
           setFirstLoginError('');
           setIsSubmitting(false);
           return;
@@ -315,16 +343,98 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         sessionStorage.setItem('gedipi_is_logged_in', 'true');
         setIsLoginOpen(false);
         startTransition(() => {
-          onLoginSuccess(authResult.user!);
+          onLoginSuccess(syncedUser);
         });
-      } else {
-        setError(
-          authResult.error ||
-            'Las credenciales ingresadas no pertenecen a ningún usuario registrado o la contraseña es inválida.'
-        );
+        setIsSubmitting(false);
+        return;
       }
+    } catch (apiErr: any) {
+      // Si el servidor respondió error explícito de credenciales (y está en línea), mostrarlo o intentar caché local solo si offline
+      if (serverOnline) {
+        setError(apiErr?.message || 'Usuario o contraseña incorrectos.');
+        setIsSubmitting(false);
+        return;
+      }
+    }
+
+    const authResult = dbService.loginByCredentials(identifierToAuth, password);
+    if (authResult.user) {
+      if (authResult.user.debe_cambiar_clave || authResult.user.debe_cambiar_password) {
+        setPendingFirstLoginUser(authResult.user);
+        setFirstLoginError('');
+        setIsSubmitting(false);
+        return;
+      }
+      sessionStorage.setItem('gedipi_is_logged_in', 'true');
+      setIsLoginOpen(false);
+      startTransition(() => {
+        onLoginSuccess(authResult.user!);
+      });
+    } else {
+      setError(authResult.error || 'Usuario o contraseña incorrectos.');
+    }
+    setIsSubmitting(false);
+  };
+
+  const handleGoogleCredential = async (credential: string) => {
+    setIsSubmitting(true);
+    setError('');
+    setGoogleTramiteState(null);
+    setGoogleRequiereState(null);
+    try {
+      const res = await proyectosApi.loginGoogleBackend(credential);
+      if (res.status === 'AUTHENTICATED') {
+        sessionStorage.setItem('gedipi_auth_token', res.token);
+        await dbService.syncFromPostgres().catch(() => {});
+        dbService.setCurrentUser(res.user);
+        sessionStorage.setItem('gedipi_is_logged_in', 'true');
+        setIsLoginOpen(false);
+        startTransition(() => {
+          onLoginSuccess(res.user);
+        });
+        return;
+      }
+      if (res.status === 'SOLICITUD_EN_TRAMITE') {
+        setGoogleTramiteState({
+          codigo_std: res.codigo_std,
+          estado_flujo: res.estado_flujo,
+          motivo_observacion: res.motivo_observacion,
+          cargo_pdf_url: res.cargo_pdf_url
+        });
+        return;
+      }
+      if (res.status === 'REQUIERE_SOLICITUD') {
+        setGoogleRequiereState({
+          email: res.email,
+          nombre_google: res.nombre_google,
+          given_name: res.given_name,
+          family_name: res.family_name,
+          googlePrefillToken: res.googlePrefillToken
+        });
+      }
+    } catch (err: any) {
+      setError(err?.message || 'No se pudo autenticar con Google.');
+    } finally {
       setIsSubmitting(false);
-    }, 150);
+    }
+  };
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotMsg(null);
+    setForgotError(null);
+    try {
+      const res = await proyectosApi.recuperarPasswordBackend(forgotIdentifier.trim());
+      setForgotMsg(res.mensaje);
+    } catch (err: any) {
+      setForgotError(err?.message || 'No se encontró el usuario indicado.');
+    }
+  };
+
+  const getPublicCargoHref = (rawUrl?: string | null) => {
+    if (!rawUrl) return null;
+    const base = rawUrl.startsWith('/api/') ? `${resolveBackendApiUrl()}${rawUrl.slice(4)}` : rawUrl;
+    return `${base}${base.includes('?') ? '&' : '?'}download=1`;
   };
 
   const handleQuickLogin = (card: RoleQuickCard) => {
@@ -332,6 +442,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     const targetUser = allUsers.find(u => u.id === card.userId) || allUsers.find(u => u.rol === card.rol);
     if (targetUser) {
       dbService.setCurrentUser(targetUser);
+      dbService.authenticateSessionWithBackend(targetUser).catch(() => {});
       sessionStorage.setItem('gedipi_is_logged_in', 'true');
       setIsLoginOpen(false);
       startTransition(() => {
@@ -409,7 +520,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                   }`}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full ${serverOnline ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                  {serverOnline ? 'PostgreSQL ingenia_undc' : 'Modo Local'}
+                  {serverOnline ? 'En línea' : 'Modo Local'}
                 </span>
               </div>
             </div>
@@ -418,11 +529,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           <div className="flex items-center gap-2 flex-shrink-0">
             <button
               type="button"
-              onClick={() => setIsSolicitudModalOpen(true)}
+              onClick={() => {
+                setSolicitudGooglePrefill(null);
+                setIsSolicitudModalOpen(true);
+              }}
               className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#0b5394] hover:bg-blue-50 rounded-md border border-[#0b5394]/30 transition-colors"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              <span>Solicitar Cuenta</span>
+              <span>Solicitar acceso</span>
             </button>
             <button
               type="button"
@@ -773,19 +887,24 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         </div>
       )}
 
-      {/* MODAL INICIAR SESIÓN (CREDENCIALES + SELECTOR RÁPIDO 12 ROLES PARA PRUEBAS) */}
+      {/* MODAL INICIAR SESIÓN (ESTILO INSTITUCIONAL GEDIPI + GOOGLE + SELECTOR RÁPIDO) */}
       {isLoginOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white text-slate-800 rounded-xl shadow-2xl max-w-xl w-full overflow-hidden border border-slate-200 flex flex-col max-h-[92vh]">
+          <div className="bg-white text-slate-800 rounded-xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200 flex flex-col max-h-[92vh]">
             <div className="bg-[#0b5394] text-white px-5 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <img src={logoSrc} onError={handleLogoError} alt="UNDC" className="w-8 h-8 rounded-full bg-white p-0.5 object-contain" />
                 <div>
-                  <h3 className="font-black text-sm tracking-wide">INICIAR SESIÓN — GEDIPI UNDC</h3>
-                  <p className="text-[11px] text-sky-100">Acceso Institucional y Selector Rápido de Roles</p>
+                  <h3 className="font-black text-sm tracking-wide">INICIAR SESIÓN</h3>
+                  <p className="text-[11px] text-sky-100">Plataforma GEDIPI — UNDC</p>
                 </div>
               </div>
-              <button type="button" onClick={() => setIsLoginOpen(false)} className="text-white/80 hover:text-white">
+              <button
+                type="button"
+                onClick={() => setIsLoginOpen(false)}
+                className="text-white/80 hover:text-white p-1 rounded"
+                aria-label="Cerrar"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -793,29 +912,50 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
             <div className="p-5 overflow-y-auto space-y-4">
               {pendingFirstLoginUser ? (
                 <form
-                  onSubmit={e => {
+                  onSubmit={async e => {
                     e.preventDefault();
+                    setFirstLoginError('');
+                    if (newPass1.trim().length < 6) {
+                      setFirstLoginError('La nueva contraseña debe tener al menos 6 caracteres.');
+                      return;
+                    }
                     if (newPass1 !== newPass2) {
                       setFirstLoginError('Las contraseñas ingresadas no coinciden.');
                       return;
                     }
-                    const res = dbService.cambiarPasswordPrimerAcceso(pendingFirstLoginUser.id, newPass1);
-                    if (!res.ok || !res.user) {
-                      setFirstLoginError(res.error || 'No se pudo actualizar la contraseña.');
-                      return;
+                    try {
+                      await fetch(`${resolveBackendApiUrl()}/auth/change-password`, {
+                        method: 'POST',
+                        headers: dbService.getAuthHeaders(),
+                        body: JSON.stringify({
+                          userId: pendingFirstLoginUser.id,
+                          email: pendingFirstLoginUser.email,
+                          username: pendingFirstLoginUser.username,
+                          newPassword: newPass1.trim()
+                        })
+                      });
+                    } catch {
+                      // fallback local
                     }
+                    dbService.cambiarPasswordPrimerAcceso(pendingFirstLoginUser.id, newPass1.trim());
+                    const updatedUser: Usuario = {
+                      ...pendingFirstLoginUser,
+                      debe_cambiar_clave: false,
+                      debe_cambiar_password: false
+                    };
+                    dbService.setCurrentUser(updatedUser);
                     sessionStorage.setItem('gedipi_is_logged_in', 'true');
                     setPendingFirstLoginUser(null);
                     setIsLoginOpen(false);
-                    startTransition(() => onLoginSuccess(res.user!));
+                    startTransition(() => onLoginSuccess(updatedUser));
                   }}
                   className="space-y-3"
                 >
-                  <div className="p-3 rounded bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                    <strong>Primer Acceso Obligatorio:</strong> Bienvenido(a) {pendingFirstLoginUser.nombre}. Defina su nueva contraseña personal.
+                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                    <strong>Primer ingreso:</strong> Bienvenido(a) {pendingFirstLoginUser.nombre}. Por seguridad, defina su contraseña personal.
                   </div>
                   {firstLoginError && (
-                    <div className="p-2.5 rounded bg-rose-50 border border-rose-200 text-rose-700 text-xs">{firstLoginError}</div>
+                    <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">{firstLoginError}</div>
                   )}
                   <input
                     type="password"
@@ -824,7 +964,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                     value={newPass1}
                     onChange={e => setNewPass1(e.target.value)}
                     placeholder="Nueva contraseña (mín. 6 caracteres)"
-                    className="w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                   <input
                     type="password"
@@ -832,12 +972,56 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                     minLength={6}
                     value={newPass2}
                     onChange={e => setNewPass2(e.target.value)}
-                    placeholder="Confirmar contraseña"
-                    className="w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                    placeholder="Confirmar nueva contraseña"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
-                  <button type="submit" className="w-full py-2.5 rounded bg-[#0b5ed7] text-white font-bold text-sm">
-                    Guardar e Ingresar
+                  <button type="submit" className="w-full py-2.5 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold text-sm">
+                    Guardar e ingresar
                   </button>
+                </form>
+              ) : forgotMode ? (
+                <form onSubmit={handleForgotSubmit} className="space-y-3.5 text-xs">
+                  <p className="text-slate-600 leading-relaxed">
+                    Ingrese su usuario o correo electrónico para verificar su cuenta y recibir indicaciones de recuperación.
+                  </p>
+                  {forgotError && (
+                    <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700">{forgotError}</div>
+                  )}
+                  {forgotMsg && (
+                    <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 leading-relaxed">
+                      {forgotMsg}
+                    </div>
+                  )}
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Usuario o Correo</label>
+                    <input
+                      type="text"
+                      required
+                      value={forgotIdentifier}
+                      onChange={e => setForgotIdentifier(e.target.value)}
+                      placeholder="Ej. MBARRIENTOSF o correo@undc.edu.pe"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotMode(false);
+                        setForgotMsg(null);
+                        setForgotError(null);
+                      }}
+                      className="flex-1 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                    >
+                      Volver
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 py-2 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold"
+                    >
+                      Consultar
+                    </button>
+                  </div>
                 </form>
               ) : (
                 <>
@@ -849,7 +1033,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                         accessMode === 'form' ? 'bg-white text-[#0b5394] shadow-xs' : 'text-slate-600'
                       }`}
                     >
-                      Credenciales Institucionales
+                      Acceso Institucional
                     </button>
                     <button
                       type="button"
@@ -863,22 +1047,163 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                   </div>
 
                   {accessMode === 'form' ? (
-                    <form onSubmit={handleFormLogin} className="space-y-3.5 text-xs">
-                      {error && (
-                        <div className="p-2.5 rounded bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
-                          <AlertCircle className="w-4 h-4 shrink-0" />
-                          <span>{error}</span>
+                    <div className="space-y-3.5 text-xs">
+                      {/* Tarjeta de estado si intentó Acceder con Google y su solicitud está en trámite */}
+                      {googleTramiteState && (
+                        <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-black text-xs text-[#0b5394]">
+                              {googleTramiteState.codigo_std || 'Solicitud registrada'}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-blue-200 text-[#0b5394]">
+                              {googleTramiteState.estado_flujo === 'DERIVADO_A_UI'
+                                ? 'En Unidad de Investigación'
+                                : googleTramiteState.estado_flujo === 'OBSERVADO_STD'
+                                ? 'Observado en Mesa de Partes'
+                                : 'En Mesa de Partes'}
+                            </span>
+                          </div>
+                          <p className="text-slate-700 leading-relaxed">
+                            Tu solicitud de acceso se encuentra en revisión. Podrás ingresar en cuanto sea aprobada por la Unidad de Investigación.
+                          </p>
+                          {googleTramiteState.motivo_observacion && (
+                            <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded p-2">
+                              <strong>Observación:</strong> {googleTramiteState.motivo_observacion}
+                            </p>
+                          )}
+                          {getPublicCargoHref(googleTramiteState.cargo_pdf_url) && (
+                            <a
+                              href={getPublicCargoHref(googleTramiteState.cargo_pdf_url)!}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold text-xs"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Descargar Cargo PDF</span>
+                            </a>
+                          )}
                         </div>
                       )}
 
+                      {/* Tarjeta amigable si su correo Google aún no tiene cuenta */}
+                      {googleRequiereState && (
+                        <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2.5">
+                          <p className="font-bold text-slate-900">
+                            Tu correo aún no tiene acceso en GEDIPI
+                          </p>
+                          <p className="text-slate-700 leading-relaxed">
+                            La cuenta <strong>{googleRequiereState.email}</strong> fue verificada con Google, pero requiere registrarse previamente por Mesa de Partes.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSolicitudGooglePrefill(googleRequiereState);
+                              setIsLoginOpen(false);
+                              setIsSolicitudModalOpen(true);
+                            }}
+                            className="w-full py-2 px-3 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            <span>Solicitar acceso por Mesa de Partes</span>
+                          </button>
+                        </div>
+                      )}
+
+                      <form onSubmit={handleFormLogin} className="space-y-3">
+                        {error && (
+                          <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                            <span>{error}</span>
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Usuario o Correo</label>
+                          <div className="relative">
+                            <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              required
+                              value={email}
+                              onChange={e => setEmail(e.target.value)}
+                              placeholder="Ej. MBARRIENTOSF o usuario@gmail.com"
+                              className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:ring-2 focus:ring-[#0b5394]/30 focus:border-[#0b5394] outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="block font-bold text-slate-700">Contraseña</label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setForgotIdentifier(email);
+                                setForgotMode(true);
+                              }}
+                              className="text-[11px] font-semibold text-[#0b5394] hover:underline"
+                            >
+                              Olvidé mi contraseña
+                            </button>
+                          </div>
+                          <div className="relative">
+                            <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type={showPassword ? 'text' : 'password'}
+                              required
+                              value={password}
+                              onChange={e => setPassword(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 pl-9 pr-10 py-2.5 text-sm focus:ring-2 focus:ring-[#0b5394]/30 focus:border-[#0b5394] outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword(!showPassword)}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                            >
+                              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="submit"
+                            disabled={isSubmitting}
+                            className="flex-1 py-2.5 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold text-sm shadow-xs flex items-center justify-center gap-2 transition-colors"
+                          >
+                            <span>{isSubmitting ? 'Verificando...' : 'Ingresar'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIsLoginOpen(false)}
+                            className="px-4 py-2.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-sm transition-colors"
+                          >
+                            Cerrar
+                          </button>
+                        </div>
+                      </form>
+
+                      {/* Separador limpio + Botón oficial Acceder con Google */}
+                      <div className="relative flex items-center justify-center py-1">
+                        <div className="border-t border-slate-200 w-full" />
+                        <span className="bg-white px-2.5 text-[11px] font-semibold text-slate-400">o</span>
+                      </div>
+
+                      <GoogleSignInButton onCredential={handleGoogleCredential} disabled={isSubmitting} />
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
                       <div>
-                        <label className="block font-bold text-slate-600 uppercase mb-1">1. Rol Institucional</label>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Prellenar credenciales por rol</label>
                         <select
                           value={selectedRole}
-                          onChange={e => handleRoleSelectChange(e.target.value as RolUsuario)}
-                          className="w-full rounded border border-slate-300 px-3 py-2.5 text-sm bg-white"
+                          onChange={e => {
+                            handleRoleSelectChange(e.target.value as RolUsuario);
+                            setAccessMode('form');
+                          }}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
                         >
-                          <optgroup label="PROCESO 1: TITULACIÓN (8 Roles)">
+                          <optgroup label="Titulación (8 Roles)">
                             <option value="Tesista">Tesista / Estudiante</option>
                             <option value="Unidad de Investigación">Unidad de Investigación</option>
                             <option value="Asesor / Coasesor">Docente Asesor / Coasesor</option>
@@ -888,7 +1213,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                             <option value="Mesa de Partes (STD)">Mesa de Partes (STD)</option>
                             <option value="Biblioteca Central">Biblioteca Central</option>
                           </optgroup>
-                          <optgroup label="PROCESO 2: FERIAS FINFO & LOGÍSTICA (4 Roles)">
+                          <optgroup label="Ferias FINFO y Logística (4 Roles)">
                             <option value="OPP">OPP</option>
                             <option value="DGA">DGA</option>
                             <option value="Oficina de Abastecimiento">Oficina de Abastecimiento</option>
@@ -897,52 +1222,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                         </select>
                       </div>
 
-                      <div>
-                        <label className="block font-bold text-slate-600 uppercase mb-1">2. Correo Institucional</label>
-                        <div className="relative">
-                          <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="email"
-                            required
-                            value={email}
-                            onChange={e => setEmail(e.target.value)}
-                            className="w-full rounded border border-slate-300 pl-9 pr-3 py-2.5 text-sm"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block font-bold text-slate-600 uppercase mb-1">3. Contraseña</label>
-                        <div className="relative">
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type={showPassword ? 'text' : 'password'}
-                            required
-                            value={password}
-                            onChange={e => setPassword(e.target.value)}
-                            className="w-full rounded border border-slate-300 pl-9 pr-10 py-2.5 text-sm"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword(!showPassword)}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
-                          >
-                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                          </button>
-                        </div>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={isSubmitting}
-                        className="w-full py-2.5 rounded-md bg-[#0b5ed7] hover:bg-[#094db3] text-white font-black text-sm shadow-sm flex items-center justify-center gap-2"
-                      >
-                        <User className="w-4 h-4" />
-                        <span>{isSubmitting ? 'Verificando...' : 'Ingresar a GEDIPI'}</span>
-                      </button>
-                    </form>
-                  ) : (
-                    <div className="space-y-3">
                       <div className="grid grid-cols-3 gap-1 p-1 rounded bg-slate-100 text-[11px] font-bold">
                         <button
                           type="button"
@@ -967,7 +1246,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+                      <div className="grid grid-cols-1 gap-2 max-h-60 overflow-y-auto pr-1">
                         {filteredCards.map(card => {
                           const IconComp = card.icon;
                           return (
@@ -991,17 +1270,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                     </div>
                   )}
 
-                  <div className="pt-2 border-t border-slate-200 text-center">
+                  <div className="pt-3 border-t border-slate-200 text-center">
                     <button
                       type="button"
                       onClick={() => {
+                        setSolicitudGooglePrefill(null);
                         setIsLoginOpen(false);
                         setIsSolicitudModalOpen(true);
                       }}
                       className="text-xs font-bold text-[#0b5394] hover:underline inline-flex items-center gap-1"
                     >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>¿Egresado sin acceso? Solicitar creación de cuenta GEDIPI</span>
+                      <span>¿No tienes usuario? Solicitar acceso</span>
                     </button>
                   </div>
                 </>
@@ -1011,14 +1290,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         </div>
       )}
 
-      {/* MODAL SOLICITUD DE USUARIO */}
+      {/* MODAL PÚBLICO: SOLICITAR ACCESO (MESA DE PARTES VIRTUAL) */}
       <SolicitudUsuarioGedipiModal
         isOpen={isSolicitudModalOpen}
-        onClose={() => setIsSolicitudModalOpen(false)}
-        onSuccess={() => {
+        onClose={() => {
           setIsSolicitudModalOpen(false);
-          alert('Solicitud enviada a la Unidad de Investigación. Recibirá su confirmación por correo institucional.');
+          setSolicitudGooglePrefill(null);
         }}
+        googlePrefill={solicitudGooglePrefill}
       />
     </div>
   );

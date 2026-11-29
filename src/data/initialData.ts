@@ -9,6 +9,7 @@ import {
   InfoEtapa,
   SolicitudUsuarioGEDIPI
 } from '../types';
+import { buildMinimalInstitutionalPdfDataUrl } from '../utils/pdfViewer';
 
 export interface TesisRepositorioReferencia {
   id: string;
@@ -91,6 +92,7 @@ export const INITIAL_SOLICITUDES_USUARIO: SolicitudUsuarioGEDIPI[] = [
     escuela_profesional: 'Ingeniería de Sistemas e Informática',
     fecha_solicitud: '2026-09-10 10:15:00',
     estado: 'APROBADO',
+    usuario_creado_id: 'user-tesista-1',
     observaciones: 'Aprobado por Dirección de Unidad de Investigación.'
   }
 ];
@@ -185,6 +187,7 @@ export const INITIAL_USERS: Usuario[] = [
     id: 'user-unidad-1',
     nombre: 'Dra. Elizabeth Ramos Huamán',
     email: 'unidad.investigacion@undc.edu.pe',
+    dni: '09854712',
     rol: 'Unidad de Investigación',
     facultad: 'Dirección de Investigación UNDC',
     estado_gedipi: 'ACTIVO',
@@ -195,6 +198,7 @@ export const INITIAL_USERS: Usuario[] = [
     id: 'user-asesor-1',
     nombre: 'Dr. Víctor Raúl Sánchez Paredes',
     email: 'victor.sanchez@undc.edu.pe',
+    dni: '21854963',
     rol: 'Asesor / Coasesor',
     facultad: 'Facultad de Ingeniería',
     estado_gedipi: 'ACTIVO',
@@ -205,6 +209,7 @@ export const INITIAL_USERS: Usuario[] = [
     id: 'user-comite-1',
     nombre: 'Dr. Manuel Antonio Zegarra Cuya',
     email: 'comite.investigacion@undc.edu.pe',
+    dni: '21457896',
     rol: 'Comité de Investigación',
     facultad: 'Facultad de Ingeniería',
     estado_gedipi: 'ACTIVO',
@@ -215,6 +220,7 @@ export const INITIAL_USERS: Usuario[] = [
     id: 'user-jurado-pres',
     nombre: 'Dr. Roberto Carlos Flores Díaz',
     email: 'roberto.flores@undc.edu.pe',
+    dni: '15487962',
     rol: 'Jurado Evaluador',
     facultad: 'Facultad de Ingeniería',
     estado_gedipi: 'ACTIVO',
@@ -225,6 +231,7 @@ export const INITIAL_USERS: Usuario[] = [
     id: 'user-jurado-sec',
     nombre: 'Mg. Ana Belén Solano Vera',
     email: 'ana.solano@undc.edu.pe',
+    dni: '44521789',
     rol: 'Jurado Evaluador',
     facultad: 'Facultad de Ingeniería',
     estado_gedipi: 'ACTIVO',
@@ -234,10 +241,41 @@ export const INITIAL_USERS: Usuario[] = [
     id: 'user-jurado-voc',
     nombre: 'Dr. Jorge Luis Carrión Prado',
     email: 'jorge.carrion@undc.edu.pe',
+    dni: '10258963',
     rol: 'Jurado Evaluador',
     facultad: 'Facultad de Ingeniería',
     estado_gedipi: 'ACTIVO',
     cargo_especifico: 'Vocal de Jurado Evaluador'
+  },
+  {
+    id: 'user-jurado-acc1',
+    nombre: 'Mg. Carmen Rosa Quispe Flores',
+    email: 'carmen.quispe@undc.edu.pe',
+    dni: '47852136',
+    rol: 'Jurado Evaluador',
+    facultad: 'Facultad de Ingeniería',
+    estado_gedipi: 'ACTIVO',
+    cargo_especifico: 'Jurado Accesitario FIA'
+  },
+  {
+    id: 'user-jurado-aux1',
+    nombre: 'Mg. Luis Alberto Quispe Lévano',
+    email: 'luis.quispe@undc.edu.pe',
+    dni: '45896314',
+    rol: 'Jurado Evaluador',
+    facultad: 'Facultad de Ingeniería',
+    estado_gedipi: 'ACTIVO',
+    cargo_especifico: 'Docente Auxiliar (En Licencia Académica)'
+  },
+  {
+    id: 'user-jurado-voc2',
+    nombre: 'Dr. Andrés Mendoza Chumpitaz',
+    email: 'andres.mendoza@undc.edu.pe',
+    dni: '15963248',
+    rol: 'Jurado Evaluador',
+    facultad: 'Facultad de Ciencias Empresariales',
+    estado_gedipi: 'ACTIVO',
+    cargo_especifico: 'Docente Investigador Renacyt - Jurado Evaluador'
   },
   {
     id: 'user-decanato-1',
@@ -345,9 +383,18 @@ export const INITIAL_EXPEDIENTES: ExpedienteTitulacion[] = [
     fecha_creacion: '2026-09-12',
     facultad: 'Facultad de Ingeniería',
     escuela_profesional: 'Ingeniería de Sistemas e Informática',
-    formato_a1_url: '/docs/Formato_A1_Carlos_Mendoza.pdf',
-    fut_url: '/docs/FUT_00412_2026.pdf',
-    proyecto_url: '/docs/Proyecto_Tesis_Carlos_Mendoza_Rev2.pdf',
+    formato_a1_url: buildMinimalInstitutionalPdfDataUrl(
+      'Formato A1 - Carlos Alberto Mendoza Vega',
+      'STD-2026-00412 - Facultad de Ingenieria UNDC'
+    ),
+    fut_url: buildMinimalInstitutionalPdfDataUrl(
+      'FUT Solicitud Designacion de Jurado - 00412',
+      'STD-2026-00412 - Mesa de Partes UNDC'
+    ),
+    proyecto_url: buildMinimalInstitutionalPdfDataUrl(
+      'Proyecto de Tesis Aprobado - Carlos Mendoza',
+      'STD-2026-00412 - RD N 0238-2026-FI-UNDC'
+    ),
     resolucion_asesor_nro: 'RD N° 0185-2026-FI-UNDC',
     vbo_asesor_proyecto: {
       emitido: true,
@@ -383,9 +430,18 @@ export const INITIAL_EXPEDIENTES: ExpedienteTitulacion[] = [
     fecha_creacion: '2026-05-18',
     facultad: 'Facultad de Ingeniería',
     escuela_profesional: 'Ingeniería de Sistemas e Informática',
-    formato_a1_url: '/docs/Formato_A1_Fiorella_Quispe.pdf',
-    proyecto_url: '/docs/Proyecto_Fiorella_Quispe_Final.pdf',
-    informe_final_url: '/docs/Informe_Final_Fiorella_Quispe.pdf',
+    formato_a1_url: buildMinimalInstitutionalPdfDataUrl(
+      'Formato A1 - Fiorella Stephany Quispe Levano',
+      'STD-2026-00389 - Facultad de Ingenieria UNDC'
+    ),
+    proyecto_url: buildMinimalInstitutionalPdfDataUrl(
+      'Proyecto de Tesis Final - Fiorella Quispe',
+      'STD-2026-00389 - RD N 0140-2026-FI-UNDC'
+    ),
+    informe_final_url: buildMinimalInstitutionalPdfDataUrl(
+      'Informe Final de Tesis Sustentado - Fiorella Quispe',
+      'STD-2026-00389 - Aprobado con Excelencia (18.5)'
+    ),
     resolucion_asesor_nro: 'RD N° 0092-2026-FI-UNDC',
     vbo_asesor_proyecto: {
       emitido: true,
@@ -544,8 +600,14 @@ export const INITIAL_EXPEDIENTES: ExpedienteTitulacion[] = [
     fecha_creacion: '2026-10-20',
     facultad: 'Facultad de Ciencias Empresariales',
     escuela_profesional: 'Administración',
-    formato_a1_url: '/docs/Formato_A1_Marco_Huapaya.pdf',
-    proyecto_url: '/docs/Proyecto_Marco_Huapaya_Draft.pdf',
+    formato_a1_url: buildMinimalInstitutionalPdfDataUrl(
+      'Formato A1 - Marco Antonio Huapaya Candela',
+      'STD-2026-00445 - Ciencias Empresariales UNDC'
+    ),
+    proyecto_url: buildMinimalInstitutionalPdfDataUrl(
+      'Proyecto de Tesis con Visto Bueno - Marco Huapaya',
+      'STD-2026-00445 - Ciencias Empresariales UNDC'
+    ),
     resolucion_asesor_nro: 'RD N° 0244-2026-FCE-UNDC',
     vbo_asesor_proyecto: {
       emitido: true,
@@ -580,8 +642,6 @@ export const INITIAL_EXPEDIENTES: ExpedienteTitulacion[] = [
     fecha_creacion: '2026-11-08',
     facultad: 'Facultad de Ingeniería',
     escuela_profesional: 'Ingeniería de Sistemas e Informática',
-    formato_a1_url: '/docs/Formato_A1_Carlos_Mendoza_2026.pdf',
-    fut_url: '/docs/FUT_00498_2026.pdf',
     comentarios_recientes: 'Propuesta registrada en GEDIPI. Pendiente verificación de duplicidad con BOT GEDIPI y pase a STD.'
   }
 ];
@@ -628,7 +688,11 @@ export const INITIAL_INFORMES_PARCIALES: InformeParcial[] = [
     expediente_id: 'exp-undc-2026-001',
     numero_informe: 1,
     plazo_dias: 90,
-    archivo_url: '/docs/informes/Inf_Parcial_1_CarlosMendoza_90d.pdf',
+    archivo_url: buildMinimalInstitutionalPdfDataUrl(
+      'Informe Parcial 1 (90 dias) - Carlos Mendoza',
+      'STD-2026-00412 - Avance Experimental 35% Aprobado'
+    ),
+    nombre_archivo: 'Inf_Parcial_1_CarlosMendoza_90d.pdf',
     conformidad_asesor: 'APROBADO',
     fecha_aprobacion: '2026-10-18',
     fecha_limite: '2026-10-25',
@@ -641,7 +705,11 @@ export const INITIAL_INFORMES_PARCIALES: InformeParcial[] = [
     expediente_id: 'exp-undc-2026-001',
     numero_informe: 2,
     plazo_dias: 180,
-    archivo_url: '/docs/informes/Inf_Parcial_2_CarlosMendoza_180d_Borrador.pdf',
+    archivo_url: buildMinimalInstitutionalPdfDataUrl(
+      'Informe Parcial 2 (180 dias) - Carlos Mendoza',
+      'STD-2026-00412 - Avance Experimental 65% En Revision'
+    ),
+    nombre_archivo: 'Inf_Parcial_2_CarlosMendoza_180d.pdf',
     conformidad_asesor: 'PENDIENTE',
     fecha_limite: '2027-01-25',
     fecha_subida: '2026-11-05',
@@ -670,9 +738,7 @@ export const INITIAL_SUSTENTACIONES: SustentacionesYCierre[] = [
     resolucion_sustentacion: 'RD-N°-0512-2026-UNDC/FIA',
     nota_acta: 18.5,
     calificacion_cualitativa: 'APROBADO_CON_EXCELENCIA',
-    hoja_conformidad_firmada: true,
-    constancia_repositorio_url: '/docs/constancias/Constancia_Alicia_FiorellaQuispe.pdf',
-    constancia_entrega_final_url: '/docs/constancias/Constancia_Entrega_Final_002.pdf'
+    hoja_conformidad_firmada: true
   },
   {
     expediente_id: 'exp-undc-2026-001',
@@ -689,7 +755,8 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     expediente_id: 'exp-undc-2026-001',
     codigo_std: 'STD-2026-00105',
     origen_rol: 'Tesista',
-    origen_nombre: 'Bach. Carlos Alberto Mendoza Ramos',
+    origen_nombre: 'Bach. Carlos Alberto Mendoza Vega',
+    remitente_usuario_id: 'user-tesista-1',
     destino_rol: 'Unidad de Investigación',
     origenRol: 'Tesista',
     destinoRol: 'Unidad de Investigación',
@@ -709,7 +776,9 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     codigo_std: 'STD-2026-00105',
     origen_rol: 'Unidad de Investigación',
     origen_nombre: 'Dra. Elizabeth Ramos Huamán',
+    remitente_usuario_id: 'user-unidad-1',
     destino_rol: 'Tesista',
+    destinatario_usuario_id: 'user-tesista-1',
     origenRol: 'Unidad de Investigación',
     destinoRol: 'Tesista',
     tipo_documento: 'NOTIFICACION',
@@ -729,7 +798,8 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     expediente_id: 'exp-undc-2026-001',
     codigo_std: 'STD-2026-00412',
     origen_rol: 'Tesista',
-    origen_nombre: 'Bach. Carlos Alberto Mendoza Ramos',
+    origen_nombre: 'Bach. Carlos Alberto Mendoza Vega',
+    remitente_usuario_id: 'user-tesista-1',
     destino_rol: 'Mesa de Partes (STD)',
     origenRol: 'Tesista',
     destinoRol: 'Mesa de Partes (STD)',
@@ -786,47 +856,62 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     expediente_id: 'exp-undc-2026-001',
     codigo_std: 'STD-2026-00412',
     origen_rol: 'Decanato',
-    origen_nombre: 'Dr. Víctor Hugo Candela Cuya',
+    origen_nombre: 'Dr. Fernando Morales Bustamante',
+    remitente_usuario_id: 'user-decano-1',
     destino_rol: 'Tesista',
+    destinatario_usuario_id: 'user-tesista-1',
     origenRol: 'Decanato',
     destinoRol: 'Tesista',
     tipo_documento: 'RESOLUCION',
     canal: 'Correo Electrónico',
-    asunto: 'Notificación de RD-N°-0142-2026-UNDC/FIA: Designación Oficial de Asesor de Tesis',
+    asunto: 'Notificación de RD-N°-0185-2026-FI-UNDC: Designación Oficial de Asesor de Tesis',
     mensaje: 'Se oficializa la designación del Dr. Víctor Raúl Sánchez Paredes como asesor de su investigación. Puede iniciar la redacción del proyecto formal.',
     leido: true,
     leidoPorDestino: true,
     moduloDestinoId: 'paso-t3',
     fecha: '2026-09-20 09:30:00',
     prioridad: 'URGENTE',
-    documento_url: '/docs/resoluciones/RD_0142_2026_Asesor.pdf'
+    documento_nombre: 'RD_0185_2026_Asesor.pdf',
+    documento_url: buildMinimalInstitutionalPdfDataUrl(
+      'RD N 0185-2026-FI-UNDC - Designacion Oficial de Asesor',
+      'STD-2026-00412 - Bach. Carlos Alberto Mendoza Vega'
+    )
   },
   {
     id: 'std-notif-002c',
     expediente_id: 'exp-undc-2026-001',
     codigo_std: 'STD-2026-00412',
     origen_rol: 'Decanato',
-    origen_nombre: 'Dr. Víctor Hugo Candela Cuya',
+    origen_nombre: 'Dr. Fernando Morales Bustamante',
+    remitente_usuario_id: 'user-decano-1',
     destino_rol: 'Asesor / Coasesor',
+    destinatario_usuario_id: 'user-asesor-1',
     origenRol: 'Decanato',
     destinoRol: 'Asesor / Coasesor',
     tipo_documento: 'RESOLUCION',
     canal: 'Ambos',
-    asunto: 'Notificación de RD-N°-0142-2026-UNDC/FIA: Designación como Asesor Principal de Tesis',
+    asunto: 'Notificación de RD-N°-0185-2026-FI-UNDC: Designación como Asesor Principal de Tesis',
     mensaje: 'Se le notifica formalmente su designación como Asesor Principal de la tesis del Bach. Carlos Mendoza. Proceda a la revisión metodológica.',
     leido: true,
     leidoPorDestino: true,
     moduloDestinoId: 'paso-a1',
     fecha: '2026-09-20 09:35:00',
-    prioridad: 'URGENTE'
+    prioridad: 'URGENTE',
+    documento_nombre: 'RD_0185_2026_Asesor.pdf',
+    documento_url: buildMinimalInstitutionalPdfDataUrl(
+      'RD N 0185-2026-FI-UNDC - Designacion Oficial de Asesor',
+      'STD-2026-00412 - Dr. Victor Raul Sanchez Paredes'
+    )
   },
   {
     id: 'std-notif-002d',
     expediente_id: 'exp-undc-2026-001',
     codigo_std: 'STD-2026-00412',
     origen_rol: 'Tesista',
-    origen_nombre: 'Bach. Carlos Alberto Mendoza Ramos',
+    origen_nombre: 'Bach. Carlos Alberto Mendoza Vega',
+    remitente_usuario_id: 'user-tesista-1',
     destino_rol: 'Asesor / Coasesor',
+    destinatario_usuario_id: 'user-asesor-1',
     origenRol: 'Tesista',
     destinoRol: 'Asesor / Coasesor',
     tipo_documento: 'SOLICITUD',
@@ -884,7 +969,8 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     expediente_id: 'exp-undc-2026-001',
     codigo_std: 'STD-2026-00412',
     origen_rol: 'Decanato',
-    origen_nombre: 'Dr. Víctor Hugo Candela Cuya',
+    origen_nombre: 'Dr. Fernando Morales Bustamante',
+    remitente_usuario_id: 'user-decano-1',
     destino_rol: 'Jurado Evaluador',
     origenRol: 'Decanato',
     destinoRol: 'Jurado Evaluador',
@@ -897,21 +983,27 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     moduloDestinoId: 'paso-j1',
     fecha: '2026-09-28 09:10:00',
     prioridad: 'URGENTE',
-    documento_url: '/docs/resoluciones/RD_0384_2026_Jurado.pdf'
+    documento_nombre: 'RD_0384_2026_Jurado.pdf',
+    documento_url: buildMinimalInstitutionalPdfDataUrl(
+      'RD N 0384-2026-UNDC-FIA - Designacion Oficial de Jurado',
+      'STD-2026-00412 - Terna Evaluadora Facultad de Ingenieria'
+    )
   },
   {
     id: 'std-notif-003c',
     expediente_id: 'exp-undc-2026-001',
     codigo_std: 'STD-2026-00412',
     origen_rol: 'Decanato',
-    origen_nombre: 'Dr. Víctor Hugo Candela Cuya',
+    origen_nombre: 'Dr. Fernando Morales Bustamante',
+    remitente_usuario_id: 'user-decano-1',
     destino_rol: 'Tesista',
+    destinatario_usuario_id: 'user-tesista-1',
     origenRol: 'Decanato',
     destinoRol: 'Tesista',
     tipo_documento: 'RESOLUCION',
     canal: 'Ambos',
     asunto: 'Notificación de RD-N°-0384-2026-UNDC/FIA: Nombramiento Oficial de Jurado Dictaminante',
-    mensaje: 'Se oficializa la designación de los 3 jurados que evaluarán su proyecto de tesis: Dr. Roberto Flores, Mg. Carlos Solano y Dr. Manuel Carrión.',
+    mensaje: 'Se oficializa la designación de los 3 jurados que evaluarán su proyecto de tesis: Dr. Roberto Flores, Mg. Ana Belén Solano y Dr. Jorge Luis Carrión.',
     leido: true,
     leidoPorDestino: true,
     moduloDestinoId: 'paso-t5',
@@ -924,6 +1016,7 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     codigo_std: 'STD-2026-00412',
     origen_rol: 'Jurado Evaluador',
     origen_nombre: 'Dr. Roberto Carlos Flores Díaz (Presidente)',
+    remitente_usuario_id: 'user-jurado-pres',
     destino_rol: 'Decanato',
     origenRol: 'Jurado Evaluador',
     destinoRol: 'Decanato',
@@ -942,13 +1035,15 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     expediente_id: 'exp-undc-2026-001',
     codigo_std: 'STD-2026-00412',
     origen_rol: 'Decanato',
-    origen_nombre: 'Dr. Víctor Hugo Candela Cuya',
+    origen_nombre: 'Dr. Fernando Morales Bustamante',
+    remitente_usuario_id: 'user-decano-1',
     destino_rol: 'Tesista',
+    destinatario_usuario_id: 'user-tesista-1',
     origenRol: 'Decanato',
     destinoRol: 'Tesista',
     tipo_documento: 'RESOLUCION',
     canal: 'Ambos',
-    asunto: 'Notificación de RD-N°-0418-2026-UNDC/FIA: Aprobación de Proyecto y Autorización de Ejecución',
+    asunto: 'Notificación de RD-N°-0238-2026-FI-UNDC: Aprobación de Proyecto y Autorización de Ejecución',
     mensaje: 'Decanato aprueba formalmente el Proyecto de Tesis. Queda autorizado a iniciar la fase experimental y cargar sus informes parciales (90, 180, 270 días).',
     leido: true,
     leidoPorDestino: true,
@@ -963,8 +1058,10 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     expediente_id: 'exp-undc-2026-001',
     codigo_std: 'STD-2026-00412',
     origen_rol: 'Tesista',
-    origen_nombre: 'Bach. Carlos Alberto Mendoza Ramos',
+    origen_nombre: 'Bach. Carlos Alberto Mendoza Vega',
+    remitente_usuario_id: 'user-tesista-1',
     destino_rol: 'Asesor / Coasesor',
+    destinatario_usuario_id: 'user-asesor-1',
     origenRol: 'Tesista',
     destinoRol: 'Asesor / Coasesor',
     tipo_documento: 'SOLICITUD',
@@ -983,6 +1080,7 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     codigo_std: 'STD-2026-00412',
     origen_rol: 'Asesor / Coasesor',
     origen_nombre: 'Dr. Víctor Raúl Sánchez Paredes',
+    remitente_usuario_id: 'user-asesor-1',
     destino_rol: 'Unidad de Investigación',
     origenRol: 'Asesor / Coasesor',
     destinoRol: 'Unidad de Investigación',
@@ -1002,7 +1100,9 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     codigo_std: 'STD-2026-00412',
     origen_rol: 'Asesor / Coasesor',
     origen_nombre: 'Dr. Víctor Raúl Sánchez Paredes',
+    remitente_usuario_id: 'user-asesor-1',
     destino_rol: 'Tesista',
+    destinatario_usuario_id: 'user-tesista-1',
     origenRol: 'Asesor / Coasesor',
     destinoRol: 'Tesista',
     tipo_documento: 'DICTAMEN',
@@ -1038,37 +1138,44 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
   },
   {
     id: 'std-notif-005b',
-    expediente_id: 'exp-undc-2026-001',
-    codigo_std: 'STD-2026-00412',
+    expediente_id: 'exp-undc-2026-002',
+    codigo_std: 'STD-2026-00389',
     origen_rol: 'Decanato',
-    origen_nombre: 'Dr. Víctor Hugo Candela Cuya',
+    origen_nombre: 'Dr. Fernando Morales Bustamante',
+    remitente_usuario_id: 'user-decano-1',
     destino_rol: 'Tesista',
+    destinatario_usuario_id: 'user-tesista-2',
     origenRol: 'Decanato',
     destinoRol: 'Tesista',
     tipo_documento: 'RESOLUCION',
     canal: 'Ambos',
     asunto: 'Notificación de RD-N°-0512-2026-UNDC/FIA: Autorización y Fecha de Sustentación Pública',
-    mensaje: 'Decanato autoriza el acto público de defensa de tesis para el 28 de noviembre de 2026 a las 10:00 hrs en el Paraninfo Institucional (modalidad presencial).',
+    mensaje: 'Decanato autoriza el acto público de defensa de tesis para el 04 de noviembre de 2026 a las 10:30 hrs en el Auditorio Central UNDC (modalidad presencial).',
     leido: false,
     leidoPorDestino: false,
     moduloDestinoId: 'paso-t8',
     fecha: '2026-10-28 14:20:00',
     prioridad: 'URGENTE',
-    documento_url: '/docs/resoluciones/RD_0512_2026_Sustentacion.pdf'
+    documento_nombre: 'RD_0512_2026_Sustentacion.pdf',
+    documento_url: buildMinimalInstitutionalPdfDataUrl(
+      'RD N 0512-2026-UNDC-FIA - Autorizacion de Sustentacion',
+      'STD-2026-00389 - Bach. Fiorella Stephany Quispe Levano'
+    )
   },
   {
     id: 'std-notif-005b2',
-    expediente_id: 'exp-undc-2026-001',
-    codigo_std: 'STD-2026-00412',
+    expediente_id: 'exp-undc-2026-002',
+    codigo_std: 'STD-2026-00389',
     origen_rol: 'Decanato',
-    origen_nombre: 'Dr. Víctor Hugo Candela Cuya',
+    origen_nombre: 'Dr. Fernando Morales Bustamante',
+    remitente_usuario_id: 'user-decano-1',
     destino_rol: 'Jurado Evaluador',
     origenRol: 'Decanato',
     destinoRol: 'Jurado Evaluador',
     tipo_documento: 'RESOLUCION',
     canal: 'Ambos',
     asunto: 'Convocatoria y Citación Oficial a Acto Público de Sustentación RD-0512-2026',
-    mensaje: 'Se cita a los señores jurados para presidir la sustentación pública presencial programada para el 28 de noviembre de 2026 a las 10:00 hrs en Paraninfo.',
+    mensaje: 'Se cita a los señores jurados para presidir la sustentación pública presencial programada en el Auditorio Central UNDC.',
     leido: false,
     leidoPorDestino: false,
     moduloDestinoId: 'paso-j3',
@@ -1083,6 +1190,7 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     codigo_std: 'STD-2026-00389',
     origen_rol: 'Jurado Evaluador',
     origen_nombre: 'Dr. Roberto Carlos Flores Díaz',
+    remitente_usuario_id: 'user-jurado-pres',
     destino_rol: 'Biblioteca Central',
     origenRol: 'Jurado Evaluador',
     destinoRol: 'Biblioteca Central',
@@ -1101,7 +1209,8 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     expediente_id: 'exp-undc-2026-002',
     codigo_std: 'STD-2026-00389',
     origen_rol: 'Tesista',
-    origen_nombre: 'Ing. Fiorella Stephany Quispe Lévano',
+    origen_nombre: 'Bach. Fiorella Stephany Quispe Lévano',
+    remitente_usuario_id: 'user-tesista-2',
     destino_rol: 'Biblioteca Central',
     origenRol: 'Tesista',
     destinoRol: 'Biblioteca Central',
@@ -1121,6 +1230,7 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     codigo_std: 'STD-2026-00389',
     origen_rol: 'Biblioteca Central',
     origen_nombre: 'Lic. Rosa María Sánchez Cuya',
+    remitente_usuario_id: 'user-biblio-1',
     destino_rol: 'Unidad de Investigación',
     origenRol: 'Biblioteca Central',
     destinoRol: 'Unidad de Investigación',
@@ -1140,7 +1250,9 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     codigo_std: 'STD-2026-00389',
     origen_rol: 'Biblioteca Central',
     origen_nombre: 'Lic. Rosa María Sánchez Cuya',
+    remitente_usuario_id: 'user-biblio-1',
     destino_rol: 'Tesista',
+    destinatario_usuario_id: 'user-tesista-2',
     origenRol: 'Biblioteca Central',
     destinoRol: 'Tesista',
     tipo_documento: 'CONSTANCIA',
@@ -1195,7 +1307,8 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     id: 'std-notif-008',
     codigo_std: 'STD-2026-FINFO-01',
     origen_rol: 'Decanato',
-    origen_nombre: 'Dr. Víctor Hugo Candela Cuya',
+    origen_nombre: 'Dr. Fernando Morales Bustamante',
+    remitente_usuario_id: 'user-decano-1',
     destino_rol: 'DGA',
     origenRol: 'Decanato',
     destinoRol: 'DGA',
@@ -1208,7 +1321,11 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     moduloDestinoId: 'paso-dga1',
     fecha: '2026-11-04 09:45:00',
     prioridad: 'URGENTE',
-    documento_url: '/docs/resoluciones/RD_0440_2026_FINFO.pdf'
+    documento_nombre: 'RD_0440_2026_FINFO.pdf',
+    documento_url: buildMinimalInstitutionalPdfDataUrl(
+      'RD N 0440-2026-UNDC-D - Aprobacion Plan de Trabajo FINFO 2026',
+      'STD-2026-FINFO-01 - Autorizacion de Contratacion Logistica'
+    )
   },
   {
     id: 'std-notif-008b',
@@ -1430,7 +1547,10 @@ export const INITIAL_FERIAS_FINFO: FeriaFinfoLogistica[] = [
     conformidad_unidad: {
       emitida: true,
       fecha: '2026-11-05',
-      informe_url: '/docs/finfo/Informe_Conformidad_UI_FINFO_2026.pdf'
+      informe_url: buildMinimalInstitutionalPdfDataUrl(
+        'Informe de Conformidad Tecnica INF-CONF-015-2026-UI-UNDC',
+        'Feria FINFO 2026 - Unidad de Investigacion UNDC'
+      )
     },
     conformidad_ui_data: {
       numero_informe: 'INF-CONF-015-2026-UI/UNDC',

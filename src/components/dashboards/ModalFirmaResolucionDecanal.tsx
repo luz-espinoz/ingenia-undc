@@ -36,7 +36,7 @@ interface ModalFirmaResolucionDecanalProps {
   isOpen: boolean;
   onClose: () => void;
   datos: DatosPrevisualizacionRD | null;
-  onConfirmarFirma: (pin: string) => void;
+  onConfirmarFirma: (pin: string, pdfFile?: File | null) => void | Promise<void>;
 }
 
 export const ModalFirmaResolucionDecanal: React.FC<ModalFirmaResolucionDecanalProps> = ({
@@ -46,6 +46,7 @@ export const ModalFirmaResolucionDecanal: React.FC<ModalFirmaResolucionDecanalPr
   onConfirmarFirma
 }) => {
   const [pin, setPin] = useState('undc2026');
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [errorPin, setErrorPin] = useState<string | null>(null);
   const [isFirmando, setIsFirmando] = useState(false);
 
@@ -57,7 +58,7 @@ export const ModalFirmaResolucionDecanal: React.FC<ModalFirmaResolucionDecanalPr
     year: 'numeric'
   });
 
-  const handleConfirmar = () => {
+  const handleConfirmar = async () => {
     const cleanPin = pin.trim();
     if (!cleanPin) {
       setErrorPin('Por favor ingrese el PIN de la firma digital.');
@@ -67,12 +68,18 @@ export const ModalFirmaResolucionDecanal: React.FC<ModalFirmaResolucionDecanalPr
       setErrorPin('El PIN de certificado digital debe contener al menos 4 caracteres.');
       return;
     }
+    if (pdfFile && (!pdfFile.name.toLowerCase().endsWith('.pdf') || pdfFile.size <= 0)) {
+      setErrorPin('El archivo adjunto debe ser un documento PDF válido (.pdf).');
+      return;
+    }
     setErrorPin(null);
     setIsFirmando(true);
-    setTimeout(() => {
+    try {
+      await onConfirmarFirma(cleanPin, pdfFile);
+      setPdfFile(null);
+    } finally {
       setIsFirmando(false);
-      onConfirmarFirma(cleanPin);
-    }, 400);
+    }
   };
 
   return (
@@ -280,6 +287,26 @@ export const ModalFirmaResolucionDecanal: React.FC<ModalFirmaResolucionDecanalPr
                   <p className="text-[11px] text-rose-600 font-bold mt-1 flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5" />
                     {errorPin}
+                  </p>
+                )}
+              </div>
+
+              <div className="w-full sm:w-auto flex-1">
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  PDF Firmado de la RD (Opcional — si se omite, el backend genera el PDF real):
+                </label>
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  onChange={e => {
+                    setPdfFile(e.target.files?.[0] || null);
+                    setErrorPin(null);
+                  }}
+                  className="block w-full text-[11px] text-slate-700 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-undc-primary file:text-white cursor-pointer"
+                />
+                {pdfFile && (
+                  <p className="text-[10px] text-emerald-700 font-semibold mt-1">
+                    PDF adjunto listo: {pdfFile.name} ({(pdfFile.size / 1024).toFixed(1)} KB)
                   </p>
                 )}
               </div>

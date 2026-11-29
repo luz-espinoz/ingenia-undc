@@ -22,6 +22,7 @@ interface NotificationDropdownProps {
   onOpenSTDBandeja: () => void;
   onSelectExpediente?: (expedienteId: string) => void;
   currentUserRole: RolUsuario;
+  currentUserId?: string;
   onSelectStepId?: (stepId: string | null) => void;
 }
 
@@ -32,6 +33,7 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
   onOpenSTDBandeja,
   onSelectExpediente,
   currentUserRole,
+  currentUserId,
   onSelectStepId
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -45,9 +47,9 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
     return () => unsubscribe();
   }, []);
 
-  // Separate received vs sent based strictly on current user's role
-  const notificacionesRecibidas = dbService.getNotificacionesRecibidas(currentUserRole);
-  const notificacionesEnviadas = dbService.getNotificacionesEnviadas(currentUserRole);
+  // Separate received vs sent based strictly on current user's role and identity
+  const notificacionesRecibidas = dbService.getNotificacionesRecibidas(currentUserRole, currentUserId);
+  const notificacionesEnviadas = dbService.getNotificacionesEnviadas(currentUserRole, currentUserId);
 
   // Dynamic real count of unread incoming notifications
   const unreadIncomingCount = notificacionesRecibidas.filter(
@@ -83,7 +85,7 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
 
   const handleMarkAllRead = (e: React.MouseEvent) => {
     e.stopPropagation();
-    dbService.marcarTodasLeidas(currentUserRole);
+    dbService.marcarTodasLeidas(currentUserRole, currentUserId);
   };
 
   const getDocTypeBadge = (tipo: string) => {

@@ -11,12 +11,15 @@ import {
   Moon,
   X,
   ArrowRight,
-  FileText
+  FileText,
+  UserCog
 } from 'lucide-react';
 import { Usuario, RolUsuario, ExpedienteTitulacion } from '../../types';
 import { NotificationDropdown } from '../notifications/NotificationDropdown';
 import { dbService } from '../../services/db';
+import { proyectosApi } from '../../services/proyectosApi';
 import { emitAppToast } from '../common/ToastContainer';
+import { PerfilUsuarioModal } from '../common/PerfilUsuarioModal';
 import { CATALOGO_DOCENTES_UNDC } from '../../data/docentesCatalog';
 import { ESCUELAS_Y_PROGRAMAS_UNDC } from '../../data/undcCatalogos';
 
@@ -83,6 +86,12 @@ export const Header: React.FC<HeaderProps> = ({
   const [investigadorModalOpen, setInvestigadorModalOpen] = useState(false);
   const [investigadorQuery, setInvestigadorQuery] = useState('');
   const [avanceModalOpen, setAvanceModalOpen] = useState(false);
+  const [perfilModalOpen, setPerfilModalOpen] = useState(false);
+  const [divisionesApi, setDivisionesApi] = useState<any[]>([]);
+  const [investigadoresApi, setInvestigadoresApi] = useState<any[] | null>(null);
+  const [proyectosSearchApi, setProyectosSearchApi] = useState<any[] | null>(null);
+  const [avanceApi, setAvanceApi] = useState<any[] | null>(null);
+  const [selectedEscuelaFilter, setSelectedEscuelaFilter] = useState('');
   const [expedientes, setExpedientes] = useState<ExpedienteTitulacion[]>(() =>
     dbService.getExpedientes()
   );
@@ -144,7 +153,99 @@ export const Header: React.FC<HeaderProps> = ({
     return () => unsub();
   }, []);
 
+  useEffect(() => {
+    Promise.all([
+      proyectosApi.fetchCatalogos().catch(() => null),
+      proyectosApi.fetchDivisiones().catch(() => null)
+    ]).then(([catRes, divRes]) => {
+      const escuelasCat = catRes?.escuelas_profesionales || [];
+      const divStats = new Map<string, any>(
+        (divRes?.escuelas || []).map((d: any) => [d.id, d])
+      );
+      if (escuelasCat.length > 0) {
+        setDivisionesApi(
+          escuelasCat.map((e: any) => {
+            const st = divStats.get(e.id);
+            return {
+              ...e,
+              proyectos_activos: st?.proyectos_activos ?? 0,
+              proyectos_totales: st?.proyectos_totales ?? 0
+            };
+          })
+        );
+      } else if (divRes?.escuelas) {
+        setDivisionesApi(divRes.escuelas);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!investigadorModalOpen) return;
+    let active = true;
+    const t = setTimeout(() => {
+      proyectosApi
+        .fetchDocentes(investigadorQuery)
+        .then(res => {
+          if (active && Array.isArray(res?.docentes)) {
+            setInvestigadoresApi(res.docentes);
+          }
+        })
+        .catch(() => {});
+    }, 150);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
+  }, [investigadorModalOpen, investigadorQuery]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    let active = true;
+    const t = setTimeout(() => {
+      proyectosApi
+        .buscarProyectos(searchQuery, selectedEscuelaFilter)
+        .then(res => {
+          if (active && Array.isArray(res?.proyectos)) {
+            setProyectosSearchApi(res.proyectos);
+          }
+        })
+        .catch(() => {});
+    }, 150);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
+  }, [searchOpen, searchQuery, selectedEscuelaFilter]);
+
+  useEffect(() => {
+    if (!avanceModalOpen) return;
+    let active = true;
+    proyectosApi
+      .fetchAvanceProyectos()
+      .then(res => {
+        if (active && Array.isArray(res?.proyectos)) {
+          setAvanceApi(res.proyectos);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [avanceModalOpen]);
+
   const searchResults = useMemo(() => {
+    if (proyectosSearchApi) {
+      return proyectosSearchApi.map(p => ({
+        id: p.id,
+        codigo_std: p.codigo || p.codigo_std,
+        titulo: p.titulo,
+        etapa_actual: p.etapa_actual || 1,
+        estado_actual: p.estado_actual,
+        tesista_nombre: p.autores_resumen || 'Tesista UNDC',
+        asesor_nombre: p.escuela_nombre || '',
+        validacion_bot_duplicidad: { similitud_porcentaje: 0 }
+      })) as any[];
+    }
     const q = searchQuery.trim().toLowerCase();
     if (!q) return expedientes;
     return expedientes.filter(
@@ -155,7 +256,7 @@ export const Header: React.FC<HeaderProps> = ({
         exp.tesista_nombre.toLowerCase().includes(q) ||
         exp.asesor_nombre.toLowerCase().includes(q)
     );
-  }, [expedientes, searchQuery]);
+  }, [expedientes, searchQuery, proyectosSearchApi]);
 
   const handleSelectSearchResult = (exp: ExpedienteTitulacion) => {
     startTransition(() => {
@@ -189,6 +290,7 @@ export const Header: React.FC<HeaderProps> = ({
     currentUser.rol === 'Jurado Evaluador';
 
   const docenteResults = useMemo(() => {
+    if (investigadoresApi) return investigadoresApi;
     const q = investigadorQuery.trim().toLowerCase();
     if (!q) return CATALOGO_DOCENTES_UNDC;
     return CATALOGO_DOCENTES_UNDC.filter(
@@ -197,7 +299,7 @@ export const Header: React.FC<HeaderProps> = ({
         d.escuela.toLowerCase().includes(q) ||
         d.lineas_especialidad.some(l => l.toLowerCase().includes(q))
     );
-  }, [investigadorQuery]);
+  }, [investigadorQuery, investigadoresApi]);
 
   return (
     <>
@@ -234,8 +336,8 @@ export const Header: React.FC<HeaderProps> = ({
                 }`}
                 title={
                   dbOnline
-                    ? 'Motor Relacional: PostgreSQL Online (Sincronización Delta O(1) activa en ingenia_undc)'
-                    : 'Motor Resiliente: Modo Resiliente Offline (Cola Outbox activa — reintento automático)'
+                    ? 'Servicio institucional en línea'
+                    : 'Modo sin conexión temporal'
                 }
               >
                 <span
@@ -244,7 +346,7 @@ export const Header: React.FC<HeaderProps> = ({
                   }`}
                 />
                 <span>
-                  {dbOnline ? 'PostgreSQL Online (Delta O(1))' : 'Modo Resiliente Offline (Cola Outbox activa)'}
+                  {dbOnline ? 'En línea' : 'Sin conexión'}
                 </span>
               </span>
             </div>
@@ -276,19 +378,23 @@ export const Header: React.FC<HeaderProps> = ({
                       <div className="px-3 py-1 text-[10px] font-black uppercase text-[#0b5394] dark:text-sky-400 border-b border-slate-100 dark:border-slate-800">
                         Facultades y Programas UNDC
                       </div>
-                      {ESCUELAS_Y_PROGRAMAS_UNDC.map(ep => (
+                      {(divisionesApi.length > 0 ? divisionesApi : ESCUELAS_Y_PROGRAMAS_UNDC).map(ep => (
                         <button
                           key={ep.id}
                           type="button"
                           onClick={() => {
                             setDivisionesOpen(false);
-                            setSearchQuery(ep.nombre);
+                            setSelectedEscuelaFilter(ep.id);
+                            setSearchQuery('');
                             setSearchOpen(true);
                           }}
                           className="w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
                         >
                           <span className="font-semibold truncate">{ep.nombre}</span>
-                          <span className="text-[10px] text-slate-400 shrink-0">{ep.codigo}</span>
+                          <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                            {ep.prefijo || ep.codigo}
+                            {typeof ep.proyectos_activos === 'number' ? ` (${ep.proyectos_activos})` : ''}
+                          </span>
                         </button>
                       ))}
                     </div>
@@ -363,6 +469,7 @@ export const Header: React.FC<HeaderProps> = ({
               onSelectExpediente && startTransition(() => onSelectExpediente(expId))
             }
             currentUserRole={currentUser.rol}
+            currentUserId={currentUser.id}
             onSelectStepId={stepId =>
               onSelectStepId && startTransition(() => onSelectStepId(stepId))
             }
@@ -436,16 +543,30 @@ export const Header: React.FC<HeaderProps> = ({
                           {currentUser.email}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRoleMenuOpen(false);
-                          startTransition(() => onOpenLoginModal());
-                        }}
-                        className="px-2 py-1 text-[10px] font-bold rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[#0B2545] dark:text-amber-300 hover:bg-slate-100 dark:hover:bg-slate-700 flex-shrink-0"
-                      >
-                        Cambiar cuenta
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRoleMenuOpen(false);
+                            setPerfilModalOpen(true);
+                          }}
+                          className="px-2 py-1 text-[10px] font-bold rounded-lg bg-[#0b5394] text-white hover:bg-[#083e70] flex items-center gap-1 flex-shrink-0"
+                          title="Actualizar Datos (Celular / Correo)"
+                        >
+                          <UserCog className="w-3 h-3" />
+                          <span>Actualizar Datos</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRoleMenuOpen(false);
+                            startTransition(() => onOpenLoginModal());
+                          }}
+                          className="px-2 py-1 text-[10px] font-bold rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[#0B2545] dark:text-amber-300 hover:bg-slate-100 dark:hover:bg-slate-700 flex-shrink-0"
+                        >
+                          Cambiar cuenta
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -601,12 +722,30 @@ export const Header: React.FC<HeaderProps> = ({
               />
               <button
                 type="button"
-                onClick={() => setSearchOpen(false)}
+                onClick={() => {
+                  setSearchOpen(false);
+                  setSelectedEscuelaFilter('');
+                }}
                 className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {selectedEscuelaFilter && (
+              <div className="px-3.5 py-2 bg-blue-50 dark:bg-blue-950/30 border-b border-blue-200 dark:border-blue-800 flex items-center justify-between text-xs">
+                <span className="font-bold text-[#0b5394] dark:text-sky-300">
+                  Filtrado por división / escuela seleccionada
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedEscuelaFilter('')}
+                  className="text-[11px] font-bold text-slate-600 hover:underline"
+                >
+                  Quitar filtro
+                </button>
+              </div>
+            )}
 
             <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
               {searchResults.length === 0 ? (
@@ -723,15 +862,22 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
             <div className="p-4 max-h-96 overflow-y-auto space-y-3">
-              {expedientes.map(exp => {
-                const pct = Math.min(100, Math.round((exp.etapa_actual / 7) * 100));
+              {(avanceApi && avanceApi.length > 0 ? avanceApi : expedientes).map((item: any) => {
+                const pct =
+                  typeof item.porcentaje_avance === 'number'
+                    ? item.porcentaje_avance
+                    : Math.min(100, Math.round(((item.etapa_actual || 1) / 7) * 100));
+                const codigoShow = item.codigo || item.codigo_std;
+                const labelEstado = item.fase_activa_nombre || item.estado_actual || `Etapa ${item.etapa_actual || 1} / 7`;
                 return (
-                  <div key={exp.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
+                  <div key={item.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono font-bold text-[#0b5394] dark:text-sky-300">{exp.codigo_std}</span>
-                      <span className="font-bold text-emerald-700 dark:text-emerald-300">Etapa {exp.etapa_actual} / 7 ({pct}%)</span>
+                      <span className="font-mono font-bold text-[#0b5394] dark:text-sky-300">{codigoShow}</span>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                        {labelEstado} ({pct}%)
+                      </span>
                     </div>
-                    <p className="font-bold text-slate-900 dark:text-white">{exp.titulo}</p>
+                    <p className="font-bold text-slate-900 dark:text-white">{item.titulo}</p>
                     <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                       <div className="h-full bg-[#0b5ed7] transition-all" style={{ width: `${pct}%` }} />
                     </div>
@@ -742,6 +888,12 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
       )}
+
+      <PerfilUsuarioModal
+        isOpen={perfilModalOpen}
+        onClose={() => setPerfilModalOpen(false)}
+        currentUser={currentUser}
+      />
     </>
   );
 };

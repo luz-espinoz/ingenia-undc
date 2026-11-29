@@ -11,10 +11,12 @@ import {
   Eye,
   FileCheck,
   Calendar,
-  AlertCircle
+  AlertCircle,
+  Download
 } from 'lucide-react';
 import { InformeParcial, ExpedienteTitulacion, Usuario } from '../../types';
 import { dbService } from '../../services/db';
+import { isRealPdfUrl, downloadRealPdf, openRealPdfInNewTab } from '../../utils/pdfViewer';
 
 interface TarjetaInformeParcialProps {
   informe: InformeParcial;
@@ -36,6 +38,7 @@ export const TarjetaInformeParcial: React.FC<TarjetaInformeParcialProps> = ({
   const [nombreArchivo, setNombreArchivo] = useState(
     informe.nombre_archivo || (informe.archivo_url ? informe.archivo_url.split('/').pop() || '' : '')
   );
+  const [archivoFile, setArchivoFile] = useState<File | null>(null);
   const [avancePorcentaje, setAvancePorcentaje] = useState<number>(
     informe.avance_porcentaje || (informe.numero_informe === 1 ? 35 : informe.numero_informe === 2 ? 70 : 100)
   );
@@ -59,33 +62,45 @@ export const TarjetaInformeParcial: React.FC<TarjetaInformeParcialProps> = ({
   const estaSinEnviar = !informe.archivo_url || informe.estado_envio === 'BORRADOR';
 
   // Subir/enviar avance por el Tesista
-  const handleEnviarAvanceTesista = (e: React.FormEvent) => {
+  const handleEnviarAvanceTesista = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nombreArchivo) {
-      alert('Debe seleccionar o adjuntar un archivo PDF con el informe de avance.');
+    if (!archivoFile) {
+      alert('Debe seleccionar un archivo PDF real (.pdf) desde su equipo con el informe de avance.');
       return;
     }
 
     setIsSubmitting(true);
-    setTimeout(() => {
-      try {
-        dbService.registrarInformeParcialTesista(expediente.id, informe.numero_informe, {
-          archivoNombre: nombreArchivo,
-          avancePorcentaje: avancePorcentaje,
-          descripcionActividades:
-            descripcionActividades ||
-            `Avance correspondiente a la fase experimental de ${informe.plazo_dias} días (Mes ${
-              informe.numero_informe * 3
-            }).`
-        });
-        setIsSubmitting(false);
-        setMensajeLocal('¡Informe de avance enviado a revisión del docente asesor con éxito!');
-        onRefresh();
-      } catch (err: any) {
-        setIsSubmitting(false);
-        alert(err.message || 'Error al registrar el informe.');
+    try {
+      const up = await dbService.subirArchivoRealServidor({
+        file: archivoFile,
+        filename: archivoFile.name,
+        expedienteId: expediente.id,
+        categoria: `INFORME_PARCIAL_${informe.numero_informe}`,
+        skipExpedienteUpdate: true
+      });
+      if (!up.ok || !up.url) {
+        alert(up.error || 'No se pudo cargar el archivo PDF en el servidor.');
+        return;
       }
-    }, 600);
+
+      dbService.registrarInformeParcialTesista(expediente.id, informe.numero_informe, {
+        archivoNombre: up.originalName || archivoFile.name,
+        archivoUrl: up.url,
+        avancePorcentaje: avancePorcentaje,
+        descripcionActividades:
+          descripcionActividades ||
+          `Avance correspondiente a la fase experimental de ${informe.plazo_dias} días (Mes ${
+            informe.numero_informe * 3
+          }).`
+      });
+      setArchivoFile(null);
+      setMensajeLocal('¡Informe de avance enviado a revisión del docente asesor con éxito!');
+      onRefresh();
+    } catch (err: any) {
+      alert(err.message || 'Error al registrar el informe.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // Evaluar informe por el Asesor
@@ -117,7 +132,8 @@ export const TarjetaInformeParcial: React.FC<TarjetaInformeParcialProps> = ({
   };
 
   const handleSimularArchivo = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const file = e.target.files?.[0] || null;
+    setArchivoFile(file);
     if (file) {
       setNombreArchivo(file.name);
     }
@@ -261,14 +277,35 @@ export const TarjetaInformeParcial: React.FC<TarjetaInformeParcialProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => alert(`Previsualizando archivo: ${informe.archivo_url}`)}
-                  className="px-2.5 py-1.5 bg-white border border-undc-primary text-undc-primary hover:bg-undc-primary hover:text-white rounded-lg text-[11px] font-bold transition-all shadow-xs flex-shrink-0"
-                >
-                  <Eye className="w-3.5 h-3.5 inline mr-1" />
-                  Ver PDF
-                </button>
+                {isRealPdfUrl(informe.archivo_url) ? (
+                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void openRealPdfInNewTab(informe.archivo_url)}
+                      className="px-2.5 py-1.5 bg-white border border-undc-primary text-undc-primary hover:bg-undc-primary hover:text-white rounded-lg text-[11px] font-bold transition-all shadow-xs"
+                    >
+                      <Eye className="w-3.5 h-3.5 inline mr-1" />
+                      Ver PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void downloadRealPdf(
+                          informe.archivo_url,
+                          informe.nombre_archivo || `Informe_Parcial_${informe.numero_informe}_${expediente.codigo_std}.pdf`
+                        )
+                      }
+                      className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition-all shadow-xs"
+                    >
+                      <Download className="w-3.5 h-3.5 inline mr-1" />
+                      Descargar
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-[10px] text-amber-700 font-semibold flex-shrink-0">
+                    Sin PDF en servidor
+                  </span>
+                )}
               </div>
             ) : (
               <div className="text-[11px] text-slate-400 italic text-center py-1">

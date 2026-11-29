@@ -8,11 +8,14 @@ import {
   Clock,
   ArrowRight,
   ShieldCheck,
-  Award
+  Award,
+  Download,
+  Eye
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
 import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
+import { isRealPdfUrl, downloadRealPdf, openRealPdfInNewTab } from '../../utils/pdfViewer';
 
 interface DerivacionComiteSTDPanelProps {
   expediente: ExpedienteTitulacion;
@@ -131,6 +134,58 @@ export const DerivacionComiteSTDPanel: React.FC<DerivacionComiteSTDPanelProps> =
             <p>
               <strong>Línea de Investigación:</strong> {expediente.linea_investigacion}
             </p>
+            <div className="pt-2 mt-2 border-t border-slate-200 flex flex-wrap items-center gap-2">
+              {isRealPdfUrl(expediente.proyecto_url) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void downloadRealPdf(
+                      expediente.proyecto_url,
+                      expediente.proyecto_nombre || `Anteproyecto_${expediente.codigo_std}.pdf`
+                    )
+                  }
+                  className="px-2.5 py-1 bg-[#0b5394] hover:bg-[#083e70] text-white font-bold rounded-lg text-[11px] inline-flex items-center gap-1"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Descargar Anteproyecto PDF</span>
+                </button>
+              )}
+              {expediente.solicitud_jurado_fut_data && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-1 rounded bg-teal-50 text-teal-800 border border-teal-200 font-bold text-[11px]">
+                    FUT {expediente.solicitud_jurado_fut_data.codigo_fut}:{' '}
+                    {expediente.solicitud_jurado_fut_data.derivado_a_ui
+                      ? 'Derivado por Mesa de Partes (STD)'
+                      : 'En espera de Mesa de Partes'}
+                  </span>
+                  {isRealPdfUrl(expediente.solicitud_jurado_fut_data.archivo_pdf_url) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void openRealPdfInNewTab(expediente.solicitud_jurado_fut_data?.archivo_pdf_url)}
+                        className="px-2.5 py-1 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-lg text-[11px] inline-flex items-center gap-1"
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>Ver FUT</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void downloadRealPdf(
+                            expediente.solicitud_jurado_fut_data?.archivo_pdf_url,
+                            expediente.solicitud_jurado_fut_data?.archivo_pdf_nombre || `FUT_${expediente.codigo_std}.pdf`
+                          )
+                        }
+                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] inline-flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Descargar FUT</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 

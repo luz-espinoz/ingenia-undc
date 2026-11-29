@@ -2,12 +2,9 @@ import React, { useState, useEffect, useMemo, startTransition } from 'react';
 import {
   LayoutDashboard,
   CheckCircle2,
-  Lock,
   Inbox,
-  ShieldCheck,
   PanelLeftClose,
   PanelLeftOpen,
-  FlaskConical,
   FileBadge,
   BarChart3,
   FolderKanban,
@@ -15,15 +12,20 @@ import {
   Upload,
   FileCheck,
   ClipboardCheck,
-  Users
+  Users,
+  UserPlus,
+  AlertTriangle,
+  Send,
+  Clock,
+  BookOpen
 } from 'lucide-react';
-import { RolUsuario, EtapaTitulacion } from '../../types';
+import { RolUsuario, EtapaTitulacion, SolicitudUsuarioApiItem, TramiteMesaPartesItem } from '../../types';
 import {
   dbService,
-  matchesRol,
-  validarPermisoYPrecondicion
+  validarPermisoYPrecondicion,
+  validarPermisoFinfo
 } from '../../services/db';
-import { buildAdminPendientesRows } from '../dashboards/AdminBandejaPendientes';
+import { proyectosApi, ContadoresTesistaResponse } from '../../services/proyectosApi';
 
 export type ActiveView =
   | 'dashboard'
@@ -85,26 +87,18 @@ export const FLUJOS_POR_ROL: Record<string, FlujoItemMenu[]> = {
     { id: 'actividad-ui-10', codigo: '10', titulo: 'Constancia Entrega Final', fase: '', recurso: '' }
   ],
   'Asesor / Coasesor': [
-    { id: 'doc-mis-proyectos', codigo: '01', titulo: 'MIS PROYECTOS', fase: '', recurso: '' },
-    { id: 'doc-nuevo-proyecto', codigo: '02', titulo: 'INICIAR UN NUEVO PROYECTO', fase: '', recurso: '' },
-    { id: 'doc-subir-proyecto', codigo: '03', titulo: 'SUBIR ARCHIVO DE PROYECTO', fase: '', recurso: '' },
-    { id: 'doc-subir-trimestral', codigo: '04', titulo: 'SUBIR INFORME TRIMESTRAL', fase: '', recurso: '' },
-    { id: 'doc-subir-final', codigo: '05', titulo: 'SUBIR INFORME FINAL', fase: '', recurso: '' },
-    { id: 'doc-estudiantes-cargo', codigo: '06', titulo: 'PROYECTOS DE ESTUDIANTES A CARGO', fase: '', recurso: '' },
-    { id: 'doc-evaluar-estudiantes', codigo: '07', titulo: 'EVALUAR PROYECTOS DE ESTUDIANTES', fase: '', recurso: '' }
+    { id: 'doc-por-revisar', codigo: '01', titulo: 'Por Revisar / Evaluar', fase: '', recurso: '' },
+    { id: 'doc-mis-asesorados', codigo: '02', titulo: 'Mis Asesorados', fase: '', recurso: '' },
+    { id: 'doc-historial', codigo: '03', titulo: 'Historial', fase: '', recurso: '' }
   ],
   'Comité de Investigación': [
     { id: 'paso-c1', codigo: '01', titulo: 'Evaluación Temática', fase: '', recurso: '' },
     { id: 'paso-c2', codigo: '02', titulo: 'Propuesta de Jurados', fase: '', recurso: '' }
   ],
   'Jurado Evaluador': [
-    { id: 'doc-mis-proyectos', codigo: '01', titulo: 'MIS PROYECTOS', fase: '', recurso: '' },
-    { id: 'doc-nuevo-proyecto', codigo: '02', titulo: 'INICIAR UN NUEVO PROYECTO', fase: '', recurso: '' },
-    { id: 'doc-subir-proyecto', codigo: '03', titulo: 'SUBIR ARCHIVO DE PROYECTO', fase: '', recurso: '' },
-    { id: 'doc-subir-trimestral', codigo: '04', titulo: 'SUBIR INFORME TRIMESTRAL', fase: '', recurso: '' },
-    { id: 'doc-subir-final', codigo: '05', titulo: 'SUBIR INFORME FINAL', fase: '', recurso: '' },
-    { id: 'doc-estudiantes-cargo', codigo: '06', titulo: 'PROYECTOS DE ESTUDIANTES A CARGO', fase: '', recurso: '' },
-    { id: 'doc-evaluar-estudiantes', codigo: '07', titulo: 'EVALUAR PROYECTOS DE ESTUDIANTES', fase: '', recurso: '' }
+    { id: 'doc-por-revisar', codigo: '01', titulo: 'Por Revisar / Evaluar', fase: '', recurso: '' },
+    { id: 'doc-mis-asesorados', codigo: '02', titulo: 'Mis Asesorados', fase: '', recurso: '' },
+    { id: 'doc-historial', codigo: '03', titulo: 'Historial', fase: '', recurso: '' }
   ],
   'Decanato': [
     { id: 'paso-d1', codigo: '01', titulo: 'RD Asesor de Tesis', fase: '', recurso: '' },
@@ -139,6 +133,13 @@ export const FLUJOS_POR_ROL: Record<string, FlujoItemMenu[]> = {
   ]
 };
 
+interface ExclusiveMenuOption {
+  id: string;
+  label: string;
+  count: number | null;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
 export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   onSelectView,
@@ -147,6 +148,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectStepId
 }) => {
   const [dbVersion, setDbVersion] = useState(0);
+  const [apiCounters, setApiCounters] = useState<ContadoresTesistaResponse | null>(null);
+  const [mpTramitesLive, setMpTramitesLive] = useState<TramiteMesaPartesItem[] | null>(null);
+  const [solUsuariosLive, setSolUsuariosLive] = useState<SolicitudUsuarioApiItem[] | null>(null);
   const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('gedipi_sidebar_collapsed') === 'true';
@@ -157,8 +161,53 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   useEffect(() => {
     const unsub = dbService.subscribe(() => setDbVersion(v => v + 1));
-    return () => unsub();
+    const onProyUpdated = () => setDbVersion(v => v + 1);
+    window.addEventListener('gedipi:proyectos-updated', onProyUpdated);
+    return () => {
+      unsub();
+      window.removeEventListener('gedipi:proyectos-updated', onProyUpdated);
+    };
   }, []);
+
+  useEffect(() => {
+    if (currentUserRole !== 'Tesista') return;
+    let mounted = true;
+    proyectosApi
+      .fetchContadoresTesista()
+      .then(res => {
+        if (mounted && res?.ok) setApiCounters(res);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [currentUserRole, dbVersion]);
+
+  useEffect(() => {
+    if (currentUserRole !== 'Mesa de Partes (STD)' && currentUserRole !== 'Unidad de Investigación') return;
+    let mounted = true;
+    if (currentUserRole === 'Mesa de Partes (STD)') {
+      proyectosApi
+        .fetchMesaPartesBandeja()
+        .then(res => {
+          if (mounted && res?.ok && Array.isArray(res.tramites)) {
+            setMpTramitesLive(res.tramites);
+          }
+        })
+        .catch(() => {});
+    }
+    proyectosApi
+      .fetchSolicitudesUsuarioRol()
+      .then(res => {
+        if (mounted && res?.ok && Array.isArray(res.solicitudes)) {
+          setSolUsuariosLive(res.solicitudes);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [currentUserRole, dbVersion]);
 
   const toggleCollapse = () => {
     const next = !isCollapsed;
@@ -175,17 +224,85 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const handleStepClick = (stepId: string) => {
     startTransition(() => {
-      if (onSelectStepId) {
-        onSelectStepId(stepId);
-      }
+      onSelectStepId?.(stepId);
       if (activeView !== 'dashboard') {
         onSelectView('dashboard');
       }
     });
   };
 
+  const renderExclusiveSidebar = (
+    headerLabel: string,
+    options: ExclusiveMenuOption[],
+    activeOptionId: string,
+    ariaLabel: string
+  ) => (
+    <aside
+      className={`${
+        isCollapsed ? 'w-16' : 'w-64'
+      } bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 flex-shrink-0 flex flex-col border-r border-slate-200 dark:border-slate-800 h-[calc(100vh-72px)] select-none transition-all duration-200`}
+    >
+      <div className="px-3 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        {!isCollapsed && (
+          <span className="text-[11px] font-black uppercase tracking-wider text-[#0b5394] dark:text-sky-400 truncate">
+            {headerLabel}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={toggleCollapse}
+          className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+          title={isCollapsed ? 'Expandir menú' : 'Colapsar menú'}
+        >
+          {isCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+        </button>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto p-2.5 space-y-1.5" aria-label={ariaLabel}>
+        {options.map(opt => {
+          const isActive = activeView === 'dashboard' && activeOptionId === opt.id;
+          const Icon = opt.icon;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => handleStepClick(opt.id)}
+              title={opt.label}
+              className={`w-full flex items-center ${
+                isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
+              } py-2.5 rounded-xl text-xs font-bold transition-colors border ${
+                isActive
+                  ? 'bg-[#0b5394] text-white border-[#0b5394] shadow-2xs'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0 text-left">
+                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#0b5394] dark:text-sky-400'}`} />
+                {!isCollapsed && <span className="leading-snug truncate">{opt.label}</span>}
+              </span>
+
+              {!isCollapsed && opt.count !== null && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-black shrink-0 ${
+                    isActive
+                      ? 'bg-white text-[#0b5394]'
+                      : opt.count > 0
+                      ? 'bg-blue-100 text-[#0b5394] dark:bg-slate-800 dark:text-sky-300'
+                      : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  {opt.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+    </aside>
+  );
+
   // =========================================================================
-  // CONTADORES DINÁMICOS PARA ESTUDIANTE Y DOCENTE (MANUALES GEDIPI)
+  // 1. TESISTA
   // =========================================================================
   const studentCounts = useMemo(() => {
     const misExp = expedientes;
@@ -219,459 +336,315 @@ export const Sidebar: React.FC<SidebarProps> = ({
       : 0;
 
     return {
-      misProyectos: misExp.length,
-      presentarProyecto: presentarProyectoHabilitado,
-      presentarParcial: presentarParcialPendiente,
-      presentarFinal: presentarFinalHabilitado
+      misProyectos: apiCounters ? apiCounters.mis_proyectos : misExp.length,
+      presentarProyecto: apiCounters ? apiCounters.presentar_proyecto : presentarProyectoHabilitado,
+      presentarParcial: apiCounters ? apiCounters.presentar_informe_parcial : presentarParcialPendiente,
+      presentarFinal: apiCounters ? apiCounters.presentar_informe_final : presentarFinalHabilitado
     };
-  }, [expedientes, dbVersion]);
+  }, [expedientes, dbVersion, apiCounters]);
 
-  const docenteCounts = useMemo(() => {
-    const pDocs = dbService.getProyectosDocentes();
-    const propios = pDocs.filter(
-      p => p.docente_lider_nombre === currentUser.nombre || p.docente_lider_id === currentUser.id
+  if (currentUserRole === 'Tesista') {
+    const activeId = activeStepId && activeStepId.startsWith('est-') ? activeStepId : 'est-mis-proyectos';
+    return renderExclusiveSidebar(
+      'MENÚ ESTUDIANTE',
+      [
+        { id: 'est-mis-proyectos', label: 'Mis Proyectos', count: studentCounts.misProyectos, icon: FolderKanban },
+        { id: 'est-nuevo-proyecto', label: 'Iniciar un Nuevo Proyecto', count: null, icon: FilePlus2 },
+        { id: 'est-presentar-proyecto', label: 'Presentar Proyecto', count: studentCounts.presentarProyecto, icon: Upload },
+        { id: 'est-presentar-parcial', label: 'Presentar Informe Parcial', count: studentCounts.presentarParcial, icon: FileCheck },
+        { id: 'est-presentar-final', label: 'Presentar Informe Final', count: studentCounts.presentarFinal, icon: CheckCircle2 }
+      ],
+      activeId,
+      'Menú del Tesista'
     );
-    const proyectosLista = propios.length > 0 ? propios : pDocs;
+  }
 
-    const subirProyectoCount = proyectosLista.filter(p => p.estado === 'ACTIVO' && (p.informes_trimestrales?.length || 0) === 0).length;
-    const subirTrimestralCount = proyectosLista.filter(p => p.estado === 'ACTIVO').length;
-    const subirFinalCount = proyectosLista.filter(p => (p.informes_trimestrales?.length || 0) >= 3 && p.estado !== 'CONCLUIDO').length;
+  // =========================================================================
+  // 2. UNIDAD DE INVESTIGACIÓN (5 ACCESOS EXCLUSIVOS)
+  // =========================================================================
+  if (currentUserRole === 'Unidad de Investigación') {
+    const cuentasPorAprobar =
+      solUsuariosLive !== null
+        ? solUsuariosLive.filter(s => s.estado_flujo === 'DERIVADO_A_UI').length
+        : dbService
+            .getSolicitudesUsuario()
+            .filter(s => s.estado_flujo === 'DERIVADO_A_UI' || (!s.estado_flujo && s.estado === 'PENDIENTE')).length;
 
-    let evaluarPendientes = 0;
+    const requisitosPorRevisar = expedientes.filter(exp => {
+      if (exp.etapa_actual !== 1) return false;
+      const docsExp = dbService.getDocumentosPorExpediente(exp.id);
+      const extraDocs = docsExp.length > 0 || exp.requiere_checklist_etapa1 ? docsExp : undefined;
+      return (
+        exp.estado_std_etapa1 === 'DERIVADO_A_UI' ||
+        (!exp.informe_tecnico_data &&
+          validarPermisoYPrecondicion('E1_INFORME_TECNICO_ASESOR', 'Unidad de Investigación', exp, {
+            documentos: extraDocs
+          }).permitido)
+      );
+    }).length;
+
+    const porElevarComite = expedientes.filter(
+      exp =>
+        exp.etapa_actual === 2 &&
+        !exp.acta_comite_data &&
+        (exp.estado_eleccion_jurado === 'EN_UI' ||
+          (exp.solicitud_jurado_fut_data?.derivado_a_ui &&
+            exp.estado_eleccion_jurado !== 'EN_COMITE_INVESTIGACION' &&
+            exp.estado_eleccion_jurado !== 'EN_DECANATO_RD' &&
+            exp.estado_eleccion_jurado !== 'JURADO_DESIGNADO'))
+    ).length;
+
+    const activeUiId =
+      activeStepId && activeStepId.startsWith('ui-') ? activeStepId : 'ui-resumen';
+
+    return renderExclusiveSidebar(
+      'UNIDAD DE INVESTIGACIÓN',
+      [
+        { id: 'ui-resumen', label: 'Resumen General', count: null, icon: LayoutDashboard },
+        { id: 'ui-solicitudes-usuario', label: 'Solicitudes de Usuario', count: cuentasPorAprobar, icon: UserPlus },
+        { id: 'ui-revisar-requisitos', label: 'Revisar Requisitos', count: requisitosPorRevisar, icon: FileCheck },
+        { id: 'ui-elevar-comite', label: 'Elevar a Comité', count: porElevarComite, icon: Send },
+        { id: 'ui-todos-proyectos', label: 'Todos los Proyectos', count: expedientes.length, icon: FolderKanban }
+      ],
+      activeUiId,
+      'Menú Unidad de Investigación'
+    );
+  }
+
+  // =========================================================================
+  // 3. DECANATO (2 ACCESOS EXCLUSIVOS: Por Firmar y Resoluciones Emitidas)
+  // =========================================================================
+  if (currentUserRole === 'Decanato') {
+    const porFirmarCount = expedientes.filter(exp => {
+      const jur = dbService.getJuradoByExpedienteId(exp.id);
+      const sust = dbService.getSustentacionByExpediente(exp.id);
+      const p1 = validarPermisoYPrecondicion('E1_EMITIR_RD_ASESOR', 'Decanato', exp).permitido && !exp.resolucion_asesor_nro;
+      const p2 =
+        (exp.estado_eleccion_jurado === 'EN_DECANATO_RD' ||
+          validarPermisoYPrecondicion('E2_EMITIR_RD_JURADOS', 'Decanato', exp, { jurado: jur }).permitido) &&
+        !exp.resolucion_jurado_nro;
+      const p3 =
+        validarPermisoYPrecondicion('E3_EMITIR_RD_APROBACION_PROYECTO', 'Decanato', exp, { jurado: jur }).permitido &&
+        !exp.resolucion_aprobacion_proyecto;
+      const p4 =
+        validarPermisoYPrecondicion('E5_EMITIR_RD_SUSTENTACION', 'Decanato', exp, { sust }).permitido &&
+        !sust?.resolucion_sustentacion;
+      return p1 || p2 || p3 || p4;
+    }).length;
+
+    const emitidasCount = Object.keys(dbService.getResolucionesFirmadasDecanato()).length;
+    const activeDecId =
+      activeStepId && activeStepId.startsWith('dec-') ? activeStepId : 'dec-por-firmar';
+
+    return renderExclusiveSidebar(
+      'DECANATO',
+      [
+        { id: 'dec-por-firmar', label: 'Por Firmar', count: porFirmarCount, icon: FileBadge },
+        { id: 'dec-emitidas', label: 'Resoluciones Emitidas', count: emitidasCount, icon: CheckCircle2 }
+      ],
+      activeDecId,
+      'Menú Decanato'
+    );
+  }
+
+  // =========================================================================
+  // 4. ASESOR / COASESOR Y JURADO EVALUADOR (3 ACCESOS EXCLUSIVOS)
+  // =========================================================================
+  if (currentUserRole === 'Asesor / Coasesor' || currentUserRole === 'Jurado Evaluador') {
+    let porRevisarCount = 0;
+    let misAsignadosCount = 0;
+    let historialCount = 0;
+
     for (const exp of expedientes) {
       const infs = dbService.getInformesByExpediente(exp.id);
       const jur = dbService.getJuradoByExpedienteId(exp.id);
       const sust = dbService.getSustentacionByExpediente(exp.id);
 
       if (currentUserRole === 'Asesor / Coasesor') {
-        const needsVboProy = Boolean(exp.proyecto_url) && !exp.vbo_asesor_proyecto?.emitido;
-        const needsParcial = infs.some(i => i.archivo_url && i.conformidad_asesor === 'PENDIENTE');
-        const needsVboFinal = Boolean(exp.informe_final_url) && exp.etapa_actual === 5 && !sust?.aptitud_jurado;
-        if (needsVboProy || needsParcial || needsVboFinal) evaluarPendientes++;
-      } else if (currentUserRole === 'Jurado Evaluador') {
-        const needsDictamenProy =
-          exp.etapa_actual === 3 &&
-          jur &&
-          (jur.dictamen_presidente === 'PENDIENTE' || jur.dictamen_secretario === 'PENDIENTE' || jur.dictamen_vocal === 'PENDIENTE');
-        const needsAptitud =
-          exp.etapa_actual === 5 &&
+        if (!dbService.esAsesorDelExpediente(currentUser, exp)) continue;
+        misAsignadosCount += 1;
+
+        const vboPend =
+          validarPermisoYPrecondicion('E2_VBO_ASESOR', currentUserRole, exp).permitido &&
+          !exp.vbo_asesor_proyecto?.emitido;
+        const infPend = infs.some(i => i.archivo_url && i.conformidad_asesor === 'PENDIENTE');
+        const finPend =
+          validarPermisoYPrecondicion('E5_VBO_ASESOR_INFORME_FINAL', currentUserRole, exp, { informes: infs }).permitido &&
           Boolean(exp.informe_final_url) &&
           sust?.aptitud_jurado !== 'APTO';
-        const needsCalif =
-          exp.etapa_actual === 6 && !sust?.acta_sustentacion_data && !sust?.nota_acta;
-        if (needsDictamenProy || needsAptitud || needsCalif) evaluarPendientes++;
+
+        if (vboPend || infPend || finPend) porRevisarCount += 1;
+        if (exp.vbo_asesor_proyecto?.emitido || infs.some(i => i.conformidad_asesor === 'APROBADO')) historialCount += 1;
+      } else {
+        const miCargo = dbService.obtenerCargoJuradoUsuario(currentUser, exp, jur);
+        if (!miCargo || miCargo === 'Accesitario') continue;
+        misAsignadosCount += 1;
+
+        const votoActual =
+          miCargo === 'Presidente'
+            ? exp.dictamenes_detallados?.presidente?.sentido || jur?.dictamen_presidente || 'PENDIENTE'
+            : miCargo === 'Secretario'
+            ? exp.dictamenes_detallados?.secretario?.sentido || jur?.dictamen_secretario || 'PENDIENTE'
+            : exp.dictamenes_detallados?.vocal?.sentido || jur?.dictamen_vocal || 'PENDIENTE';
+
+        const dictPend =
+          validarPermisoYPrecondicion('E3_EMITIR_DICTAMEN_JURADO', currentUserRole, exp, { jurado: jur }).permitido &&
+          votoActual === 'PENDIENTE';
+        const aptPend =
+          validarPermisoYPrecondicion('E5_DICTAMINAR_APTITUD_JURADO', currentUserRole, exp, { sust }).permitido &&
+          Boolean(exp.informe_final_url) &&
+          sust?.aptitud_jurado !== 'APTO';
+        const sustPend =
+          validarPermisoYPrecondicion('E6_CALIFICAR_SUSTENTACION', currentUserRole, exp, { sust }).permitido &&
+          !sust?.acta_sustentacion_data &&
+          !sust?.nota_acta;
+
+        if (dictPend || aptPend || sustPend) porRevisarCount += 1;
+        if (votoActual !== 'PENDIENTE' || Boolean(sust?.nota_acta)) historialCount += 1;
       }
     }
 
-    return {
-      misProyectos: proyectosLista.length,
-      subirProyecto: subirProyectoCount,
-      subirTrimestral: subirTrimestralCount,
-      subirFinal: subirFinalCount,
-      estudiantesCargo: expedientes.length,
-      evaluarEstudiantes: evaluarPendientes
-    };
-  }, [expedientes, currentUserRole, currentUser.id, currentUser.nombre, dbVersion]);
+    const activeDocId =
+      activeStepId && activeStepId.startsWith('doc-') ? activeStepId : 'doc-por-revisar';
 
+    return renderExclusiveSidebar(
+      currentUserRole === 'Jurado Evaluador' ? 'JURADO EVALUADOR' : 'ASESOR DE TESIS',
+      [
+        { id: 'doc-por-revisar', label: 'Por Revisar / Evaluar', count: porRevisarCount, icon: ClipboardCheck },
+        { id: 'doc-mis-asesorados', label: 'Mis Asesorados', count: misAsignadosCount, icon: Users },
+        { id: 'doc-historial', label: 'Historial', count: historialCount, icon: Clock }
+      ],
+      activeDocId,
+      'Menú Docente'
+    );
+  }
+
+  // =========================================================================
+  // 5. BIBLIOTECA CENTRAL (2 ACCESOS EXCLUSIVOS)
+  // =========================================================================
+  if (currentUserRole === 'Biblioteca Central') {
+    const sustentaciones = dbService.getSustentaciones();
+    const porValidar = expedientes.filter(exp => {
+      const sust = sustentaciones.find(s => s.expediente_id === exp.id);
+      const yaPublicada = Boolean(sust?.constancia_repositorio_url || exp.constancia_repositorio_data);
+      return !yaPublicada && (exp.etapa_actual >= 6 || Boolean(exp.informe_final_url));
+    }).length;
+
+    const publicadas = expedientes.filter(exp => {
+      const sust = sustentaciones.find(s => s.expediente_id === exp.id);
+      return Boolean(sust?.constancia_repositorio_url || exp.constancia_repositorio_data);
+    }).length;
+
+    const activeBibId =
+      activeStepId && activeStepId.startsWith('bib-') ? activeStepId : 'bib-por-validar';
+
+    return renderExclusiveSidebar(
+      'BIBLIOTECA CENTRAL',
+      [
+        { id: 'bib-por-validar', label: 'Por Validar para Repositorio', count: porValidar, icon: BookOpen },
+        { id: 'bib-publicadas', label: 'Tesis Publicadas', count: publicadas, icon: CheckCircle2 }
+      ],
+      activeBibId,
+      'Menú Biblioteca Central'
+    );
+  }
+
+  // =========================================================================
+  // 6. MESA DE PARTES (STD) (3 ACCESOS EXCLUSIVOS)
+  // =========================================================================
+  if (currentUserRole === 'Mesa de Partes (STD)') {
+    const mpSource = mpTramitesLive ?? dbService.getTramitesMesaPartes();
+    const solMpList = solUsuariosLive ?? [];
+    const solIngresos = solMpList.filter(s => s.estado_flujo === 'EN_MESA_PARTES').length;
+    const solDerivados = solMpList.filter(
+      s => s.estado_flujo === 'DERIVADO_A_UI' || s.estado_flujo === 'APROBADO' || s.estado_flujo === 'RECHAZADO'
+    ).length;
+    const solObservados = solMpList.filter(s => s.estado_flujo === 'OBSERVADO_STD').length;
+
+    const ingresosCount =
+      mpSource.filter(
+        t => t.estado_std === 'INGRESADO' || t.estado_std === 'SUBSANADO' || t.estado_std === 'EN_REVISION_STD'
+      ).length + solIngresos;
+    const derivadosCount = mpSource.filter(t => t.estado_std === 'DERIVADO_A_UI').length + solDerivados;
+    const observadosCount = mpSource.filter(t => t.estado_std === 'OBSERVADO').length + solObservados;
+
+    const activeMpId =
+      activeStepId && activeStepId.startsWith('mp-') ? activeStepId : 'mp-ingresos';
+
+    return renderExclusiveSidebar(
+      'MESA DE PARTES',
+      [
+        { id: 'mp-ingresos', label: 'Bandeja de Ingresos', count: ingresosCount, icon: Inbox },
+        { id: 'mp-derivados', label: 'Derivados a UI', count: derivadosCount, icon: Send },
+        { id: 'mp-observados', label: 'Observados', count: observadosCount, icon: AlertTriangle }
+      ],
+      activeMpId,
+      'Accesos de Mesa de Partes'
+    );
+  }
+
+  // =========================================================================
+  // 7. COMITÉ DE INVESTIGACIÓN (3 ACCESOS EXCLUSIVOS)
+  // =========================================================================
+  if (currentUserRole === 'Comité de Investigación') {
+    const porAsignarCount = expedientes.filter(
+      e =>
+        e.estado_eleccion_jurado === 'EN_COMITE_INVESTIGACION' ||
+        (e.etapa_actual === 2 &&
+          !e.acta_comite_data &&
+          !e.resolucion_jurado_nro &&
+          validarPermisoYPrecondicion('E2_PROPONER_TERNA_COMITE', 'Comité de Investigación', e).permitido)
+    ).length;
+
+    const enviadosDecanatoCount = expedientes.filter(
+      e =>
+        e.estado_eleccion_jurado === 'EN_DECANATO_RD' ||
+        (Boolean(e.acta_comite_data) && !e.resolucion_jurado_nro && e.estado_eleccion_jurado !== 'JURADO_DESIGNADO')
+    ).length;
+
+    const historialComiteCount = expedientes.filter(
+      e => e.estado_eleccion_jurado === 'JURADO_DESIGNADO' || Boolean(e.resolucion_jurado_nro)
+    ).length;
+
+    const activeComId =
+      activeStepId && activeStepId.startsWith('com-') ? activeStepId : 'com-por-asignar';
+
+    return renderExclusiveSidebar(
+      'COMITÉ DE INVESTIGACIÓN',
+      [
+        { id: 'com-por-asignar', label: 'Por Asignar Jurado', count: porAsignarCount, icon: Users },
+        { id: 'com-enviados-decanato', label: 'Enviados a Decanato', count: enviadosDecanatoCount, icon: Send },
+        { id: 'com-historial', label: 'Historial', count: historialComiteCount, icon: Clock }
+      ],
+      activeComId,
+      'Accesos del Comité de Investigación'
+    );
+  }
+
+  // =========================================================================
+  // 8. ROLES ADMINISTRATIVOS FINFO (OPP, DGA, ABASTECIMIENTO, TESORERÍA)
+  // =========================================================================
   const ferias = dbService.getFeriasFinfo();
-  const pendientesAdminCount = useMemo(
-    () =>
-      buildAdminPendientesRows({
-        currentUser,
-        expedientes,
-        ferias
-      }).length,
-    [currentUser, expedientes, ferias, dbVersion]
-  );
+  const finfoPorAtender = ferias.filter(f => {
+    if (currentUserRole === 'OPP') return validarPermisoFinfo('FINFO_EVALUAR_OPP', 'OPP', f).permitido && f.presupuesto_ceplan_opp?.estado !== 'APROBADO';
+    if (currentUserRole === 'DGA') return Boolean(f.resolucion_decanato) && f.requerimiento_tdr_poi?.estado !== 'VALIDADO_DGA';
+    if (currentUserRole === 'Oficina de Abastecimiento') return validarPermisoFinfo('FINFO_ORDEN_SERVICIO', 'Oficina de Abastecimiento', f).permitido && f.orden_compra_servicio?.estado !== 'EMITIDA';
+    if (currentUserRole === 'Contabilidad / Tesorería') return validarPermisoFinfo('FINFO_SIAF_PAGO', 'Contabilidad / Tesorería', f).permitido && f.estado_pago_siaf !== 'PAGADO';
+    return f.estado_pago_siaf !== 'PAGADO';
+  }).length;
 
-  // =========================================================================
-  // 1. SIDEBAR BLANCO MANUAL GEDIPI PARA ESTUDIANTE (5 OPCIONES EXACTAS)
-  // =========================================================================
-  if (currentUserRole === 'Tesista') {
-    const activeId = activeStepId && activeStepId.startsWith('est-') ? activeStepId : 'est-mis-proyectos';
-    const studentOptions = [
-      { id: 'est-mis-proyectos', label: 'MIS PROYECTOS', count: studentCounts.misProyectos, icon: FolderKanban },
-      { id: 'est-nuevo-proyecto', label: 'INICIAR UN NUEVO PROYECTO', count: null as number | null, icon: FilePlus2 },
-      { id: 'est-presentar-proyecto', label: 'PRESENTAR PROYECTO', count: studentCounts.presentarProyecto, icon: Upload },
-      { id: 'est-presentar-parcial', label: 'PRESENTAR INFORME PARCIAL', count: studentCounts.presentarParcial, icon: FileCheck },
-      { id: 'est-presentar-final', label: 'PRESENTAR INFORME FINAL', count: studentCounts.presentarFinal, icon: CheckCircle2 }
-    ];
+  const finfoCompletados = ferias.length - finfoPorAtender;
+  const activeFinfoId =
+    activeStepId && activeStepId.startsWith('finfo-') ? activeStepId : 'finfo-por-atender';
 
-    return (
-      <aside
-        className={`${
-          isCollapsed ? 'w-16' : 'w-64'
-        } bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 flex-shrink-0 flex flex-col border-r border-slate-200 dark:border-slate-800 h-[calc(100vh-72px)] select-none transition-all duration-200`}
-      >
-        <div className="px-3 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          {!isCollapsed && (
-            <span className="text-[11px] font-black uppercase tracking-wider text-[#0b5394] dark:text-sky-400">
-              MENÚ ESTUDIANTE
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={toggleCollapse}
-            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
-            title={isCollapsed ? 'Expandir menú' : 'Colapsar menú'}
-          >
-            {isCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-          </button>
-        </div>
-
-        <nav className="flex-1 overflow-y-auto p-2.5 space-y-1.5" aria-label="Opciones del Estudiante GEDIPI">
-          {studentOptions.map(opt => {
-            const isActive = activeView === 'dashboard' && activeId === opt.id;
-            const Icon = opt.icon;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => handleStepClick(opt.id)}
-                title={opt.label}
-                className={`w-full flex items-center ${
-                  isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-                } py-2.5 rounded-md text-xs font-bold transition-colors border ${
-                  isActive
-                    ? 'bg-[#0b5394] text-white border-[#0b5394] shadow-sm'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:bg-blue-50 dark:hover:bg-slate-800'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0 text-left">
-                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#0b5394] dark:text-sky-400'}`} />
-                  {!isCollapsed && <span className="leading-snug">{opt.label}</span>}
-                </span>
-
-                {!isCollapsed && opt.count !== null && (
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-black shrink-0 ${
-                      isActive
-                        ? 'bg-white text-[#0b5394]'
-                        : 'bg-[#0b5ed7] text-white'
-                    }`}
-                  >
-                    {opt.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-      </aside>
-    );
-  }
-
-  // =========================================================================
-  // 2. SIDEBAR BLANCO MANUAL GEDIPI PARA DOCENTE / ASESOR / JURADO (7 OPCIONES)
-  // =========================================================================
-  if (currentUserRole === 'Asesor / Coasesor' || currentUserRole === 'Jurado Evaluador') {
-    const defaultDocId = 'doc-evaluar-estudiantes';
-    const activeId = activeStepId && activeStepId.startsWith('doc-') ? activeStepId : defaultDocId;
-    const docenteOptions = [
-      { id: 'doc-mis-proyectos', label: 'MIS PROYECTOS', count: docenteCounts.misProyectos, icon: FolderKanban },
-      { id: 'doc-nuevo-proyecto', label: 'INICIAR UN NUEVO PROYECTO', count: null as number | null, icon: FilePlus2 },
-      { id: 'doc-subir-proyecto', label: 'SUBIR ARCHIVO DE PROYECTO', count: docenteCounts.subirProyecto, icon: Upload },
-      { id: 'doc-subir-trimestral', label: 'SUBIR INFORME TRIMESTRAL', count: docenteCounts.subirTrimestral, icon: FileCheck },
-      { id: 'doc-subir-final', label: 'SUBIR INFORME FINAL', count: docenteCounts.subirFinal, icon: CheckCircle2 },
-      { id: 'doc-estudiantes-cargo', label: 'PROYECTOS DE ESTUDIANTES A CARGO', count: docenteCounts.estudiantesCargo, icon: Users },
-      { id: 'doc-evaluar-estudiantes', label: 'EVALUAR PROYECTOS DE ESTUDIANTES', count: docenteCounts.evaluarEstudiantes, icon: ClipboardCheck }
-    ];
-
-    return (
-      <aside
-        className={`${
-          isCollapsed ? 'w-16' : 'w-64'
-        } bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 flex-shrink-0 flex flex-col border-r border-slate-200 dark:border-slate-800 h-[calc(100vh-72px)] select-none transition-all duration-200`}
-      >
-        <div className="px-3 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          {!isCollapsed && (
-            <span className="text-[11px] font-black uppercase tracking-wider text-[#0b5394] dark:text-sky-400">
-              MENÚ {currentUserRole === 'Jurado Evaluador' ? 'JURADO' : 'DOCENTE / ASESOR'}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={toggleCollapse}
-            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
-            title={isCollapsed ? 'Expandir menú' : 'Colapsar menú'}
-          >
-            {isCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-          </button>
-        </div>
-
-        <nav className="flex-1 overflow-y-auto p-2.5 space-y-1.5" aria-label="Opciones del Docente GEDIPI">
-          {docenteOptions.map(opt => {
-            const isActive = activeView === 'dashboard' && activeId === opt.id;
-            const Icon = opt.icon;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => handleStepClick(opt.id)}
-                title={opt.label}
-                className={`w-full flex items-center ${
-                  isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-                } py-2.5 rounded-md text-xs font-bold transition-colors border ${
-                  isActive
-                    ? 'bg-[#0b5394] text-white border-[#0b5394] shadow-sm'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:bg-blue-50 dark:hover:bg-slate-800'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0 text-left">
-                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#0b5394] dark:text-sky-400'}`} />
-                  {!isCollapsed && <span className="leading-snug">{opt.label}</span>}
-                </span>
-
-                {!isCollapsed && opt.count !== null && (
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-black shrink-0 ${
-                      isActive ? 'bg-white text-[#0b5394]' : 'bg-[#0b5ed7] text-white'
-                    }`}
-                  >
-                    {opt.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-      </aside>
-    );
-  }
-
-  // =========================================================================
-  // 3. SIDEBAR PARA ROLES ADMINISTRATIVOS Y LOGÍSTICA FINFO
-  // =========================================================================
-  const itemsFlujo = FLUJOS_POR_ROL[currentUserRole] || FLUJOS_POR_ROL['Unidad de Investigación'];
-  const notifs = dbService.getNotificaciones();
-  const unreadStdCount = notifs.filter(n => !n.leido && matchesRol(n.destino_rol, currentUserRole)).length;
-  const proyectosDocentesActivos = dbService.getProyectosDocentes().filter(p => p.estado !== 'CONCLUIDO').length;
-  const tramitesEspecialesPendientes = dbService.getTramitesEspeciales().filter(t => t.estado !== 'APROBADO').length;
-  const excedenciasPendientes = dbService
-    .getRegistrosGobernanzaSimilitud()
-    .filter(g => g.tipo_registro === 'EXCEDENCIA_ETICA' && g.dictamen_comite_etica === 'PENDIENTE').length;
-
-  const isResumenActive = activeView === 'dashboard' && (!activeStepId || activeStepId === 'resumen');
-
-  const getStepStatus = (item: FlujoItemMenu, index: number): 'COMPLETADO' | 'ACTUAL' | 'BLOQUEADO' => {
-    if (currentUserRole === 'Decanato') {
-      const decanatoFirmas = dbService.getResolucionesFirmadasDecanato();
-      const d2Firmado = !!decanatoFirmas['paso-d2'];
-      const d3Firmado = !!decanatoFirmas['paso-d3'];
-      const d4Firmado = !!decanatoFirmas['paso-d4'];
-      const d5Firmado = !!decanatoFirmas['paso-d5'];
-
-      if (item.id === 'paso-d1') return 'COMPLETADO';
-      if (item.id === 'paso-d2') return d2Firmado ? 'COMPLETADO' : 'ACTUAL';
-      if (item.id === 'paso-d3') return d3Firmado ? 'COMPLETADO' : 'ACTUAL';
-      if (item.id === 'paso-d4') return d4Firmado ? 'COMPLETADO' : d3Firmado ? 'ACTUAL' : 'BLOQUEADO';
-      if (item.id === 'paso-d5') return d5Firmado ? 'COMPLETADO' : 'ACTUAL';
-    }
-    if (index === 0) return 'ACTUAL';
-    return index <= 2 ? 'ACTUAL' : 'BLOQUEADO';
-  };
-
-  return (
-    <aside
-      className={`${
-        isCollapsed ? 'w-20' : 'w-72'
-      } bg-[#0B2545] dark:bg-slate-950 text-white flex-shrink-0 flex flex-col border-r border-slate-700/50 dark:border-slate-800 h-[calc(100vh-72px)] select-none transition-all duration-300 ease-in-out`}
-    >
-      <div className="p-3 border-b border-white/10 flex items-center gap-2">
-        <button
-          onClick={() =>
-            startTransition(() => {
-              onSelectStepId?.('resumen');
-              onSelectView('dashboard');
-            })
-          }
-          title="Bandeja de Trámites Pendientes"
-          className={`flex-1 flex items-center ${
-            isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-          } py-2.5 rounded-xl font-bold transition-all text-xs ${
-            isResumenActive
-              ? 'bg-[#F59E0B] text-slate-950 shadow-md font-extrabold ring-2 ring-[#F59E0B]/50'
-              : 'text-slate-200 hover:bg-white/10 border border-white/10'
-          }`}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <LayoutDashboard className={`w-4 h-4 flex-shrink-0 ${isResumenActive ? 'text-slate-950' : 'text-[#F59E0B]'}`} />
-            {!isCollapsed && <span className="truncate">Trámites Pendientes</span>}
-          </span>
-          {!isCollapsed && (
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-black flex-shrink-0 ${
-                isResumenActive
-                  ? 'bg-slate-950 text-amber-300'
-                  : pendientesAdminCount > 0
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-white/10 text-slate-300'
-              }`}
-              title="Trámites pendientes de su área"
-            >
-              {pendientesAdminCount}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={toggleCollapse}
-          className="p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white transition-colors flex-shrink-0"
-          title={isCollapsed ? 'Expandir barra lateral' : 'Colapsar'}
-        >
-          {isCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-        </button>
-      </div>
-
-      <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5 custom-scrollbar text-xs">
-        {itemsFlujo.map((item, idx) => {
-          const status = getStepStatus(item, idx);
-          const isSelected = activeView === 'dashboard' && activeStepId === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => handleStepClick(item.id)}
-              title={`${item.codigo} — ${item.titulo}`}
-              className={`w-full text-left ${
-                isCollapsed ? 'px-2 justify-center' : 'px-3 justify-between'
-              } py-2.5 rounded-xl transition-all flex items-center gap-2 border ${
-                isSelected
-                  ? 'border-[#F59E0B] bg-[#1E3A8A] text-white font-extrabold shadow-md ring-1 ring-[#F59E0B]/60'
-                  : 'bg-white/5 hover:bg-white/15 text-slate-200 border-white/5 hover:border-[#F59E0B]/40'
-              }`}
-            >
-              <div className={`flex items-center gap-2.5 min-w-0 ${isCollapsed ? '' : 'flex-1'}`}>
-                <span
-                  className={`font-mono font-bold text-[11px] px-1.5 py-0.5 rounded flex-shrink-0 ${
-                    isSelected ? 'bg-[#F59E0B] text-slate-950 font-black' : 'text-[#F59E0B] bg-black/35'
-                  }`}
-                >
-                  {item.codigo}
-                </span>
-                {!isCollapsed && (
-                  <span className={`text-xs truncate leading-normal ${isSelected ? 'text-white font-bold' : 'text-slate-200 font-medium'}`}>
-                    {item.titulo}
-                  </span>
-                )}
-              </div>
-              {!isCollapsed && (
-                <div className="flex-shrink-0 ml-1">
-                  {status === 'COMPLETADO' && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
-                  {status === 'ACTUAL' && (
-                    <span className="relative flex h-2.5 w-2.5">
-                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#F59E0B]" />
-                    </span>
-                  )}
-                  {status === 'BLOQUEADO' && <Lock className="w-3.5 h-3.5 text-slate-500" />}
-                </div>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="p-2.5 border-t border-white/10 space-y-1.5">
-        <button
-          onClick={() => startTransition(() => onSelectView('std-bandeja'))}
-          className={`w-full text-left ${
-            isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-          } py-2 rounded-xl text-slate-300 hover:bg-white/10 flex items-center text-xs transition-colors ${
-            activeView === 'std-bandeja' ? 'bg-white/20 text-white font-bold ring-1 ring-[#F59E0B]' : ''
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <Inbox className="w-4 h-4 text-[#F59E0B] flex-shrink-0" />
-            {!isCollapsed && <span className="truncate">Bandeja Trámite STD</span>}
-          </div>
-          {!isCollapsed && (
-            <span className={`text-[10px] px-2 py-0.5 rounded-full font-black ${unreadStdCount > 0 ? 'bg-rose-500 text-white' : 'bg-[#F59E0B]/20 text-[#F59E0B]'}`}>
-              {unreadStdCount > 0 ? `${unreadStdCount} nuevo` : 'Al día'}
-            </span>
-          )}
-        </button>
-
-        {(currentUserRole === 'Comité de Investigación' || currentUserRole === 'Unidad de Investigación') && (
-          <button
-            onClick={() => startTransition(() => onSelectView('investigacion-docente'))}
-            className={`w-full text-left ${
-              isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-            } py-2 rounded-xl text-slate-300 hover:bg-white/10 flex items-center text-xs transition-colors ${
-              activeView === 'investigacion-docente' ? 'bg-white/20 text-white font-bold ring-1 ring-[#F59E0B]' : ''
-            }`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <FlaskConical className="w-4 h-4 text-sky-400 flex-shrink-0" />
-              {!isCollapsed && <span className="truncate">Proyectos Docentes</span>}
-            </div>
-            {!isCollapsed && (
-              <span className="text-[10px] bg-sky-500/20 text-sky-300 px-2 py-0.5 rounded-full font-black">
-                {proyectosDocentesActivos}
-              </span>
-            )}
-          </button>
-        )}
-
-        {(currentUserRole === 'Mesa de Partes (STD)' ||
-          currentUserRole === 'Unidad de Investigación' ||
-          currentUserRole === 'Decanato') && (
-          <button
-            onClick={() => startTransition(() => onSelectView('tramites-especiales'))}
-            className={`w-full text-left ${
-              isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-            } py-2 rounded-xl text-slate-300 hover:bg-white/10 flex items-center text-xs transition-colors ${
-              activeView === 'tramites-especiales' ? 'bg-white/20 text-white font-bold ring-1 ring-[#F59E0B]' : ''
-            }`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <FileBadge className="w-4 h-4 text-amber-300 flex-shrink-0" />
-              {!isCollapsed && <span className="truncate">Trámites Especiales</span>}
-            </div>
-            {!isCollapsed && tramitesEspecialesPendientes > 0 && (
-              <span className="text-[10px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full font-black">
-                {tramitesEspecialesPendientes}
-              </span>
-            )}
-          </button>
-        )}
-
-        {(currentUserRole === 'Unidad de Investigación' || currentUserRole === 'Decanato') && (
-          <>
-            <button
-              onClick={() => startTransition(() => onSelectView('reportes'))}
-              className={`w-full text-left ${
-                isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-              } py-2 rounded-xl text-slate-300 hover:bg-white/10 flex items-center text-xs transition-colors ${
-                activeView === 'reportes' ? 'bg-white/20 text-white font-bold ring-1 ring-[#F59E0B]' : ''
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <BarChart3 className="w-4 h-4 text-[#F59E0B] flex-shrink-0" />
-                {!isCollapsed && <span className="truncate">Reportes SUNEDU/VRI</span>}
-              </div>
-            </button>
-
-            <button
-              onClick={() => startTransition(() => onSelectView('auditoria'))}
-              className={`w-full text-left ${
-                isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-              } py-2 rounded-xl text-slate-300 hover:bg-white/10 flex items-center text-xs transition-colors ${
-                activeView === 'auditoria' ? 'bg-white/20 text-white font-bold ring-1 ring-[#F59E0B]' : ''
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <ShieldCheck className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                {!isCollapsed && <span className="truncate">Matriz Auditoría</span>}
-              </div>
-              {!isCollapsed && (
-                <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-bold">
-                  {excedenciasPendientes > 0 ? `${excedenciasPendientes} Ética` : 'OTI'}
-                </span>
-              )}
-            </button>
-          </>
-        )}
-      </div>
-    </aside>
+  return renderExclusiveSidebar(
+    currentUserRole.toUpperCase(),
+    [
+      { id: 'finfo-por-atender', label: 'Por Atender', count: finfoPorAtender, icon: Inbox },
+      { id: 'finfo-eventos', label: 'Solicitudes de Eventos', count: ferias.length, icon: BarChart3 },
+      { id: 'finfo-historial', label: 'Aprobados', count: finfoCompletados, icon: CheckCircle2 }
+    ],
+    activeFinfoId,
+    'Menú Administrativo FINFO'
   );
 };

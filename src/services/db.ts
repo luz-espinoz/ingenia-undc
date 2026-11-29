@@ -38,7 +38,10 @@ import {
   TramiteEspecialUNDC,
   ExcedenciaSimilitudRegistro,
   ModalidadTitulacionUNDC,
-  NivelAcademicoUNDC
+  NivelAcademicoUNDC,
+  DocumentoExpediente,
+  TipoDocumentoRequisitoEtapa1,
+  EstadoVerificacionDocumento
 } from '../types';
 import {
   INITIAL_USERS,
@@ -52,7 +55,7 @@ import {
   TESIS_REPOSITORIO_UNDC,
   TesisRepositorioReferencia
 } from '../data/initialData';
-import { CATALOGO_DOCENTES_UNDC } from '../data/docentesCatalog';
+import { CATALOGO_DOCENTES_UNDC, DocenteInvestigador } from '../data/docentesCatalog';
 import {
   CATALOGO_MODALIDADES_RCU068,
   INITIAL_RADAR_PERTINENCIA,
@@ -61,6 +64,7 @@ import {
   INITIAL_EXCEDENCIAS_SIMILITUD
 } from '../data/undcCatalogos';
 import { calcularSimilitudPropuesta } from '../utils/similitud';
+import { buildMinimalInstitutionalPdfDataUrl } from '../utils/pdfViewer';
 
 const STORAGE_KEYS = {
   USERS: 'gedipi_undc_users_v1',
@@ -77,6 +81,9 @@ const STORAGE_KEYS = {
   PROYECTOS_DOCENTES: 'gedipi_undc_proyectos_docentes_v1',
   TRAMITES_ESPECIALES: 'gedipi_undc_tramites_especiales_v1',
   GOBERNANZA_SIMILITUD: 'gedipi_undc_gobernanza_similitud_v1',
+  DOCENTES: 'gedipi_undc_docentes_v1',
+  DOCUMENTOS_EXPEDIENTE: 'gedipi_undc_documentos_expediente_v1',
+  TRAMITES_MESA_PARTES: 'gedipi_undc_tramites_mesa_partes_v1',
   SYNC_OUTBOX: 'gedipi_sync_outbox'
 };
 
@@ -91,7 +98,24 @@ export interface SyncOutboxItem {
   attempts: number;
 }
 
-const BACKEND_API_URL = 'http://localhost:4000/api';
+export function resolveBackendApiUrl(): string {
+  const customOverride = (globalThis as any).__GEDIPI_API_URL__;
+  if (typeof customOverride === 'string' && customOverride.trim()) {
+    return customOverride.trim().replace(/\/+$/, '');
+  }
+  if (typeof window !== 'undefined' && window.location) {
+    const { hostname, port } = window.location;
+    if (
+      (hostname === 'localhost' || hostname === '127.0.0.1') &&
+      (port === '3000' || port === '5173' || port === '4173' || port === '4000')
+    ) {
+      return '/api';
+    }
+  }
+  return 'http://localhost:4000/api';
+}
+
+const BACKEND_API_URL = resolveBackendApiUrl();
 
 export interface ResolucionFirmadaRegistro {
   stepId: string; // 'paso-d1' | 'paso-d2' | 'paso-d3' | 'paso-d4' | 'paso-d5'
@@ -115,6 +139,15 @@ export interface ResolucionFirmadaRegistro {
   codigoStd: string;
   expedienteId?: string;
   feriaId?: string;
+  id?: string;
+  archivoPdfUrl?: string;
+  archivoPdfNombre?: string;
+  hashPdfSha256?: string;
+  recepcionadoUi?: boolean;
+  fechaRecepcionUi?: string;
+  usuarioReceptorUi?: string;
+  proveidoRecepcionUi?: string;
+  codigoCargoStd?: string;
 }
 
 export const matchesRol = (targetRol?: string, userRol?: string): boolean => {
@@ -140,11 +173,14 @@ export type AccionFlujoGEDIPI =
   | 'E1_DERIVAR_STD'
   | 'E1_INFORME_TECNICO_ASESOR'
   | 'E1_EMITIR_RD_ASESOR'
+  | 'E1_DERIVAR_RD_UI'
+  | 'E1_RECEPCIONAR_RD_UI'
   | 'E1_NOTIFICAR_PASE_ETAPA2'
   | 'E2_SUBIR_PROYECTO'
   | 'E2_VBO_ASESOR'
   | 'E2_VALIDAR_SIMILITUD_UI'
   | 'E2_SOLICITAR_JURADO_STD'
+  | 'E2_RECEPCIONAR_DERIVAR_FUT_MP'
   | 'E2_DERIVAR_COMITE'
   | 'E2_PROPONER_TERNA_COMITE'
   | 'E2_EMITIR_RD_JURADOS'
@@ -214,8 +250,100 @@ const normalizePersonName = (val?: string) =>
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/^(dr\.|dra\.|mg\.|ing\.|lic\.)\s*/i, '')
+    .replace(/^(dr\.|dra\.|mg\.|msc\.|ing\.|lic\.|bach\.|cpc\.)\s*/i, '')
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
+
+export interface RequisitoEtapa1Definicion {
+  tipo: TipoDocumentoRequisitoEtapa1;
+  titulo: string;
+  descripcion: string;
+  obligatorioBase: boolean;
+  soloAsesorExterno?: boolean;
+}
+
+export const REQUISITOS_OBLIGATORIOS_ETAPA1: RequisitoEtapa1Definicion[] = [
+  {
+    tipo: 'FUT_DESIGNACION_ASESOR',
+    titulo: '1. F.U.T. firmado',
+    descripcion: 'Formulario Único de Trámite firmado solicitando designación de asesor y coasesor.',
+    obligatorioBase: true
+  },
+  {
+    tipo: 'FORMATO_01_FIRMADO',
+    titulo: '2. Formato 01 firmado por Asesor y Tesista',
+    descripcion: 'Formato 01 firmado por el Asesor, Coasesor (si aplica) y Tesista(s).',
+    obligatorioBase: true
+  },
+  {
+    tipo: 'BACHILLER_O_HISTORIAL',
+    titulo: '3. Bachiller o Historial Académico',
+    descripcion: 'Copia en PDF del Grado de Bachiller o Historial Académico vigente.',
+    obligatorioBase: true
+  },
+  {
+    tipo: 'DJ_ASESOR_EXTERNO',
+    titulo: 'Declaración Jurada de Asesor Externo (Art. 7)',
+    descripcion: 'Requerido únicamente cuando el asesor propuesto pertenece a otra institución.',
+    obligatorioBase: false,
+    soloAsesorExterno: true
+  }
+];
+
+export function verificarChecklistEtapa1(
+  documentos: DocumentoExpediente[] | undefined,
+  esAsesorExterno?: boolean
+): {
+  completoYVerificado: boolean;
+  todosPresentados: boolean;
+  faltantes: string[];
+  observados: string[];
+  pendientesVerificacion: string[];
+  motivo?: string;
+} {
+  const docs = documentos || [];
+  const aplicables = REQUISITOS_OBLIGATORIOS_ETAPA1.filter(
+    r => r.obligatorioBase || (r.soloAsesorExterno && esAsesorExterno)
+  );
+  const faltantes: string[] = [];
+  const observados: string[] = [];
+  const pendientesVerificacion: string[] = [];
+
+  for (const req of aplicables) {
+    const found = docs.find(d => d.tipo_documento === req.tipo);
+    if (
+      !found ||
+      !found.archivo_url ||
+      found.estado_verificacion === 'PENDIENTE_CARGA' ||
+      found.estado_verificacion === 'PENDIENTE'
+    ) {
+      faltantes.push(req.tipo);
+    } else if (found.estado_verificacion === 'OBSERVADO') {
+      observados.push(req.tipo);
+    } else if (found.estado_verificacion !== 'VERIFICADO') {
+      pendientesVerificacion.push(req.tipo);
+    }
+  }
+
+  let motivo: string | undefined;
+  if (faltantes.length > 0) {
+    motivo = `Faltan adjuntar documentos obligatorios en PDF: ${faltantes.join(', ')}.`;
+  } else if (observados.length > 0) {
+    motivo = `Existen requisitos OBSERVADOS que el tesista debe subsanar en Mesa de Partes Virtual: ${observados.join(', ')}.`;
+  } else if (pendientesVerificacion.length > 0) {
+    motivo = `La Unidad de Investigación debe verificar la conformidad de los ${aplicables.length} documentos PDF obligatorios (${pendientesVerificacion.join(', ')}).`;
+  }
+
+  return {
+    completoYVerificado: faltantes.length === 0 && observados.length === 0 && pendientesVerificacion.length === 0,
+    todosPresentados: faltantes.length === 0 && observados.length === 0,
+    faltantes,
+    observados,
+    pendientesVerificacion,
+    motivo
+  };
+}
 
 export const getUmbralSimilitudPorModalidad = (modalidad?: string): number => {
   if (!modalidad) return 20;
@@ -250,6 +378,8 @@ export function validarPermisoYPrecondicion(
     jurado?: JuradosAsignados;
     informes?: InformeParcial[];
     sust?: SustentacionesYCierre;
+    documentos?: DocumentoExpediente[];
+    catalogoDocentes?: DocenteInvestigador[];
     numeroInforme?: 1 | 2 | 3;
     actaData?: ActaComiteData;
     dependenciaId?: SelloDependenciaAnexo9['dependencia_id'];
@@ -266,6 +396,7 @@ export function validarPermisoYPrecondicion(
   const rdJurado = exp.resolucion_jurado_nro || exp.resolucion_jurados_data?.numero_resolucion || extra?.jurado?.resolucion_jurado;
   const rdProyecto = exp.resolucion_aprobacion_proyecto || exp.resolucion_aprobacion_proyecto_data?.numero_resolucion;
   const rdSust = exp.resolucion_sustentacion_nro || exp.resolucion_sustentacion_data?.numero_resolucion || extra?.sust?.resolucion_sustentacion;
+  const docsChecklist = extra?.documentos ?? exp.documentos_requisitos;
 
   switch (accion) {
     // --- ETAPA 1 ---
@@ -286,15 +417,31 @@ export function validarPermisoYPrecondicion(
     case 'E1_DERIVAR_STD': {
       const allowed: RolUsuario[] = ['Mesa de Partes (STD)', 'Unidad de Investigación'];
       if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'derivar el expediente en Mesa de Partes (STD)');
-      const s1 = exp.subactividad_etapa1;
-      const submitted =
-        s1 === 'INGRESADO_STD' ||
-        s1 === 'PENDIENTE_DERIVACION_STD' ||
-        s1 === 'DERIVADO_UNIDAD' ||
-        s1 === 'EN_EVALUACION_ASESOR_UI' ||
-        Boolean(exp.fut_url || exp.formato_a1_data || exp.formato_a1_url);
-      if (!submitted) {
-        return denyLock('El Tesista debe registrar el Formato A1 y enviarlo a Mesa de Partes (STD) antes de derivarlo.', 'Tesista');
+      if (exp.requiere_checklist_etapa1) {
+        const realStd = String(exp.codigo_tramite_std_externo || exp.codigo_std || '').trim();
+        if (!realStd) {
+          return denyLock('El Tesista debe ingresar primero el N° de Trámite STD real emitido por Mesa de Partes Virtual.', 'Tesista');
+        }
+        if (exp.estado_std_etapa1 && !['INGRESADO_STD', 'DERIVADO_A_UI', 'VERIFICADO_UI'].includes(exp.estado_std_etapa1)) {
+          return denyLock(`El trámite debe estar en estado INGRESADO_STD para derivarse (estado actual: ${exp.estado_std_etapa1}).`, 'Tesista');
+        }
+      } else {
+        const s1 = exp.subactividad_etapa1;
+        const submitted =
+          s1 === 'INGRESADO_STD' ||
+          s1 === 'PENDIENTE_DERIVACION_STD' ||
+          s1 === 'DERIVADO_UNIDAD' ||
+          s1 === 'EN_EVALUACION_ASESOR_UI' ||
+          Boolean(exp.fut_url || exp.formato_a1_data || exp.formato_a1_url || exp.formato_f1_url);
+        if (!submitted) {
+          return denyLock('El Tesista debe enviar primero el trámite a Mesa de Partes (STD) antes de derivarlo.', 'Tesista');
+        }
+      }
+      if (Array.isArray(docsChecklist) || exp.requiere_checklist_etapa1) {
+        const chk = verificarChecklistEtapa1(docsChecklist || [], exp.es_asesor_externo);
+        if (!chk.todosPresentados) {
+          return denyLock(chk.motivo || 'Faltan cargar los 4 PDFs obligatorios en Etapa 1.', 'Tesista');
+        }
       }
       return { permitido: true };
     }
@@ -302,15 +449,22 @@ export function validarPermisoYPrecondicion(
       const allowed: RolUsuario[] = ['Unidad de Investigación'];
       if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'emitir el Informe Técnico de Designación de Asesor');
       const s1 = exp.subactividad_etapa1;
-      const derived =
-        s1 === 'DERIVADO_UNIDAD' ||
-        s1 === 'EN_EVALUACION_ASESOR_UI' ||
-        s1 === 'INFORME_TECNICO_EMITIDO' ||
-        s1 === 'PENDIENTE_RD_ASESOR' ||
-        s1 === 'RESOLUCION_EMITIDA' ||
-        Boolean(exp.informe_tecnico_data);
+      const derived = exp.estado_std_etapa1
+        ? ['DERIVADO_A_UI', 'VERIFICADO_UI'].includes(exp.estado_std_etapa1)
+        : s1 === 'DERIVADO_UNIDAD' ||
+          s1 === 'EN_EVALUACION_ASESOR_UI' ||
+          s1 === 'INFORME_TECNICO_EMITIDO' ||
+          s1 === 'PENDIENTE_RD_ASESOR' ||
+          s1 === 'RESOLUCION_EMITIDA' ||
+          Boolean(exp.informe_tecnico_data);
       if (!derived) {
-        return denyLock('Requiere derivación previa desde Mesa de Partes (STD) hacia la Unidad de Investigación.', 'Mesa de Partes (STD)');
+        return denyLock('Requiere recepción y derivación previa desde Mesa de Partes (STD) hacia la Unidad de Investigación.', 'Mesa de Partes (STD)');
+      }
+      if (Array.isArray(docsChecklist) || exp.requiere_checklist_etapa1) {
+        const chk = verificarChecklistEtapa1(docsChecklist || [], exp.es_asesor_externo);
+        if (!chk.completoYVerificado) {
+          return denyLock(chk.motivo || 'La Unidad de Investigación debe verificar los 4 PDFs obligatorios de Etapa 1.', 'Unidad de Investigación');
+        }
       }
       return { permitido: true };
     }
@@ -326,13 +480,41 @@ export function validarPermisoYPrecondicion(
       if (!hasInforme) {
         return denyLock('Decanato solo puede firmar la RD de Asesor después de que la Unidad de Investigación emita el Informe Técnico.', 'Unidad de Investigación');
       }
+      if (exp.informe_tecnico_data?.pronunciamiento && exp.informe_tecnico_data.pronunciamiento !== 'PROCEDENTE') {
+        return denyLock(
+          `El Informe Técnico registra pronunciamiento "${exp.informe_tecnico_data.pronunciamiento}". Solo un informe PROCEDENTE habilita la emisión de Resolución Decanal.`,
+          'Unidad de Investigación'
+        );
+      }
+      return { permitido: true };
+    }
+    case 'E1_DERIVAR_RD_UI': {
+      const allowed: RolUsuario[] = ['Decanato'];
+      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'derivar formalmente la RD de Asesor a la Unidad de Investigación');
+      if (!rdAsesor || !exp.resolucion_asesor_data?.archivo_pdf_url) {
+        return denyLock('Debe emitir la Resolución Decanal con su PDF oficial antes de derivarla a la Unidad de Investigación.', 'Decanato');
+      }
+      return { permitido: true };
+    }
+    case 'E1_RECEPCIONAR_RD_UI': {
+      const allowed: RolUsuario[] = ['Unidad de Investigación'];
+      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'registrar la recepción formal de la RD de Asesor');
+      const derivada =
+        exp.subactividad_etapa1 === 'RD_ASESOR_DERIVADA_UI' ||
+        Boolean(exp.resolucion_asesor_data?.derivado_a_ui_por || exp.resolucion_asesor_data?.fecha_derivacion_ui);
+      if (!rdAsesor || !derivada) {
+        return denyLock('Decanato debe ejecutar primero la derivación administrativa de la RD hacia la Unidad de Investigación.', 'Decanato');
+      }
       return { permitido: true };
     }
     case 'E1_NOTIFICAR_PASE_ETAPA2': {
       const allowed: RolUsuario[] = ['Unidad de Investigación'];
-      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'notificar la RD de Asesor y habilitar la Etapa 2');
-      if (!rdAsesor) {
-        return denyLock('La Etapa 2 está bloqueada hasta que Decanato firme y emita la Resolución Decanal de Asesor.', 'Decanato');
+      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'notificar la RD de Asesor al tesista/asesor y habilitar la Etapa 2');
+      const recepcionada =
+        exp.subactividad_etapa1 === 'RD_ASESOR_RECEPCIONADA_UI' ||
+        Boolean(exp.resolucion_asesor_data?.recepcionada_ui);
+      if (!rdAsesor || !recepcionada) {
+        return denyLock('La Unidad de Investigación debe recibir y registrar formalmente la RD de Asesor antes de enviarla al tesista/asesor y habilitar la Etapa 2.', 'Unidad de Investigación');
       }
       return { permitido: true };
     }
@@ -367,43 +549,103 @@ export function validarPermisoYPrecondicion(
     }
     case 'E2_SOLICITAR_JURADO_STD': {
       const allowed: RolUsuario[] = ['Tesista', 'Mesa de Partes (STD)'];
-      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'ingresar el FUT de Solicitud de Jurado en STD');
+      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'ingresar el FUT de Solicitud de Jurado en Mesa de Partes (STD)');
       if (!exp.vbo_asesor_proyecto?.emitido) {
-        return denyLock('Requiere Visto Bueno (V°B°) del Asesor antes de solicitar Jurado Evaluador.', 'Asesor / Coasesor');
+        return denyLock('Requiere Visto Bueno (V°B°) del Asesor antes de presentar el FUT solicitando Jurado Evaluador.', 'Asesor / Coasesor');
       }
       if (pctSimilitud > umbralSim) {
         return denyLock(`El proyecto supera el ${umbralSim}% de similitud permitido (${pctSimilitud}%).`, 'Tesista');
       }
       return { permitido: true };
     }
+    case 'E2_RECEPCIONAR_DERIVAR_FUT_MP': {
+      const allowed: RolUsuario[] = ['Mesa de Partes (STD)'];
+      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'recepcionar y derivar el FUT de solicitud de jurados en Mesa de Partes');
+      const tieneFut = Boolean(
+        exp.fut_jurado_url ||
+        exp.solicitud_jurado_fut_data?.archivo_pdf_url ||
+        exp.subactividad_etapa2 === 'FUT_INGRESADO_STD'
+      );
+      if (!exp.vbo_asesor_proyecto?.emitido || !tieneFut) {
+        return denyLock('El Tesista debe presentar primero su FUT con V°B° del Asesor ante Mesa de Partes (STD).', 'Tesista');
+      }
+      return { permitido: true };
+    }
     case 'E2_DERIVAR_COMITE': {
       const allowed: RolUsuario[] = ['Unidad de Investigación', 'Mesa de Partes (STD)'];
       if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'derivar el proyecto al Comité de Investigación');
-      if (!exp.vbo_asesor_proyecto?.emitido) {
-        return denyLock('Requiere V°B° previo del Asesor para derivar al Comité de Investigación.', 'Asesor / Coasesor');
+      const futDerivadoMP = Boolean(
+        exp.solicitud_jurado_fut_data?.derivado_a_ui ||
+        exp.subactividad_etapa2 === 'FUT_DERIVADO_UI'
+      );
+      if (!exp.vbo_asesor_proyecto?.emitido || !futDerivadoMP) {
+        return denyLock('Requiere FUT de solicitud de jurados recepcionado y derivado por Mesa de Partes (STD).', 'Mesa de Partes (STD)');
       }
       return { permitido: true };
     }
     case 'E2_PROPONER_TERNA_COMITE': {
       const allowed: RolUsuario[] = ['Comité de Investigación'];
       if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'proponer la terna de Jurados Evaluadores');
+      if (exp.estado_eleccion_jurado === 'EN_MESA_PARTES') {
+        return denyLock('Mesa de Partes (STD) debe validar y derivar primero el FUT de Designación de Jurado a la Unidad de Investigación.', 'Mesa de Partes (STD)');
+      }
+      if (exp.estado_eleccion_jurado === 'EN_UI') {
+        return denyLock('La Unidad de Investigación debe recepcionar el trámite y elevarlo formalmente al Comité de Investigación.', 'Unidad de Investigación');
+      }
       if (!exp.vbo_asesor_proyecto?.emitido) {
         return denyLock('El proyecto requiere V°B° previo del Asesor antes de proponer Jurado.', 'Asesor / Coasesor');
+      }
+      const tieneFut = Boolean(exp.fut_jurado_url || exp.solicitud_jurado_fut_data?.archivo_pdf_url);
+      if (!tieneFut) {
+        return denyLock('El Tesista debe presentar su FUT solicitando designación de jurados por Mesa de Partes (STD) antes de proponer terna.', 'Tesista');
+      }
+      if (!exp.solicitud_jurado_fut_data?.derivado_a_ui) {
+        return denyLock('Mesa de Partes (STD) debe recepcionar y derivar el FUT antes de que se asigne la terna de jurados.', 'Mesa de Partes (STD)');
       }
       if (!exp.similitud_validada_ui && pctSimilitud > umbralSim) {
         return denyLock(`La Unidad de Investigación debe validar similitud <= ${umbralSim}% antes de proponer terna.`, 'Unidad de Investigación');
       }
       if (extra?.actaData) {
+        const catalogo = extra.catalogoDocentes || CATALOGO_DOCENTES_UNDC;
         const aNorm = normalizePersonName(exp.asesor_nombre);
         const cNorm = normalizePersonName(exp.coasesor_nombre);
-        const candidates = [
-          extra.actaData.presidente?.nombre,
-          extra.actaData.secretario?.nombre,
-          extra.actaData.vocal?.nombre,
-          extra.actaData.accesitario?.nombre
-        ].map(normalizePersonName);
-        if (candidates.some(n => n && (n === aNorm || (cNorm && n === cNorm)))) {
-          return denyLock('Art. 42 RCU 068-2026: El Asesor o Coasesor no puede integrar la terna de Jurados Evaluadores.', 'Comité de Investigación');
+        const slots = [
+          { cargo: 'Presidente', m: extra.actaData.presidente },
+          { cargo: 'Secretario', m: extra.actaData.secretario },
+          { cargo: 'Vocal', m: extra.actaData.vocal },
+          { cargo: 'Accesitario', m: extra.actaData.accesitario }
+        ].filter(s => s.m && (s.m.id || s.m.nombre));
+
+        const seenIds = new Set<string>();
+        for (const s of slots) {
+          const doc = catalogo.find(
+            d => d.id === s.m.id || d.usuario_id === s.m.id || normalizePersonName(d.nombre) === normalizePersonName(s.m.nombre)
+          );
+          const canonicalKey = doc?.id || s.m.id || normalizePersonName(s.m.nombre);
+          if (seenIds.has(canonicalKey)) {
+            return denyLock(`Terna inválida: El docente "${s.m.nombre}" se encuentra repetido en más de un cargo.`, 'Comité de Investigación');
+          }
+          seenIds.add(canonicalKey);
+
+          const mNorm = normalizePersonName(s.m.nombre || doc?.nombre);
+          if (
+            (exp.asesor_id && (s.m.id === exp.asesor_id || doc?.id === exp.asesor_id || doc?.usuario_id === exp.asesor_id)) ||
+            (exp.coasesor_id && (s.m.id === exp.coasesor_id || doc?.id === exp.coasesor_id || doc?.usuario_id === exp.coasesor_id)) ||
+            (mNorm && (mNorm === aNorm || (cNorm && mNorm === cNorm)))
+          ) {
+            return denyLock('Art. 42 RCU 068-2026: El Asesor o Coasesor no puede integrar la terna de Jurados Evaluadores.', 'Comité de Investigación');
+          }
+
+          if (s.cargo === 'Presidente' && (s.m.categoria === 'Auxiliar' || doc?.categoria === 'Auxiliar')) {
+            return denyLock('Art. 25 Reglamento UNDC: Un docente de categoría Auxiliar no puede presidir el Jurado Evaluador.', 'Comité de Investigación');
+          }
+
+          if (doc && doc.disponible === false) {
+            return denyLock(
+              `Docente NO DISPONIBLE: "${doc.nombre}" no puede ser designado (${doc.motivo_indisponibilidad || 'No disponible'}).`,
+              'Comité de Investigación'
+            );
+          }
         }
       }
       return { permitido: true };
@@ -411,6 +653,23 @@ export function validarPermisoYPrecondicion(
     case 'E2_EMITIR_RD_JURADOS': {
       const allowed: RolUsuario[] = ['Decanato'];
       if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'emitir la Resolución Decanal de Oficialización de Jurados');
+      if (
+        exp.estado_eleccion_jurado &&
+        exp.estado_eleccion_jurado !== 'NO_INICIADO' &&
+        exp.estado_eleccion_jurado !== 'EN_DECANATO_RD' &&
+        exp.estado_eleccion_jurado !== 'JURADO_DESIGNADO'
+      ) {
+        const owner =
+          exp.estado_eleccion_jurado === 'EN_MESA_PARTES'
+            ? 'Mesa de Partes (STD)'
+            : exp.estado_eleccion_jurado === 'EN_UI'
+              ? 'Unidad de Investigación'
+              : 'Comité de Investigación';
+        return denyLock(
+          `La elección de jurados se encuentra en estado "${exp.estado_eleccion_jurado}". El Comité de Investigación debe elegir primero la terna y elevarla a Decanato.`,
+          owner
+        );
+      }
       if (!exp.acta_comite_data && exp.subactividad_etapa2 !== 'RESOLUCION_DECANATO_JURADOS' && !rdJurado) {
         return denyLock('Requiere propuesta previa de terna aprobada por el Comité de Investigación.', 'Comité de Investigación');
       }
@@ -691,6 +950,92 @@ export function obtenerEstadoTurnoExpediente(
   rolActual?: RolUsuario | string,
   extra?: { jurado?: JuradosAsignados; informes?: InformeParcial[]; sust?: SustentacionesYCierre }
 ): EstadoTurnoExpediente {
+  const matchesRolTurno = (actual: string | undefined, enTurno: string): boolean => {
+    const a = String(actual || '').toLowerCase().trim();
+    const b = String(enTurno || '').toLowerCase().trim();
+    if (!a || !b) return false;
+    if (a === 'sistema' || a === b) return true;
+    const partes = b
+      .split(/[\/,]/)
+      .map(s => s.trim())
+      .filter(s => s.length >= 3);
+    return partes.some(p => p === a || (p.length >= 6 && a.includes(p)) || (a.length >= 6 && p.includes(a)));
+  };
+
+  const estadoUpper = String(exp.estado_expediente || '').toUpperCase();
+  const enCierre =
+    ['CONCLUIDO', 'COMPLETADO', 'RECHAZADO', 'DESISTIDO'].includes(estadoUpper) ||
+    (exp.etapa_actual || 1) >= 8;
+
+  if (!enCierre) {
+    if (exp.estado_std_etapa1 === 'OBSERVADO_STD' && (exp.etapa_actual || 1) === 1) {
+      const acc = exp.observacion_std_etapa1
+        ? `Subsanar observación en Mesa de Partes Virtual: ${exp.observacion_std_etapa1}`
+        : 'Subsanar requisitos observados en Mesa de Partes Virtual Interna manteniendo su mismo N° STD.';
+      return {
+        etapa: 1,
+        rolEnTurno: 'Tesista',
+        accionPendiente: acc,
+        esTurnoUsuario: matchesRolTurno(rolActual, 'Tesista'),
+        concluido: false,
+        mensajeBanner: `Turno actual: Tesista — ${acc}`
+      };
+    }
+
+    if (
+      (exp.etapa_actual || 1) === 2 &&
+      exp.estado_eleccion_jurado &&
+      exp.estado_eleccion_jurado !== 'NO_INICIADO' &&
+      !exp.resolucion_jurado_nro &&
+      !(exp.turno_rol === 'Tesista' && /observad|subsanar/i.test(exp.turno_descripcion || ''))
+    ) {
+      let rolJur = '';
+      let accJur = '';
+      switch (exp.estado_eleccion_jurado) {
+        case 'EN_MESA_PARTES':
+          rolJur = 'Mesa de Partes (STD)';
+          accJur = exp.turno_descripcion || 'Validar FUT de Designación de Jurados y derivar a la Unidad de Investigación.';
+          break;
+        case 'EN_UI':
+          rolJur = 'Unidad de Investigación';
+          accJur = exp.turno_descripcion || 'Recepcionar FUT de Jurado y elevar al Comité de Investigación.';
+          break;
+        case 'EN_COMITE_INVESTIGACION':
+          rolJur = 'Comité de Investigación';
+          accJur = exp.turno_descripcion || 'Elegir terna oficial de 3 jurados (y accesitarios) y elevar a Decanato.';
+          break;
+        case 'EN_DECANATO_RD':
+          rolJur = 'Decanato';
+          accJur = exp.turno_descripcion || 'Emitir y firmar Resolución Decanal de designación de Jurado Evaluador.';
+          break;
+        case 'JURADO_DESIGNADO':
+          rolJur = 'Jurado Evaluador';
+          accJur = exp.turno_descripcion || 'Evaluar proyecto de tesis y emitir dictamen individual.';
+          break;
+      }
+      if (rolJur) {
+        return {
+          etapa: 2,
+          rolEnTurno: rolJur,
+          accionPendiente: accJur,
+          esTurnoUsuario: matchesRolTurno(rolActual, rolJur),
+          concluido: false,
+          mensajeBanner: `Turno actual: ${rolJur} — ${accJur}`
+        };
+      }
+    }
+
+    if (exp.turno_rol && exp.turno_descripcion) {
+      return {
+        etapa: exp.etapa_actual || 1,
+        rolEnTurno: exp.turno_rol,
+        accionPendiente: exp.turno_descripcion,
+        esTurnoUsuario: matchesRolTurno(rolActual, exp.turno_rol),
+        concluido: false,
+        mensajeBanner: `Turno actual: ${exp.turno_rol} — ${exp.turno_descripcion}`
+      };
+    }
+  }
   if (exp.estado_expediente === 'CONCLUIDO' || exp.subactividad_etapa7 === 'CONSTANCIA_ENTREGA_FINAL_CONCLUIDO') {
     return {
       etapa: 7,
@@ -707,21 +1052,33 @@ export function obtenerEstadoTurnoExpediente(
 
   if (exp.etapa_actual === 1) {
     const s1 = exp.subactividad_etapa1 || 'REGISTRO_PROPUESTA';
-    if (s1 === 'SOLICITUD_USUARIO' || s1 === 'REGISTRO_PROPUESTA' || s1 === 'VERIFICACION_BOT') {
+    if (s1 === 'OBSERVADO_STD' || s1 === 'OBSERVADO_UI') {
       rolEnTurno = 'Tesista';
-      accionPendiente = 'Registrar Formato A1, seleccionar Asesor y enviar solicitud vía STD';
+      accionPendiente =
+        s1 === 'OBSERVADO_STD'
+          ? 'Subsanar requisitos documentales observados por Mesa de Partes (STD)'
+          : 'Subsanar observaciones de la Unidad de Investigación sobre requisitos o asesor propuesto';
+    } else if (s1 === 'SOLICITUD_USUARIO' || s1 === 'REGISTRO_PROPUESTA' || s1 === 'VERIFICACION_BOT') {
+      rolEnTurno = 'Tesista';
+      accionPendiente = 'Registrar Formato F1, cargar requisitos y enviar solicitud vía STD';
     } else if (s1 === 'INGRESADO_STD' || s1 === 'PENDIENTE_DERIVACION_STD') {
       rolEnTurno = 'Mesa de Partes (STD)';
-      accionPendiente = 'Derivar expediente STD a la Unidad de Investigación';
+      accionPendiente = 'Verificar requisitos documentales y derivar expediente STD a la Unidad de Investigación';
     } else if (s1 === 'DERIVADO_UNIDAD' || s1 === 'EN_EVALUACION_ASESOR_UI') {
       rolEnTurno = 'Unidad de Investigación';
       accionPendiente = 'Emitir Informe Técnico de procedencia del Asesor';
     } else if (s1 === 'INFORME_TECNICO_EMITIDO' || s1 === 'PENDIENTE_RD_ASESOR') {
       rolEnTurno = 'Decanato';
-      accionPendiente = 'Emitir y firmar Resolución Decanal de Designación de Asesor';
+      accionPendiente = 'Emitir, firmar y adjuntar/generar PDF de la RD de Designación de Asesor';
+    } else if (s1 === 'RESOLUCION_EMITIDA' && !exp.resolucion_asesor_data?.derivado_a_ui_por) {
+      rolEnTurno = 'Decanato';
+      accionPendiente = 'Derivar formalmente la RD de Asesor hacia la Unidad de Investigación';
+    } else if (s1 === 'RD_ASESOR_DERIVADA_UI' || (exp.resolucion_asesor_data?.derivado_a_ui_por && !exp.resolucion_asesor_data?.recepcionada_ui)) {
+      rolEnTurno = 'Unidad de Investigación';
+      accionPendiente = 'Registrar recepción formal de la RD de Asesor emitida por Decanato';
     } else {
       rolEnTurno = 'Unidad de Investigación';
-      accionPendiente = 'Notificar Resolución Decanal y habilitar Etapa 2';
+      accionPendiente = 'Enviar RD original al Tesista y Asesor designado y habilitar Etapa 2';
     }
   } else if (exp.etapa_actual === 2) {
     const s2 = exp.subactividad_etapa2;
@@ -730,14 +1087,17 @@ export function obtenerEstadoTurnoExpediente(
       accionPendiente = 'Subir PDF del Proyecto de Tesis para revisión del Asesor';
     } else if (!exp.vbo_asesor_proyecto?.emitido) {
       rolEnTurno = 'Asesor / Coasesor';
-      accionPendiente = 'Otorgar Visto Bueno (V°B°) al Proyecto de Tesis';
-    } else if (!exp.similitud_validada_ui && s2 === 'REVISION_VBO_ASESOR') {
-      rolEnTurno = 'Unidad de Investigación';
-      accionPendiente = 'Validar reporte de Similitud Turnitin (<= 20%)';
-    } else if (s2 === 'BOT_ANTIPLAGIO_COMPLETO') {
+      accionPendiente = 'Revisar Anteproyecto PDF y otorgar Visto Bueno (V°B°)';
+    } else if (!exp.fut_jurado_url && !exp.solicitud_jurado_fut_data?.archivo_pdf_url && s2 !== 'FUT_INGRESADO_STD' && s2 !== 'FUT_DERIVADO_UI') {
       rolEnTurno = 'Tesista';
-      accionPendiente = 'Presentar FUT de Solicitud de Jurado vía Mesa de Partes (STD)';
-    } else if (s2 === 'DERIVACION_COMITE') {
+      accionPendiente = 'Presentar FUT por Mesa de Partes (STD) solicitando designación de jurados';
+    } else if (s2 === 'FUT_INGRESADO_STD' || !exp.solicitud_jurado_fut_data?.derivado_a_ui) {
+      rolEnTurno = 'Mesa de Partes (STD)';
+      accionPendiente = 'Recepcionar FUT de solicitud de jurados y derivar a la Unidad de Investigación';
+    } else if (!exp.similitud_validada_ui && s2 === 'FUT_DERIVADO_UI') {
+      rolEnTurno = 'Unidad de Investigación';
+      accionPendiente = 'Validar reporte de Similitud Turnitin (<= 20%) y derivar al Comité';
+    } else if (s2 === 'BOT_ANTIPLAGIO_COMPLETO' || s2 === 'DERIVACION_COMITE') {
       rolEnTurno = 'Unidad de Investigación';
       accionPendiente = 'Derivar expediente al Comité de Investigación vía STD';
     } else if (!exp.acta_comite_data && s2 !== 'RESOLUCION_DECANATO_JURADOS' && !exp.resolucion_jurado_nro) {
@@ -1064,7 +1424,53 @@ class DBService {
     }
   }
 
-  private getAuthHeaders(): Record<string, string> {
+  private pendingAuthPromise: Promise<string | null> | null = null;
+
+  public async authenticateSessionWithBackend(user?: Usuario, passwordInput?: string): Promise<string | null> {
+    const targetUser = user || this.getCurrentUser();
+    if (!targetUser?.email && !targetUser?.id) return null;
+    if (this.pendingAuthPromise) return this.pendingAuthPromise;
+
+    this.pendingAuthPromise = (async () => {
+      const candidates = passwordInput
+        ? [passwordInput]
+        : Array.from(new Set([(targetUser as any).password_temporal, 'undc.2026', '123456'].filter(Boolean)));
+      try {
+        for (const pwd of candidates) {
+          const res = await fetch(`${BACKEND_API_URL}/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              identifier: targetUser.email || targetUser.id,
+              password: pwd
+            })
+          });
+          if (!res.ok) continue;
+          const data = await res.json().catch(() => null);
+          if (data?.token && typeof sessionStorage !== 'undefined') {
+            sessionStorage.setItem('gedipi_auth_token', data.token);
+            return String(data.token);
+          }
+          if (data?.token) return String(data.token);
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        this.pendingAuthPromise = null;
+      }
+    })();
+
+    return this.pendingAuthPromise;
+  }
+
+  public async ensureBackendAuthToken(): Promise<void> {
+    if (typeof sessionStorage === 'undefined') return;
+    if (sessionStorage.getItem('gedipi_auth_token')) return;
+    await this.authenticateSessionWithBackend();
+  }
+
+  public getAuthHeaders(): Record<string, string> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json'
     };
@@ -1104,7 +1510,9 @@ class DBService {
       [STORAGE_KEYS.RADAR_PERTINENCIA]: 'radar',
       [STORAGE_KEYS.PROYECTOS_DOCENTES]: 'proyectosDocentes',
       [STORAGE_KEYS.TRAMITES_ESPECIALES]: 'tramitesEspeciales',
-      [STORAGE_KEYS.GOBERNANZA_SIMILITUD]: 'gobernanzaSimilitud'
+      [STORAGE_KEYS.GOBERNANZA_SIMILITUD]: 'gobernanzaSimilitud',
+      [STORAGE_KEYS.DOCENTES]: 'docentes',
+      [STORAGE_KEYS.DOCUMENTOS_EXPEDIENTE]: 'documentosExpediente'
     };
     const collection = keyMap[key];
     if (!collection) return;
@@ -1209,6 +1617,7 @@ class DBService {
       }
 
       const remaining: SyncOutboxItem[] = [];
+      await this.ensureBackendAuthToken();
       for (const item of queue) {
         try {
           const res = await fetch(`${BACKEND_API_URL}${item.endpoint}`, {
@@ -1269,6 +1678,7 @@ class DBService {
       rol: currentUser?.rol || 'SISTEMA'
     };
     try {
+      await this.ensureBackendAuthToken();
       const res = await fetch(`${BACKEND_API_URL}${endpoint}`, {
         method: 'PATCH',
         headers: this.getAuthHeaders(),
@@ -1279,8 +1689,8 @@ class DBService {
           window.dispatchEvent(
             new CustomEvent('gedipi:toast', {
               detail: {
-                title: 'PostgreSQL Sincronizado (Delta O(1))',
-                message: `Cambio persistido en ingenia_undc (${collection}/${id}).`,
+                title: 'Cambios guardados',
+                message: 'La información del expediente se actualizó correctamente.',
                 variant: 'sync'
               }
             })
@@ -1292,8 +1702,8 @@ class DBService {
           window.dispatchEvent(
             new CustomEvent('gedipi:toast', {
               detail: {
-                title: 'Validación Backend (ingenia_undc)',
-                message: errBody?.error || 'Transición rechazada por regla de permisos en PostgreSQL.',
+                title: 'Acción no disponible',
+                message: errBody?.error || 'La acción no corresponde al rol o turno actual.',
                 variant: 'warning'
               }
             })
@@ -1303,7 +1713,6 @@ class DBService {
         this.enqueueSyncOutbox({ method: 'PATCH', endpoint, collection, recordId: id, payload });
       }
     } catch {
-      // Backend offline / corte temporal de red: encolar en gedipi_sync_outbox
       this.enqueueSyncOutbox({ method: 'PATCH', endpoint, collection, recordId: id, payload });
     }
   }
@@ -1317,6 +1726,7 @@ class DBService {
       rol: currentUser?.rol || 'SISTEMA'
     };
     try {
+      await this.ensureBackendAuthToken();
       const res = await fetch(`${BACKEND_API_URL}${endpoint}`, {
         method: 'POST',
         headers: this.getAuthHeaders(),
@@ -1327,8 +1737,8 @@ class DBService {
           window.dispatchEvent(
             new CustomEvent('gedipi:toast', {
               detail: {
-                title: 'PostgreSQL Sincronizado',
-                message: `Colección "${collection}" actualizada en ingenia_undc.`,
+                title: 'Cambios guardados',
+                message: 'Los registros se actualizaron correctamente.',
                 variant: 'sync'
               }
             })
@@ -1340,8 +1750,8 @@ class DBService {
           window.dispatchEvent(
             new CustomEvent('gedipi:toast', {
               detail: {
-                title: 'Validación Backend (ingenia_undc)',
-                message: errBody?.error || 'Transición rechazada por regla de permisos en PostgreSQL.',
+                title: 'Acción no disponible',
+                message: errBody?.error || 'La acción no corresponde al rol o turno actual.',
                 variant: 'warning'
               }
             })
@@ -1442,6 +1852,16 @@ class DBService {
       }
     }
 
+    if (!params.file && !params.contentBase64) {
+      return {
+        ok: false,
+        url: '',
+        filename: targetName,
+        error: 'Debe seleccionar un archivo PDF real antes de confirmar la subida.'
+      };
+    }
+
+    await this.ensureBackendAuthToken();
     const authHeaders = this.getAuthHeaders();
 
     try {
@@ -1591,6 +2011,155 @@ class DBService {
     };
   }
 
+  /**
+   * Genera un PDF binario real (Resoluciones Decanales) en el servidor o un PDF mínimo válido en modo offline.
+   */
+  public async generarPdfResolucionBackend(params: Record<string, any>): Promise<{
+    ok: boolean;
+    url: string;
+    filename: string;
+    hashSha256?: string;
+    sizeBytes?: number;
+    error?: string;
+  }> {
+    await this.ensureBackendAuthToken();
+    const nro = String(params.numero_resolucion || params.codigoResolucion || 'RD-2026-UNDC').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const filename = `RD_${nro}.pdf`;
+    try {
+      const res = await fetch(`${BACKEND_API_URL}/resoluciones/generar-pdf`, {
+        method: 'POST',
+        headers: this.getAuthHeaders(),
+        body: JSON.stringify(params)
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && data?.url) {
+        return {
+          ok: true,
+          url: data.url,
+          filename: data.filename || filename,
+          hashSha256: data.hashSha256,
+          sizeBytes: data.size
+        };
+      }
+      if (res.status >= 400 && res.status < 500) {
+        return { ok: false, url: '', filename, error: data?.error || `Error HTTP ${res.status}` };
+      }
+    } catch {
+      // Backend offline fallback below
+    }
+    return { ok: false, url: '', filename, error: 'Servidor Backend no disponible para generar el PDF binario oficial de Resolución.' };
+  }
+
+  public async generarPdfFutAsesorBackend(params: Record<string, any>): Promise<{
+    ok: boolean;
+    url: string;
+    filename: string;
+    hashSha256?: string;
+    sizeBytes?: number;
+    error?: string;
+  }> {
+    await this.ensureBackendAuthToken();
+    const cod = String(
+      params.codigoProyecto || params.codigo_proyecto_institucional || params.expedienteId || 'UNDC-2026'
+    ).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const filename = `FUT_Designacion_Asesor_${cod}.pdf`;
+    try {
+      const res = await fetch(`${BACKEND_API_URL}/fut-asesor/generar-pdf`, {
+        method: 'POST',
+        headers: this.getAuthHeaders(),
+        body: JSON.stringify(params)
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && data?.url) {
+        return {
+          ok: true,
+          url: data.url,
+          filename: data.filename || filename,
+          hashSha256: data.hashSha256,
+          sizeBytes: data.size
+        };
+      }
+      if (res.status >= 400 && res.status < 500) {
+        return { ok: false, url: '', filename, error: data?.error || `Error HTTP ${res.status}` };
+      }
+    } catch {
+      // Offline fallback below
+    }
+    return { ok: false, url: '', filename, error: 'Servidor Backend no disponible para generar el FUT de Designación de Asesor.' };
+  }
+
+  public async generarPdfFutBackend(params: Record<string, any>): Promise<{
+    ok: boolean;
+    url: string;
+    filename: string;
+    hashSha256?: string;
+    sizeBytes?: number;
+    error?: string;
+  }> {
+    await this.ensureBackendAuthToken();
+    const std = String(params.codigoStd || params.codigo_std || 'STD-2026').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const filename = `FUT_Jurado_${std}.pdf`;
+    try {
+      const res = await fetch(`${BACKEND_API_URL}/fut/generar-pdf`, {
+        method: 'POST',
+        headers: this.getAuthHeaders(),
+        body: JSON.stringify(params)
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && data?.url) {
+        return {
+          ok: true,
+          url: data.url,
+          filename: data.filename || filename,
+          hashSha256: data.hashSha256,
+          sizeBytes: data.size
+        };
+      }
+      if (res.status >= 400 && res.status < 500) {
+        return { ok: false, url: '', filename, error: data?.error || `Error HTTP ${res.status}` };
+      }
+    } catch {
+      // Offline fallback below
+    }
+    return { ok: false, url: '', filename, error: 'Servidor Backend no disponible para generar el FUT en PDF.' };
+  }
+
+  public async generarPdfFormatoF1Backend(params: Record<string, any>): Promise<{
+    ok: boolean;
+    url: string;
+    filename: string;
+    hashSha256?: string;
+    sizeBytes?: number;
+    error?: string;
+  }> {
+    await this.ensureBackendAuthToken();
+    const std = String(params.codigoStd || params.codigo_std || 'STD-2026').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const filename = `Formato_F1_${std}.pdf`;
+    try {
+      const res = await fetch(`${BACKEND_API_URL}/formato-f1/generar-pdf`, {
+        method: 'POST',
+        headers: this.getAuthHeaders(),
+        body: JSON.stringify(params)
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && data?.url) {
+        return {
+          ok: true,
+          url: data.url,
+          filename: data.filename || filename,
+          hashSha256: data.hashSha256,
+          sizeBytes: data.size
+        };
+      }
+      if (res.status >= 400 && res.status < 500) {
+        return { ok: false, url: '', filename, error: data?.error || `Error HTTP ${res.status}` };
+      }
+    } catch {
+      // Offline fallback below
+    }
+    return { ok: false, url: '', filename, error: 'Servidor Backend no disponible para generar el Formato F1 en PDF.' };
+  }
+
   public async verificarConexionBaseDatos(): Promise<any> {
     try {
       const response = await fetch(`${BACKEND_API_URL}/health/db`);
@@ -1667,6 +2236,18 @@ class DBService {
         this.safeSetItem(STORAGE_KEYS.GOBERNANZA_SIMILITUD, JSON.stringify(state.gobernanzaSimilitud));
         changed = true;
       }
+      if (Array.isArray(state.docentes) && state.docentes.length > 0) {
+        this.safeSetItem(STORAGE_KEYS.DOCENTES, JSON.stringify(state.docentes));
+        changed = true;
+      }
+      if (Array.isArray(state.documentosExpediente)) {
+        this.safeSetItem(STORAGE_KEYS.DOCUMENTOS_EXPEDIENTE, JSON.stringify(state.documentosExpediente));
+        changed = true;
+      }
+      if (Array.isArray(state.tramitesMesaPartes)) {
+        this.safeSetItem(STORAGE_KEYS.TRAMITES_MESA_PARTES, JSON.stringify(state.tramitesMesaPartes));
+        changed = true;
+      }
 
       this.isHydratingFromPostgres = false;
       if (changed) {
@@ -1731,7 +2312,12 @@ class DBService {
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.GOBERNANZA_SIMILITUD)) {
       this.safeSetItem(STORAGE_KEYS.GOBERNANZA_SIMILITUD, INITIAL_EXCEDENCIAS_SIMILITUD);
     }
+    if (forceReset || !localStorage.getItem(STORAGE_KEYS.DOCENTES)) {
+      this.safeSetItem(STORAGE_KEYS.DOCENTES, CATALOGO_DOCENTES_UNDC);
+    }
     if (forceReset) {
+      localStorage.removeItem(STORAGE_KEYS.DOCUMENTOS_EXPEDIENTE);
+      localStorage.removeItem(STORAGE_KEYS.TRAMITES_MESA_PARTES);
       localStorage.removeItem(STORAGE_KEYS.DECANATO_RESOLUCIONES_FIRMADAS);
     }
     this.notify();
@@ -1739,7 +2325,14 @@ class DBService {
 
   public resetToInitialData() {
     this.initDatabase(true);
-    fetch(`${BACKEND_API_URL}/reset`, { method: 'POST' }).catch(() => {});
+    this.ensureBackendAuthToken()
+      .then(() =>
+        fetch(`${BACKEND_API_URL}/reset`, {
+          method: 'POST',
+          headers: this.getAuthHeaders()
+        })
+      )
+      .catch(() => {});
   }
 
   // --- Resoluciones Decanales Firmadas (Decanato) ---
@@ -1747,10 +2340,31 @@ class DBService {
     return this.safeParse<Record<string, ResolucionFirmadaRegistro>>(STORAGE_KEYS.DECANATO_RESOLUCIONES_FIRMADAS, {});
   }
 
+  public getResolucionFirmadaPorExpediente(expedienteId: string | undefined, stepId: string): ResolucionFirmadaRegistro | undefined {
+    const all = this.getResolucionesFirmadasDecanato();
+    if (expedienteId && all[`${expedienteId}__${stepId}`]) {
+      return all[`${expedienteId}__${stepId}`];
+    }
+    const matching = Object.values(all).find(
+      r => r.stepId === stepId && (!expedienteId || r.expedienteId === expedienteId)
+    );
+    if (matching) return matching;
+    const legacy = all[stepId];
+    if (legacy && (!expedienteId || !legacy.expedienteId || legacy.expedienteId === expedienteId)) {
+      return legacy;
+    }
+    return undefined;
+  }
+
   public guardarResolucionFirmadaDecanato(registro: ResolucionFirmadaRegistro) {
     const actuales = this.getResolucionesFirmadasDecanato();
     const { pinUtilizado: _omitPin, ...registroSeguro } = registro;
-    actuales[registro.stepId] = registroSeguro;
+    const resKey =
+      registroSeguro.id ||
+      (registroSeguro.expedienteId
+        ? `${registroSeguro.expedienteId}__${registroSeguro.stepId}`
+        : registroSeguro.stepId);
+    actuales[resKey] = { ...registroSeguro, id: resKey };
     this.safeSetItem(STORAGE_KEYS.DECANATO_RESOLUCIONES_FIRMADAS, actuales);
     this.notify();
   }
@@ -1763,6 +2377,377 @@ class DBService {
   // --- Users & Current Auth ---
   public getUsers(): Usuario[] {
     return this.safeParse<Usuario[]>(STORAGE_KEYS.USERS, INITIAL_USERS);
+  }
+
+  // --- Catálogo Vivo de Docentes UNDC & Identidad Canónica (P1) ---
+  public getCatalogoDocentes(): DocenteInvestigador[] {
+    const stored = this.safeParse<DocenteInvestigador[]>(STORAGE_KEYS.DOCENTES, CATALOGO_DOCENTES_UNDC);
+    const mergedMap = new Map<string, DocenteInvestigador>();
+    for (const base of CATALOGO_DOCENTES_UNDC) {
+      mergedMap.set(base.id, { ...base });
+    }
+    for (const item of stored) {
+      if (!item?.id) continue;
+      const base = mergedMap.get(item.id);
+      mergedMap.set(item.id, {
+        ...(base || ({} as DocenteInvestigador)),
+        ...item,
+        lineas_especialidad:
+          Array.isArray(item.lineas_especialidad) && item.lineas_especialidad.length > 0
+            ? item.lineas_especialidad
+            : base?.lineas_especialidad || (item.especialidad ? [item.especialidad] : []),
+        renacyt: Boolean(item.renacyt ?? item.es_renacyt ?? base?.renacyt),
+        renacyt_codigo: item.renacyt_codigo || item.codigo_renacyt || base?.renacyt_codigo,
+        orcid: item.orcid || base?.orcid,
+        usuario_id: item.usuario_id || base?.usuario_id,
+        disponible: item.disponible !== undefined ? Boolean(item.disponible) : base?.disponible !== false,
+        motivo_indisponibilidad: item.motivo_indisponibilidad ?? base?.motivo_indisponibilidad,
+        tope_asesorias: Number(item.tope_asesorias ?? base?.tope_asesorias ?? 3),
+        tope_jurados: Number(item.tope_jurados ?? base?.tope_jurados ?? 5)
+      });
+    }
+
+    const expedientesActivos = this.getExpedientes().filter(e => e.estado_expediente !== 'CONCLUIDO');
+    const juradosList = this.getJurados();
+    const activeExpIds = new Set(expedientesActivos.map(e => e.id));
+
+    return Array.from(mergedMap.values()).map(doc => {
+      const normDoc = normalizePersonName(doc.nombre);
+      const asesoriasActivas = expedientesActivos.filter(e => {
+        if (e.asesor_id === doc.id || (doc.usuario_id && e.asesor_id === doc.usuario_id)) return true;
+        return Boolean(normDoc && normalizePersonName(e.asesor_nombre) === normDoc);
+      }).length;
+
+      const juradosActivos = juradosList.filter(j => {
+        if (!activeExpIds.has(j.expediente_id)) return false;
+        const ids = [j.presidente_id, j.secretario_id, j.vocal_id, j.vocal_2_id, j.vocal_3_id].filter(Boolean);
+        if (ids.includes(doc.id) || (doc.usuario_id && ids.includes(doc.usuario_id))) return true;
+        const names = [j.presidente_nombre, j.secretario_nombre, j.vocal_nombre, j.vocal_2_nombre, j.vocal_3_nombre]
+          .map(normalizePersonName)
+          .filter(Boolean);
+        return Boolean(normDoc && names.includes(normDoc));
+      }).length;
+
+      const topeJurados = doc.tope_jurados ?? 5;
+      const topeAsesorias = doc.tope_asesorias ?? 3;
+      return {
+        ...doc,
+        asesorias_activas: asesoriasActivas,
+        jurados_activos: juradosActivos,
+        tope_asesorias: topeAsesorias,
+        tope_jurados: topeJurados,
+        motivo_indisponibilidad:
+          doc.disponible === false
+            ? doc.motivo_indisponibilidad || 'No disponible en periodo académico vigente'
+            : juradosActivos >= topeJurados
+            ? `Tope máximo de ${topeJurados} jurados activos alcanzado`
+            : undefined
+      };
+    });
+  }
+
+  public actualizarDisponibilidadDocente(
+    docenteId: string,
+    disponible: boolean,
+    motivoIndisponibilidad?: string
+  ): DocenteInvestigador | null {
+    const catalogo = this.getCatalogoDocentes();
+    const target = catalogo.find(d => d.id === docenteId || d.usuario_id === docenteId);
+    if (!target) return null;
+    target.disponible = disponible;
+    target.motivo_indisponibilidad = disponible
+      ? undefined
+      : motivoIndisponibilidad || 'Licencia o carga académica no disponible';
+    this.safeSetItem(STORAGE_KEYS.DOCENTES, catalogo);
+    this.notify();
+    return target;
+  }
+
+  public resolverIdentidadDocente(
+    idOrUser?: string | Usuario,
+    nombreFallback?: string
+  ): {
+    docente?: DocenteInvestigador;
+    usuario?: Usuario;
+    canonicalUserId?: string;
+    canonicalDocId?: string;
+    normNombre: string;
+  } {
+    const catalogo = this.getCatalogoDocentes();
+    const users = this.getUsers();
+    const rawId = typeof idOrUser === 'string' ? idOrUser : idOrUser?.id;
+    const rawEmail = typeof idOrUser === 'object' ? idOrUser?.email?.toLowerCase().trim() : undefined;
+    const rawDni = typeof idOrUser === 'object' ? idOrUser?.dni : undefined;
+    const rawNombre = typeof idOrUser === 'object' ? idOrUser?.nombre : nombreFallback;
+    const norm = normalizePersonName(rawNombre);
+
+    const docente = catalogo.find(
+      d =>
+        (rawId && (d.id === rawId || d.usuario_id === rawId)) ||
+        (rawDni && d.dni === rawDni) ||
+        (rawEmail && d.email.toLowerCase().trim() === rawEmail) ||
+        (norm && normalizePersonName(d.nombre) === norm)
+    );
+
+    const usuario = users.find(
+      u =>
+        (rawId && u.id === rawId) ||
+        (docente?.usuario_id && u.id === docente.usuario_id) ||
+        (rawDni && u.dni === rawDni) ||
+        (docente?.dni && u.dni === docente.dni) ||
+        (rawEmail && u.email.toLowerCase().trim() === rawEmail) ||
+        (docente?.email && u.email.toLowerCase().trim() === docente.email.toLowerCase().trim()) ||
+        (norm && normalizePersonName(u.nombre) === norm)
+    );
+
+    return {
+      docente,
+      usuario,
+      canonicalUserId: usuario?.id || docente?.usuario_id || (rawId?.startsWith('user-') ? rawId : undefined),
+      canonicalDocId: docente?.id || (rawId?.startsWith('doc-') ? rawId : undefined),
+      normNombre: norm || normalizePersonName(docente?.nombre || usuario?.nombre)
+    };
+  }
+
+  public esAsesorDelExpediente(user: Usuario, exp: ExpedienteTitulacion): boolean {
+    if (!user || !exp) return false;
+    const ident = this.resolverIdentidadDocente(user);
+    const candidateIds = [user.id, ident.canonicalUserId, ident.canonicalDocId].filter(Boolean) as string[];
+    if (exp.asesor_id && candidateIds.includes(exp.asesor_id)) return true;
+    if (exp.coasesor_id && candidateIds.includes(exp.coasesor_id)) return true;
+    if (ident.normNombre) {
+      if (normalizePersonName(exp.asesor_nombre) === ident.normNombre) return true;
+      if (exp.coasesor_nombre && normalizePersonName(exp.coasesor_nombre) === ident.normNombre) return true;
+    }
+    return false;
+  }
+
+  public obtenerCargoJuradoUsuario(
+    user: Usuario,
+    exp: ExpedienteTitulacion,
+    jur?: JuradosAsignados
+  ): 'Presidente' | 'Secretario' | 'Vocal' | 'Accesitario' | null {
+    if (!user || !exp) return null;
+    const j = jur || this.getJuradoByExpedienteId(exp.id);
+    const ac = exp.acta_comite_data;
+    const ident = this.resolverIdentidadDocente(user);
+    const candidateIds = [user.id, ident.canonicalUserId, ident.canonicalDocId].filter(Boolean) as string[];
+
+    const matchesSlot = (slotId?: string, slotNombre?: string) => {
+      if (slotId && candidateIds.includes(slotId)) return true;
+      if (ident.normNombre && slotNombre && normalizePersonName(slotNombre) === ident.normNombre) return true;
+      return false;
+    };
+
+    if (matchesSlot(j?.presidente_id || ac?.presidente?.id, j?.presidente_nombre || ac?.presidente?.nombre)) {
+      return 'Presidente';
+    }
+    if (matchesSlot(j?.secretario_id || ac?.secretario?.id, j?.secretario_nombre || ac?.secretario?.nombre)) {
+      return 'Secretario';
+    }
+    if (
+      matchesSlot(j?.vocal_id || ac?.vocal?.id, j?.vocal_nombre || ac?.vocal?.nombre) ||
+      matchesSlot(j?.vocal_2_id, j?.vocal_2_nombre) ||
+      matchesSlot(j?.vocal_3_id, j?.vocal_3_nombre)
+    ) {
+      return 'Vocal';
+    }
+    if (
+      matchesSlot(j?.accesitario_1_id || ac?.accesitario?.id, j?.accesitario_1_nombre || ac?.accesitario?.nombre) ||
+      matchesSlot(j?.accesitario_2_id, j?.accesitario_2_nombre)
+    ) {
+      return 'Accesitario';
+    }
+    return null;
+  }
+
+  // --- Documentos y Checklist de Requisitos Etapa 1 (Tabla documentos_expediente) ---
+  public getDocumentosExpedienteAll(): DocumentoExpediente[] {
+    return this.safeParse<DocumentoExpediente[]>(STORAGE_KEYS.DOCUMENTOS_EXPEDIENTE, []);
+  }
+
+  public getTramitesMesaPartes(): import('../types').TramiteMesaPartesItem[] {
+    return this.safeParse<import('../types').TramiteMesaPartesItem[]>(STORAGE_KEYS.TRAMITES_MESA_PARTES, []);
+  }
+
+  public getTramitesMesaPartesPorExpediente(expedienteId: string): import('../types').TramiteMesaPartesItem[] {
+    if (!expedienteId) return [];
+    return this.getTramitesMesaPartes().filter(
+      t => t.expediente_id === expedienteId || t.codigo_proyecto === expedienteId
+    );
+  }
+
+  public getDocumentosPorExpediente(expedienteId: string): DocumentoExpediente[] {
+    if (!expedienteId) return [];
+    const exp = this.getExpedienteById(expedienteId);
+    const all = this.getDocumentosExpedienteAll().filter(d => d.expediente_id === expedienteId);
+    if (all.length > 0) return all;
+    if (exp?.documentos_requisitos && exp.documentos_requisitos.length > 0) {
+      return exp.documentos_requisitos;
+    }
+    return [];
+  }
+
+  public ensureChecklistEtapa1(expedienteId: string): DocumentoExpediente[] {
+    const exp = this.getExpedienteById(expedienteId);
+    const all = this.getDocumentosExpedienteAll();
+    const existing = all.filter(d => d.expediente_id === expedienteId);
+    const aplicables = REQUISITOS_OBLIGATORIOS_ETAPA1.filter(
+      r => r.obligatorioBase || (r.soloAsesorExterno && exp?.es_asesor_externo)
+    );
+
+    let mutated = false;
+    for (const req of aplicables) {
+      const found = existing.find(d => d.tipo_documento === req.tipo);
+      if (!found) {
+        const newDoc: DocumentoExpediente = {
+          id: `doc-req-${expedienteId}-${req.tipo.toLowerCase()}`,
+          expediente_id: expedienteId,
+          tipo_documento: req.tipo,
+          titulo_requisito: req.titulo,
+          obligatorio: true,
+          estado_verificacion: 'PENDIENTE_CARGA'
+        };
+        all.push(newDoc);
+        existing.push(newDoc);
+        mutated = true;
+      }
+    }
+
+    if (mutated) {
+      this.safeSetItem(STORAGE_KEYS.DOCUMENTOS_EXPEDIENTE, all);
+    }
+    return existing;
+  }
+
+  public registrarDocumentoRequisitoEtapa1(params: {
+    expedienteId: string;
+    tipoDocumento: TipoDocumentoRequisitoEtapa1;
+    nombreArchivo: string;
+    archivoUrl: string;
+    hashSha256?: string;
+    tamanoBytes?: number;
+  }): DocumentoExpediente {
+    if (!params.archivoUrl) {
+      throw new Error('Debe adjuntar o generar un archivo PDF real antes de registrar el requisito.');
+    }
+    const all = this.getDocumentosExpedienteAll();
+    const def = REQUISITOS_OBLIGATORIOS_ETAPA1.find(r => r.tipo === params.tipoDocumento);
+    const id = `doc-req-${params.expedienteId}-${params.tipoDocumento.toLowerCase()}`;
+    const idx = all.findIndex(
+      d => d.id === id || (d.expediente_id === params.expedienteId && d.tipo_documento === params.tipoDocumento)
+    );
+
+    const record: DocumentoExpediente = {
+      ...(idx >= 0 ? all[idx] : {}),
+      id: idx >= 0 ? all[idx].id : id,
+      expediente_id: params.expedienteId,
+      tipo_documento: params.tipoDocumento,
+      titulo_requisito: def?.titulo || params.tipoDocumento,
+      nombre_archivo: params.nombreArchivo,
+      archivo_url: params.archivoUrl,
+      hash_sha256: params.hashSha256,
+      tamano_bytes: params.tamanoBytes,
+      obligatorio: true,
+      estado_verificacion: 'PRESENTADO',
+      observacion: undefined,
+      fecha_carga: new Date().toISOString()
+    };
+
+    if (idx >= 0) {
+      all[idx] = record;
+    } else {
+      all.push(record);
+    }
+    this.safeSetItem(STORAGE_KEYS.DOCUMENTOS_EXPEDIENTE, all);
+
+    // Sincronizar referencia en el expediente y activar candado documental E1
+    const expList = this.getExpedientes();
+    const exp = expList.find(e => e.id === params.expedienteId);
+    if (exp) {
+      exp.requiere_checklist_etapa1 = true;
+      exp.documentos_requisitos = all.filter(d => d.expediente_id === params.expedienteId);
+      if (exp.subactividad_etapa1 === 'OBSERVADO_STD' || exp.subactividad_etapa1 === 'OBSERVADO_UI') {
+        const remainingObs = exp.documentos_requisitos.some(d => d.estado_verificacion === 'OBSERVADO');
+        if (!remainingObs) {
+          exp.estado_expediente = 'EN_TRAMITE';
+          if (exp.estado_std_etapa1 === 'OBSERVADO_STD') {
+            exp.estado_std_etapa1 = 'PENDIENTE_MESA_PARTES';
+          }
+          exp.subactividad_etapa1 = 'PENDIENTE_DERIVACION_STD';
+        }
+      }
+      this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, expList);
+    }
+
+    this.notify();
+    return record;
+  }
+
+  public verificarDocumentoRequisitoEtapa1(
+    docId: string,
+    estado: 'VERIFICADO' | 'OBSERVADO',
+    observacion?: string
+  ): DocumentoExpediente | null {
+    const currentUser = this.getCurrentUser();
+    if (!hasRoleAllowed(currentUser.rol, ['Mesa de Partes (STD)', 'Unidad de Investigación'])) {
+      throw new Error('Permiso denegado: Solo Mesa de Partes (STD) o la Unidad de Investigación pueden verificar u observar requisitos.');
+    }
+    if (estado === 'OBSERVADO' && (!observacion || !observacion.trim())) {
+      throw new Error('Debe indicar el motivo específico de la observación documental.');
+    }
+
+    const all = this.getDocumentosExpedienteAll();
+    const idx = all.findIndex(d => d.id === docId);
+    if (idx < 0) return null;
+
+    const updated: DocumentoExpediente = {
+      ...all[idx],
+      estado_verificacion: estado,
+      verificado_por: `${currentUser.nombre} (${currentUser.rol})`,
+      fecha_verificacion: new Date().toISOString(),
+      observacion: estado === 'OBSERVADO' ? observacion?.trim() : undefined
+    };
+    all[idx] = updated;
+    this.safeSetItem(STORAGE_KEYS.DOCUMENTOS_EXPEDIENTE, all);
+
+    if (updated.expediente_id) {
+      const expList = this.getExpedientes();
+      const exp = expList.find(e => e.id === updated.expediente_id);
+      if (exp) {
+        exp.requiere_checklist_etapa1 = true;
+        exp.documentos_requisitos = all.filter(d => d.expediente_id === exp.id);
+        if (estado === 'OBSERVADO') {
+          exp.estado_expediente = 'OBSERVADO';
+          exp.subactividad_etapa1 = currentUser.rol === 'Unidad de Investigación' ? 'OBSERVADO_UI' : 'OBSERVADO_STD';
+          exp.comentarios_recientes = `Requisito ${updated.tipo_documento} OBSERVADO por ${currentUser.rol}: "${observacion?.trim()}".`;
+          this.agregarNotificacion({
+            expediente_id: exp.id,
+            codigo_std: exp.codigo_std,
+            origen_rol: currentUser.rol,
+            origen_nombre: currentUser.nombre,
+            destino_rol: 'Tesista',
+            destinatario_usuario_id: exp.tesista_id,
+            tipo_documento: 'NOTIFICACION',
+            canal: 'Ambos',
+            asunto: `Requisito Documental Observado (${updated.tipo_documento}) — ${exp.codigo_std}`,
+            mensaje: `Se observó el documento "${updated.titulo_requisito || updated.tipo_documento}": ${observacion?.trim()}. Ingrese a GEDIPI para cargar el PDF subsanado.`,
+            leido: false,
+            prioridad: 'ALTA'
+          });
+        }
+        this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, expList);
+      }
+    }
+
+    this.notify();
+    return updated;
+  }
+
+  public getEstadoChecklistEtapa1(expedienteId: string) {
+    const exp = this.getExpedienteById(expedienteId);
+    const docs = this.getDocumentosPorExpediente(expedienteId);
+    return verificarChecklistEtapa1(docs, exp?.es_asesor_externo);
   }
 
   public getCurrentUser(): Usuario {
@@ -1796,6 +2781,7 @@ class DBService {
     const foundUser = users.find(
       u =>
         u.email.toLowerCase() === cleanId ||
+        (u.username && u.username.toLowerCase() === cleanId) ||
         (u.dni && u.dni.toLowerCase() === cleanId) ||
         (u.codigo_universitario && u.codigo_universitario.toLowerCase() === cleanId) ||
         ((u as any).codigo_dni && String((u as any).codigo_dni).toLowerCase() === cleanId)
@@ -1838,23 +2824,7 @@ class DBService {
     }
 
     this.setCurrentUser(foundUser);
-
-    // Autenticar asíncronamente contra POST /api/auth/login en PostgreSQL para obtener token JWT firmado (SEC-A1)
-    fetch(`${BACKEND_API_URL}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        identifier: foundUser.email || identifier,
-        password: passwordInput || '123456'
-      })
-    })
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => {
-        if (data?.token) {
-          sessionStorage.setItem('gedipi_auth_token', data.token);
-        }
-      })
-      .catch(() => {});
+    this.authenticateSessionWithBackend(foundUser, passwordInput || '123456').catch(() => {});
 
     return { user: foundUser };
   }
@@ -1864,6 +2834,7 @@ class DBService {
     const match = users.find(u => u.rol === rol);
     if (match) {
       this.setCurrentUser(match);
+      this.authenticateSessionWithBackend(match).catch(() => {});
     } else {
       // Create a temporary profile for that role if not found
       const fallback: Usuario = {
@@ -1900,6 +2871,7 @@ class DBService {
   }
 
   public crearNuevoExpediente(params: {
+    tesista_id?: string;
     tesista_nombre: string;
     tesista_dni: string;
     tesista_codigo: string;
@@ -1907,6 +2879,7 @@ class DBService {
     escuela_profesional: string;
     titulo: string;
     linea_investigacion?: string;
+    asesor_id?: string;
     asesor_nombre?: string;
     nivel_academico?: NivelAcademicoUNDC;
     modalidad_titulacion?: ModalidadTitulacionUNDC;
@@ -1917,24 +2890,49 @@ class DBService {
     paginas_informe_tsp?: number;
   }): ExpedienteTitulacion {
     const list = this.getExpedientes();
+    const currentUser = this.getCurrentUser();
     const newId = `exp-undc-2026-${String(list.length + 1).padStart(3, '0')}`;
-    const newStd = `STD-2026-${String(450 + list.length).padStart(5, '0')}`;
-    const newTesistaId = `user-tesista-${Date.now()}`;
+    const codigoProyecto = `IS-2026-${String(list.length + 1).padStart(4, '0')}`;
+
+    const matchedTesista = this.getUsers().find(
+      u =>
+        (params.tesista_id && u.id === params.tesista_id) ||
+        (params.tesista_dni && u.dni === params.tesista_dni) ||
+        (params.tesista_codigo && u.codigo_universitario === params.tesista_codigo) ||
+        u.nombre.toLowerCase() === params.tesista_nombre.toLowerCase()
+    );
+    const resolvedTesistaId =
+      params.tesista_id ||
+      matchedTesista?.id ||
+      (currentUser?.rol === 'Tesista' ? currentUser.id : `user-tesista-${Date.now()}`);
+
+    const targetAsesorName = params.asesor_nombre || 'Dr. Víctor Raúl Sánchez Paredes';
+    const matchedAsesor = this.getUsers().find(
+      u =>
+        (params.asesor_id && u.id === params.asesor_id) ||
+        (u.rol === 'Asesor / Coasesor' && u.nombre.toLowerCase() === targetAsesorName.toLowerCase())
+    );
+    const resolvedAsesorId = params.asesor_id || matchedAsesor?.id || 'user-asesor-1';
 
     const newExp: ExpedienteTitulacion = {
       id: newId,
-      codigo_std: newStd,
+      codigo_std: '',
+      codigo_proyecto_institucional: codigoProyecto,
+      codigo_tramite_std_externo: null,
+      fecha_ingreso_std_externo: null,
+      estado_std_etapa1: 'PENDIENTE_MESA_PARTES',
+      requiere_checklist_etapa1: true,
       nivel_academico: params.nivel_academico || 'PREGRADO',
       modalidad_titulacion: params.modalidad_titulacion || 'Tesis de Pregrado',
       radar_codigo_publicacion: params.radar_codigo_publicacion,
-      tesista_id: newTesistaId,
+      tesista_id: resolvedTesistaId,
       tesista_nombre: params.tesista_nombre,
       coautor_nombre: params.coautor_nombre,
       coautor_dni: params.coautor_dni,
       experiencia_laboral_anios: params.experiencia_laboral_anios,
       paginas_informe_tsp: params.paginas_informe_tsp,
-      asesor_id: 'user-asesor-1',
-      asesor_nombre: params.asesor_nombre || 'Dr. Víctor Raúl Sánchez Paredes',
+      asesor_id: resolvedAsesorId,
+      asesor_nombre: targetAsesorName,
       titulo: params.titulo,
       resumen: 'Investigación académica desarrollada en el marco del Reglamento de Grados y Títulos de la UNDC.',
       objetivos: 'Desarrollar la investigación científica aplicando rigor metodológico institucional.',
@@ -1951,13 +2949,14 @@ class DBService {
       fecha_creacion: new Date().toISOString().substring(0, 10),
       facultad: params.facultad || 'Facultad de Ingeniería',
       escuela_profesional: params.escuela_profesional || 'Ingeniería de Sistemas e Informática',
-      comentarios_recientes: 'Nuevo expediente aperturado formalmente en la plataforma GEDIPI.'
+      comentarios_recientes: 'Nuevo expediente aperturado formalmente en la plataforma GEDIPI (Etapa 1 — Sin jurados preasignados).'
     };
 
     list.push(newExp);
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+    this.ensureChecklistEtapa1(newId);
 
-    // Crear sus 3 Informes Parciales iniciales
+    // Crear sus 3 Informes Parciales iniciales (desbloqueados recién al aprobar Etapa 3)
     const informesList = this.getInformes();
     informesList.push(
       {
@@ -1996,35 +2995,20 @@ class DBService {
     );
     this.safeSetItem(STORAGE_KEYS.INFORMES, JSON.stringify(informesList));
 
-    // Crear registro de Jurados
-    const juradosList = this.getJurados();
-    juradosList.push({
-      expediente_id: newId,
-      presidente_id: 'user-jurado-1',
-      presidente_nombre: 'Dr. Carlos Alberto Flores Quispe',
-      secretario_id: 'user-jurado-2',
-      secretario_nombre: 'Dra. María Elena Ramos Candela',
-      vocal_id: 'user-jurado-3',
-      vocal_nombre: 'Mg. Jorge Luis Chumpitaz Cárdenas',
-      resolucion_jurado: `RD-N°-0${220 + list.length}-2026-D-FII-UNDC`,
-      fecha_asignacion: new Date().toISOString().substring(0, 10),
-      dictamen_presidente: 'PENDIENTE',
-      dictamen_secretario: 'PENDIENTE',
-      dictamen_vocal: 'PENDIENTE'
-    });
-    this.safeSetItem(STORAGE_KEYS.JURADOS, JSON.stringify(juradosList));
+    // Nota P0: Prohibido insertar jurados fantasma o resolucion_jurado en Etapa 1.
+    // La fila en jurados_asignados se crea únicamente cuando el Comité propone la terna en Etapa 2.
 
-    // Agregar trámite STD en Mesa de Partes
+    // Registrar notificación interna de apertura de proyecto (sin inventar código STD externo)
     this.agregarNotificacion({
       expediente_id: newId,
-      codigo_std: newStd,
-      origen_rol: 'Mesa de Partes (STD)',
-      origen_nombre: 'Ventanilla Única UNDC',
+      codigo_std: codigoProyecto,
+      origen_rol: 'Tesista',
+      origen_nombre: params.tesista_nombre,
       destino_rol: 'Unidad de Investigación',
       tipo_documento: 'SOLICITUD',
       canal: 'Ambos',
-      asunto: `Apertura de Expediente STD ${newStd} - ${params.tesista_nombre}`,
-      mensaje: `Se ha generado un nuevo expediente para el graduando ${params.tesista_nombre} con código STD ${newStd}.`,
+      asunto: `Registro de Proyecto ${codigoProyecto} - ${params.tesista_nombre}`,
+      mensaje: `Proyecto ${codigoProyecto} registrado. Pendiente de envío de requisitos en Mesa de Partes Virtual.`,
       leido: false,
       prioridad: 'ALTA'
     });
@@ -2215,20 +3199,92 @@ class DBService {
     }));
   }
 
-  public getNotificacionesRecibidas(rolActual: RolUsuario): TramiteSTDNotificacion[] {
-    return this.getNotificaciones().filter(
-      n => matchesRol(n.destinoRol || n.destino_rol, rolActual) && !matchesRol(n.origenRol || n.origen_rol, rolActual)
-    );
+  private esRolPersonalAislado(rol: RolUsuario | string): boolean {
+    return rol === 'Tesista' || rol === 'Asesor / Coasesor' || rol === 'Jurado Evaluador';
   }
 
-  public getNotificacionesEnviadas(rolActual: RolUsuario): TramiteSTDNotificacion[] {
-    return this.getNotificaciones().filter(
-      n => matchesRol(n.origenRol || n.origen_rol, rolActual)
-    );
+  private usuarioPerteneceAExpedienteSegunRol(
+    expedienteId: string,
+    rol: RolUsuario | string,
+    usuarioId: string
+  ): boolean {
+    const exp = this.getExpedientes().find(e => e.id === expedienteId);
+    if (!exp) return false;
+    if (rol === 'Tesista') {
+      return exp.tesista_id === usuarioId;
+    }
+    if (rol === 'Asesor / Coasesor') {
+      return exp.asesor_id === usuarioId || exp.coasesor_id === usuarioId;
+    }
+    if (rol === 'Jurado Evaluador') {
+      const jur = this.getJuradoByExpedienteId(expedienteId);
+      const userObj =
+        this.getUsers().find(u => u.id === usuarioId) ||
+        (this.getCurrentUser()?.id === usuarioId ? this.getCurrentUser() : null);
+      return Boolean(userObj && this.obtenerCargoJuradoUsuario(userObj, exp, jur));
+    }
+    return true;
   }
 
-  public getContadorNoLeidas(rolActual: RolUsuario): number {
-    return this.getNotificacionesRecibidas(rolActual).filter(
+  public getNotificacionesRecibidas(rolActual: RolUsuario, usuarioId?: string): TramiteSTDNotificacion[] {
+    const activeUserId = usuarioId || this.getCurrentUser()?.id;
+    return this.getNotificaciones().filter(n => {
+      const roleMatch =
+        matchesRol(n.destinoRol || n.destino_rol, rolActual) &&
+        !matchesRol(n.origenRol || n.origen_rol, rolActual);
+      if (!roleMatch) return false;
+      if (n.destinatario_usuario_id) {
+        return activeUserId ? n.destinatario_usuario_id === activeUserId : false;
+      }
+      if (activeUserId && this.esRolPersonalAislado(rolActual) && n.expediente_id) {
+        return this.usuarioPerteneceAExpedienteSegunRol(n.expediente_id, rolActual, activeUserId);
+      }
+      return true;
+    });
+  }
+
+  public getNotificacionesEnviadas(rolActual: RolUsuario, usuarioId?: string): TramiteSTDNotificacion[] {
+    const activeUserId = usuarioId || this.getCurrentUser()?.id;
+    return this.getNotificaciones().filter(n => {
+      if (!matchesRol(n.origenRol || n.origen_rol, rolActual)) return false;
+      if (activeUserId && this.esRolPersonalAislado(rolActual)) {
+        if (n.remitente_usuario_id) {
+          return n.remitente_usuario_id === activeUserId;
+        }
+        if (n.expediente_id) {
+          return this.usuarioPerteneceAExpedienteSegunRol(n.expediente_id, rolActual, activeUserId);
+        }
+        const activeUser =
+          this.getUsers().find(u => u.id === activeUserId) ||
+          (this.getCurrentUser()?.id === activeUserId ? this.getCurrentUser() : null);
+        if (activeUser?.nombre) {
+          return String(n.origen_nombre || '').toLowerCase().includes(activeUser.nombre.toLowerCase());
+        }
+        return false;
+      }
+      return true;
+    });
+  }
+
+  public getNotificacionesVisiblesUsuario(rolActual: RolUsuario, usuarioId?: string): TramiteSTDNotificacion[] {
+    if (!this.esRolPersonalAislado(rolActual)) {
+      return this.getNotificaciones();
+    }
+    const recibidas = this.getNotificacionesRecibidas(rolActual, usuarioId);
+    const enviadas = this.getNotificacionesEnviadas(rolActual, usuarioId);
+    const seen = new Set<string>();
+    const combined: TramiteSTDNotificacion[] = [];
+    for (const item of [...recibidas, ...enviadas]) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        combined.push(item);
+      }
+    }
+    return combined.sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
+  }
+
+  public getContadorNoLeidas(rolActual: RolUsuario, usuarioId?: string): number {
+    return this.getNotificacionesRecibidas(rolActual, usuarioId).filter(
       n => !(n.leidoPorDestino ?? n.leido)
     ).length;
   }
@@ -2244,9 +3300,12 @@ class DBService {
     }
   }
 
-  public marcarTodasLeidas(rolActual?: RolUsuario) {
+  public marcarTodasLeidas(rolActual?: RolUsuario, usuarioId?: string) {
+    const targetIds = rolActual
+      ? new Set(this.getNotificacionesRecibidas(rolActual, usuarioId).map(n => n.id))
+      : null;
     const list = this.getNotificaciones().map(n => {
-      if (!rolActual || matchesRol(n.destinoRol || n.destino_rol, rolActual)) {
+      if (!targetIds || targetIds.has(n.id)) {
         return { ...n, leido: true, leidoPorDestino: true };
       }
       return n;
@@ -2260,6 +3319,23 @@ class DBService {
     const origenRol = notif.origenRol || notif.origen_rol;
     const destinoRol = notif.destinoRol || notif.destino_rol;
     const leido = notif.leido ?? notif.leidoPorDestino ?? false;
+    const currentUser = this.getCurrentUser();
+
+    let destinatarioUsuarioId = notif.destinatario_usuario_id;
+    if (!destinatarioUsuarioId && notif.expediente_id) {
+      const exp = this.getExpedientes().find(e => e.id === notif.expediente_id);
+      if (exp) {
+        if (destinoRol === 'Tesista') {
+          destinatarioUsuarioId = exp.tesista_id;
+        } else if (destinoRol === 'Asesor / Coasesor') {
+          destinatarioUsuarioId = exp.asesor_id;
+        }
+      }
+    }
+
+    const remitenteUsuarioId =
+      notif.remitente_usuario_id ||
+      (currentUser && matchesRol(origenRol, currentUser.rol) ? currentUser.id : undefined);
 
     // Auto-infer moduloDestinoId if not provided
     let moduloDestinoId = notif.moduloDestinoId;
@@ -2321,8 +3397,10 @@ class DBService {
       ...notif,
       origen_rol: origenRol,
       origenRol: origenRol,
+      remitente_usuario_id: remitenteUsuarioId,
       destino_rol: destinoRol,
       destinoRol: destinoRol,
+      destinatario_usuario_id: destinatarioUsuarioId,
       leido: leido,
       leidoPorDestino: leido,
       moduloDestinoId,
@@ -2359,6 +3437,8 @@ class DBService {
       actaData?: ActaComiteData;
       dependenciaId?: SelloDependenciaAnexo9['dependencia_id'];
       porcentajeSimilitud?: number;
+      documentos?: DocumentoExpediente[];
+      catalogoDocentes?: DocenteInvestigador[];
     }
   ): void {
     const rol = this.getCurrentUser()?.rol;
@@ -2394,6 +3474,8 @@ class DBService {
       actaData?: ActaComiteData;
       dependenciaId?: SelloDependenciaAnexo9['dependencia_id'];
       porcentajeSimilitud?: number;
+      documentos?: DocumentoExpediente[];
+      catalogoDocentes?: DocenteInvestigador[];
     }
   ): ResultadoPermisoPrecondicion {
     const rol = this.getCurrentUser()?.rol || 'Tesista';
@@ -2652,7 +3734,10 @@ class DBService {
     feria.conformidad_unidad = {
       emitida: true,
       fecha: conformidad.fecha_emision,
-      informe_url: `/docs/finfo/${conformidad.numero_informe}.pdf`
+      informe_url: buildMinimalInstitutionalPdfDataUrl(
+        `Informe de Conformidad Tecnica ${conformidad.numero_informe}`,
+        'Feria FINFO 2026 - Unidad de Investigacion UNDC'
+      )
     };
     feria.orden_compra_servicio.estado = 'ATENDIDA';
     feria.estado_pago_siaf = 'DEVENGADO';
@@ -2736,7 +3821,21 @@ class DBService {
       estado: 'PENDIENTE'
     };
     list.unshift(nueva);
-    this.safeSetItem(STORAGE_KEYS.SOLICITUDES_USUARIO, list);
+    const hasToken = typeof sessionStorage !== 'undefined' && Boolean(sessionStorage.getItem('gedipi_auth_token'));
+    if (hasToken) {
+      this.safeSetItem(STORAGE_KEYS.SOLICITUDES_USUARIO, list);
+    } else {
+      try {
+        localStorage.setItem(STORAGE_KEYS.SOLICITUDES_USUARIO, JSON.stringify(list));
+      } catch {
+        // ignore quota errors
+      }
+      fetch(`${BACKEND_API_URL}/auth/solicitar-cuenta`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nueva)
+      }).catch(() => {});
+    }
 
     // Notificar por correo institucional a la Unidad de Investigación
     this.agregarNotificacion({
@@ -2762,11 +3861,11 @@ class DBService {
     if (!item) return null;
 
     item.estado = 'APROBADO';
+    item.motivo_observacion = undefined;
     const tempPass = `Undc${Math.floor(1000 + Math.random() * 9000)}!`;
     item.password_temporal = tempPass;
-    this.safeSetItem(STORAGE_KEYS.SOLICITUDES_USUARIO, JSON.stringify(list));
 
-    // Crear o activar el usuario en la lista de usuarios
+    // Crear o activar el usuario en la lista de usuarios antes de persistir la solicitud con usuario_creado_id
     const users = this.getUsers();
     let existingUser = users.find(u => u.email.toLowerCase() === item.tesista_email.toLowerCase());
     if (!existingUser) {
@@ -2792,12 +3891,16 @@ class DBService {
     }
     this.safeSetItem(STORAGE_KEYS.USERS, JSON.stringify(users));
 
+    item.usuario_creado_id = existingUser.id;
+    this.safeSetItem(STORAGE_KEYS.SOLICITUDES_USUARIO, JSON.stringify(list));
+
     // Enviar correo de confirmación de acceso al tesista
     this.agregarNotificacion({
       codigo_std: 'GEDIPI-CREDENCIALES',
       origen_rol: 'Unidad de Investigación',
       origen_nombre: 'Dra. Elizabeth Ramos Huamán',
       destino_rol: 'Tesista',
+      destinatario_usuario_id: existingUser.id,
       tipo_documento: 'NOTIFICACION',
       canal: 'Correo Electrónico',
       asunto: '¡Tu cuenta en GEDIPI ha sido creada y activada con éxito! — UNDC',
@@ -2808,6 +3911,48 @@ class DBService {
 
     this.notify();
     return { user: existingUser, pass: tempPass };
+  }
+
+  public observarSolicitudUsuario(
+    id: string,
+    motivo: string,
+    rechazarDefinitivo = false
+  ): SolicitudUsuarioGEDIPI | null {
+    const currentUser = this.getCurrentUser();
+    if (!hasRoleAllowed(currentUser.rol, ['Unidad de Investigación', 'Mesa de Partes (STD)'])) {
+      throw new Error('Permiso denegado: Solo la Unidad de Investigación puede observar o rechazar solicitudes de usuario GEDIPI.');
+    }
+    if (!motivo || !motivo.trim()) {
+      throw new Error('Debe consignar el motivo de la observación o rechazo de la solicitud.');
+    }
+    const list = this.getSolicitudesUsuario();
+    const item = list.find(s => s.id === id);
+    if (!item) return null;
+
+    item.estado = rechazarDefinitivo ? 'RECHAZADO' : 'OBSERVADO';
+    item.motivo_observacion = motivo.trim();
+    item.observaciones = `${rechazarDefinitivo ? 'RECHAZADO' : 'OBSERVADO'} (${new Date().toISOString().slice(0, 10)}): ${motivo.trim()}`;
+    this.safeSetItem(STORAGE_KEYS.SOLICITUDES_USUARIO, JSON.stringify(list));
+
+    const targetSolUser = this.getUsers().find(
+      u => u.email.toLowerCase() === (item.tesista_email || '').toLowerCase()
+    );
+    this.agregarNotificacion({
+      codigo_std: 'GEDIPI-SOLICITUD-OBS',
+      origen_rol: 'Unidad de Investigación',
+      origen_nombre: currentUser.nombre || 'Dra. Elizabeth Ramos Huamán',
+      destino_rol: 'Tesista',
+      destinatario_usuario_id: item.usuario_creado_id || targetSolUser?.id || `solicitud:${item.id}`,
+      tipo_documento: 'NOTIFICACION',
+      canal: 'Correo Electrónico',
+      asunto: `Solicitud de acceso GEDIPI ${item.estado} — ${item.tesista_nombre}`,
+      mensaje: `Estimado(a) ${item.tesista_nombre}, su solicitud de creación de cuenta GEDIPI presenta estado ${item.estado}. Motivo: "${motivo.trim()}".`,
+      leido: false,
+      prioridad: 'ALTA'
+    });
+
+    this.notify();
+    return item;
   }
 
   // --- Motor de Duplicidad BOT GEDIPI (Actividad 3 — Unificado en src/utils/similitud.ts) ---
@@ -2836,24 +3981,117 @@ class DBService {
     }
   }
 
+  public vincularTramiteStdEtapa1Local(expedienteId: string, codigoStdReal: string, fechaIngreso?: string): ExpedienteTitulacion | null {
+    const cleanStd = String(codigoStdReal || '').trim();
+    if (!cleanStd) {
+      throw new Error('Debe ingresar el N° de Trámite STD real emitido por Mesa de Partes Virtual.');
+    }
+    const list = this.getExpedientes();
+    const dup = list.find(
+      e =>
+        e.id !== expedienteId &&
+        String(e.codigo_tramite_std_externo || '').trim().toLowerCase() === cleanStd.toLowerCase()
+    );
+    if (dup) {
+      throw new Error(`El N° de Trámite STD "${cleanStd}" ya se encuentra vinculado a otro expediente.`);
+    }
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp) return null;
+
+    const docs = this.ensureChecklistEtapa1(expedienteId);
+    const chk = verificarChecklistEtapa1(docs, exp.es_asesor_externo);
+    if (!chk.todosPresentados) {
+      throw new Error(chk.motivo || 'Debe cargar los 4 PDFs obligatorios antes de vincular el Trámite STD.');
+    }
+
+    const fechaIso = fechaIngreso ? new Date(fechaIngreso).toISOString() : new Date().toISOString();
+    exp.codigo_tramite_std_externo = cleanStd;
+    exp.codigo_std = cleanStd;
+    exp.fecha_ingreso_std_externo = fechaIso;
+    exp.estado_std_etapa1 = 'INGRESADO_STD';
+    exp.subactividad_etapa1 = 'INGRESADO_STD';
+    exp.estado_expediente = 'EN_TRAMITE';
+    exp.observacion_std_etapa1 = undefined;
+    exp.comentarios_recientes = `Trámite STD N° ${cleanStd} vinculado por el tesista con los 4 PDFs adjuntos. Pendiente de derivación en Mesa de Partes (STD).`;
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    this.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: cleanStd,
+      origen_rol: 'Tesista',
+      origen_nombre: exp.tesista_nombre,
+      destino_rol: 'Mesa de Partes (STD)',
+      tipo_documento: 'SOLICITUD',
+      canal: 'STD',
+      asunto: `Recepción Trámite STD ${cleanStd} — Proyecto ${exp.codigo_proyecto_institucional || exp.id}`,
+      mensaje: `El tesista ${exp.tesista_nombre} vinculó el N° de Trámite STD ${cleanStd} con el Cargo de Mesa de Partes Virtual y los 3 requisitos firmados.`,
+      leido: false,
+      prioridad: 'ALTA'
+    });
+    this.notify();
+    return exp;
+  }
+
+  public observarTramiteStdEtapa1Local(expedienteId: string, motivo: string): ExpedienteTitulacion | null {
+    const currentUser = this.getCurrentUser();
+    if (!hasRoleAllowed(currentUser.rol, ['Mesa de Partes (STD)'])) {
+      throw new Error('Permiso denegado: Solo Mesa de Partes (STD) puede observar la recepción del Trámite STD.');
+    }
+    const cleanMotivo = String(motivo || '').trim();
+    if (!cleanMotivo) {
+      throw new Error('Debe indicar el motivo de la observación de Mesa de Partes.');
+    }
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp) return null;
+
+    exp.estado_std_etapa1 = 'OBSERVADO_STD';
+    exp.subactividad_etapa1 = 'OBSERVADO_STD';
+    exp.estado_expediente = 'OBSERVADO';
+    exp.observacion_std_etapa1 = cleanMotivo;
+    exp.comentarios_recientes = `Observado por Mesa de Partes (STD): ${cleanMotivo}`;
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    this.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: exp.codigo_tramite_std_externo || exp.codigo_proyecto_institucional || exp.id,
+      origen_rol: 'Mesa de Partes (STD)',
+      origen_nombre: currentUser.nombre || 'Mesa de Partes (STD)',
+      destino_rol: 'Tesista',
+      destinatario_usuario_id: exp.tesista_id,
+      tipo_documento: 'NOTIFICACION',
+      canal: 'Ambos',
+      asunto: `Trámite STD Observado — ${exp.codigo_proyecto_institucional || exp.id}`,
+      mensaje: `Mesa de Partes (STD) observó el trámite: ${cleanMotivo}. Corrija el N° STD o reemplace el PDF y vuelva a enviar.`,
+      leido: false,
+      prioridad: 'ALTA'
+    });
+    this.notify();
+    return exp;
+  }
+
   public derivarExpedienteSTD(expedienteId: string, origenRol: RolUsuario, destinoRol: RolUsuario, mensaje: string) {
     const list = this.getExpedientes();
     const exp = list.find(e => e.id === expedienteId);
     if (exp) {
-      this.assertPermiso('E1_DERIVAR_STD', exp);
-      exp.subactividad_etapa1 = 'EN_EVALUACION_ASESOR_UI';
+      const docs = this.getDocumentosPorExpediente(expedienteId);
+      const extraDocs = docs.length > 0 || exp.requiere_checklist_etapa1 ? docs : undefined;
+      this.assertPermiso('E1_DERIVAR_STD', exp, { documentos: extraDocs });
+      exp.estado_expediente = 'EN_TRAMITE';
+      exp.estado_std_etapa1 = 'DERIVADO_A_UI';
+      exp.subactividad_etapa1 = 'DERIVADO_UNIDAD';
       exp.comentarios_recientes = `Derivado por Mesa de Partes (STD) a la Unidad de Investigación. Proveído: ${mensaje}`;
       this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
 
       this.agregarNotificacion({
         expediente_id: exp.id,
-        codigo_std: exp.codigo_std,
+        codigo_std: exp.codigo_tramite_std_externo || exp.codigo_std || exp.codigo_proyecto_institucional || exp.id,
         origen_rol: origenRol,
         origen_nombre: 'Especialista Mesa de Partes STD',
         destino_rol: destinoRol,
         tipo_documento: 'OFICIO',
         canal: 'STD',
-        asunto: `Derivación de Expediente ${exp.codigo_std} para emisión de Informe Técnico de Asesor`,
+        asunto: `Derivación de Expediente ${exp.codigo_tramite_std_externo || exp.codigo_std} para verificación y designación de asesor`,
         mensaje: mensaje,
         leido: false,
         prioridad: 'ALTA'
@@ -2866,8 +4104,36 @@ class DBService {
     const list = this.getExpedientes();
     const exp = list.find(e => e.id === expedienteId);
     if (exp) {
-      this.assertPermiso('E1_INFORME_TECNICO_ASESOR', exp);
+      const docs = this.getDocumentosPorExpediente(expedienteId);
+      const extraDocs = docs.length > 0 || exp.requiere_checklist_etapa1 ? docs : undefined;
+      this.assertPermiso('E1_INFORME_TECNICO_ASESOR', exp, { documentos: extraDocs });
       exp.informe_tecnico_data = informe;
+
+      if (informe.pronunciamiento !== 'PROCEDENTE') {
+        exp.estado_expediente = 'OBSERVADO';
+        exp.subactividad_etapa1 = 'OBSERVADO_UI';
+        exp.comentarios_recientes = `Informe Técnico N° ${informe.numero_informe} emitido con pronunciamiento ${informe.pronunciamiento}. Devuelto al Tesista para subsanar observaciones antes de elevar a Decanato.`;
+        this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+        this.agregarNotificacion({
+          expediente_id: exp.id,
+          codigo_std: exp.codigo_std,
+          origen_rol: 'Unidad de Investigación',
+          origen_nombre: 'Dra. Elizabeth Ramos Huamán',
+          destino_rol: 'Tesista',
+          destinatario_usuario_id: exp.tesista_id,
+          tipo_documento: 'INFORME_TECNICO',
+          canal: 'Ambos',
+          asunto: `Informe Técnico N° ${informe.numero_informe} (${informe.pronunciamiento}) — Subsanación Requerida (${exp.codigo_std})`,
+          mensaje: `La Unidad de Investigación emitió el Informe Técnico N° ${informe.numero_informe} con pronunciamiento ${informe.pronunciamiento}: "${informe.analisis_viabilidad}". Subsane las observaciones en GEDIPI para continuar el trámite.`,
+          leido: false,
+          prioridad: 'URGENTE'
+        });
+        this.notify();
+        return;
+      }
+
+      exp.estado_expediente = 'EN_TRAMITE';
       exp.subactividad_etapa1 = 'PENDIENTE_RD_ASESOR';
       exp.comentarios_recientes = `Informe Técnico N° ${informe.numero_informe} emitido con pronunciamiento ${informe.pronunciamiento}. Elevado a Decanato para emisión de Resolución.`;
       this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
@@ -2897,25 +4163,103 @@ class DBService {
       exp.resolucion_asesor_data = resolucion;
       exp.resolucion_asesor_nro = resolucion.numero_resolucion;
       exp.subactividad_etapa1 = 'RESOLUCION_EMITIDA';
-      exp.comentarios_recientes = `Resolución de Decanato ${resolucion.numero_resolucion} emitida y firmada digitalmente por el Decano.`;
+      exp.comentarios_recientes = `Resolución de Decanato ${resolucion.numero_resolucion} emitida y firmada digitalmente por el Decano. Pendiente de derivación administrativa a la Unidad de Investigación.`;
       this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
-
-      this.agregarNotificacion({
-        expediente_id: exp.id,
-        codigo_std: exp.codigo_std,
-        origen_rol: 'Decanato',
-        origen_nombre: 'Dr. Fernando Morales Bustamante',
-        destino_rol: 'Unidad de Investigación',
-        tipo_documento: 'RESOLUCION',
-        canal: 'Ambos',
-        asunto: `Notificación de ${resolucion.numero_resolucion}: Designación Oficial de Asesor`,
-        mensaje: `Se remite la Resolución Decanal para conocimiento y notificación simultánea al tesista y al docente asesor designado.`,
-        leido: false,
-        prioridad: 'URGENTE',
-        documento_url: `/docs/resoluciones/${resolucion.numero_resolucion.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`
-      });
       this.notify();
     }
+  }
+
+  /**
+   * Actividad 1.7b - Decanato deriva administrativamente la RD de Asesor hacia la Unidad de Investigación
+   */
+  public derivarResolucionAsesorAUnidad(
+    expedienteId: string,
+    payload?: { cargoStd?: string; proveido?: string }
+  ) {
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp || !exp.resolucion_asesor_data) return;
+    this.assertPermiso('E1_DERIVAR_RD_UI', exp);
+
+    const currentUser = this.getCurrentUser();
+    const ahoraIso = new Date().toISOString();
+    const cargoStd = payload?.cargoStd || `CARGO-DEC-${exp.codigo_std}`;
+    const proveido =
+      payload?.proveido ||
+      `Pase a la Unidad de Investigación adjuntando la Resolución Decanal original (${exp.resolucion_asesor_data.numero_resolucion}) firmada para su registro de recepción y notificación al tesista y asesor designado.`;
+
+    exp.resolucion_asesor_data = {
+      ...exp.resolucion_asesor_data,
+      fecha_derivacion_ui: ahoraIso,
+      codigo_cargo_derivacion_decano: cargoStd,
+      proveido_derivacion_decano: proveido,
+      derivado_a_ui_por: currentUser?.nombre || 'Decano FIA'
+    };
+    exp.subactividad_etapa1 = 'RD_ASESOR_DERIVADA_UI';
+    exp.comentarios_recientes = `Decanato derivó la ${exp.resolucion_asesor_data.numero_resolucion} a la Unidad de Investigación (Cargo: ${cargoStd}). Pendiente de recepción formal.`;
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    this.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: exp.codigo_std,
+      origen_rol: 'Decanato',
+      origen_nombre: currentUser?.nombre || 'Dr. Fernando Morales Bustamante',
+      destino_rol: 'Unidad de Investigación',
+      tipo_documento: 'RESOLUCION',
+      canal: 'Ambos',
+      asunto: `Derivación de ${exp.resolucion_asesor_data.numero_resolucion}: Designación Oficial de Asesor (${cargoStd})`,
+      mensaje: `${proveido} (Expediente ${exp.codigo_std})`,
+      leido: false,
+      prioridad: 'URGENTE',
+      documento_url: exp.resolucion_asesor_data.archivo_pdf_url
+    });
+    this.notify();
+  }
+
+  /**
+   * Actividad 1.8a - La Unidad de Investigación recibe la RD de Asesor y registra formalmente su recepción
+   */
+  public recepcionarResolucionAsesorUnidad(
+    expedienteId: string,
+    payload?: { cargoStd?: string; proveido?: string }
+  ) {
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp || !exp.resolucion_asesor_data) return;
+    this.assertPermiso('E1_RECEPCIONAR_RD_UI', exp);
+
+    const currentUser = this.getCurrentUser();
+    const ahoraIso = new Date().toISOString();
+    const cargoRecepcion = payload?.cargoStd || `REC-UI-${exp.codigo_std}`;
+    const proveido =
+      payload?.proveido ||
+      `Recepcionada la Resolución Decanal ${exp.resolucion_asesor_data.numero_resolucion} en la Unidad de Investigación. Lista para notificación individual al tesista y asesor.`;
+
+    exp.resolucion_asesor_data = {
+      ...exp.resolucion_asesor_data,
+      recepcionada_ui: true,
+      fecha_recepcion_ui: ahoraIso,
+      usuario_receptor_ui: currentUser?.nombre || 'Directora de Unidad de Investigación',
+      codigo_cargo_recepcion_ui: cargoRecepcion,
+      proveido_recepcion_ui: proveido
+    };
+    exp.subactividad_etapa1 = 'RD_ASESOR_RECEPCIONADA_UI';
+    exp.comentarios_recientes = `Unidad de Investigación registró recepción formal (${cargoRecepcion}) de ${exp.resolucion_asesor_data.numero_resolucion}. Lista para envío al tesista y asesor.`;
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    const reg = this.getResolucionFirmadaPorExpediente(exp.id, 'paso-d1');
+    if (reg) {
+      this.guardarResolucionFirmadaDecanato({
+        ...reg,
+        recepcionadoUi: true,
+        fechaRecepcionUi: ahoraIso,
+        usuarioReceptorUi: currentUser?.nombre || 'Unidad de Investigación',
+        proveidoRecepcionUi: proveido,
+        codigoCargoStd: cargoRecepcion
+      });
+    }
+
+    this.notify();
   }
 
   public notificarResolucionYPasarEtapa2(expedienteId: string) {
@@ -2923,40 +4267,47 @@ class DBService {
     const exp = list.find(e => e.id === expedienteId);
     if (exp) {
       this.assertPermiso('E1_NOTIFICAR_PASE_ETAPA2', exp);
+      const nroRd = exp.resolucion_asesor_nro || exp.resolucion_asesor_data?.numero_resolucion || 'RD de Designación de Asesor';
+      const pdfUrl = exp.resolucion_asesor_data?.archivo_pdf_url;
+
       exp.subactividad_etapa1 = 'NOTIFICADO_ETAPA2';
       exp.etapa_actual = 2; // Transición reglamentaria a Etapa 2
       exp.subactividad_etapa2 = exp.subactividad_etapa2 || 'SUBIDA_PROYECTO';
-      exp.comentarios_recientes = 'Resolución de Asesor notificada con éxito. El expediente pasa a Etapa 2: Proyecto y Jurado.';
+      exp.comentarios_recientes = `Resolución de Asesor (${nroRd}) notificada oficialmente al tesista y asesor designado. El expediente avanza a Etapa 2: Anteproyecto y Solicitud de Jurado.`;
       this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
 
-      // Notificación multicanal (STD + Correo) al Tesista
+      // Notificación individualizada al Tesista titular adjuntando PDF original de la RD
       this.agregarNotificacion({
         expediente_id: exp.id,
         codigo_std: exp.codigo_std,
         origen_rol: 'Unidad de Investigación',
         origen_nombre: 'Dra. Elizabeth Ramos Huamán',
         destino_rol: 'Tesista',
+        destinatario_usuario_id: exp.tesista_id,
         tipo_documento: 'RESOLUCION',
         canal: 'Ambos',
-        asunto: `¡Notificación Oficial! Resolución Decanal de Designación de Asesor (${exp.codigo_std})`,
-        mensaje: `Estimado(a) ${exp.tesista_nombre}, se le notifica que mediante Resolución Decanal se ha oficializado al ${exp.asesor_nombre} como su Asesor Principal. Su expediente ha avanzado a la Etapa 2: Proyecto y Jurado. Ya puede registrar su proyecto en GEDIPI para la validación del Comité de Investigación.`,
+        asunto: `Resolución Decanal ${nroRd}: Designación de Asesor (${exp.codigo_std})`,
+        mensaje: `Estimado(a) ${exp.tesista_nombre}, la Unidad de Investigación le remite oficialmente la ${nroRd} que designa a ${exp.asesor_nombre} como su Asesor Principal. Ya puede visualizar/descargar el PDF original e iniciar la Etapa 2 subiendo su anteproyecto.`,
         leido: false,
-        prioridad: 'URGENTE'
+        prioridad: 'URGENTE',
+        documento_url: pdfUrl
       });
 
-      // Notificación al Asesor
+      // Notificación individualizada al Asesor designado adjuntando PDF original de la RD
       this.agregarNotificacion({
         expediente_id: exp.id,
         codigo_std: exp.codigo_std,
         origen_rol: 'Unidad de Investigación',
         origen_nombre: 'Dra. Elizabeth Ramos Huamán',
         destino_rol: 'Asesor / Coasesor',
+        destinatario_usuario_id: exp.asesor_id,
         tipo_documento: 'RESOLUCION',
         canal: 'Ambos',
-        asunto: `Designación Oficial como Asesor de Tesis - ${exp.tesista_nombre}`,
-        mensaje: `Estimado(a) ${exp.asesor_nombre}, mediante Resolución Decanal ha sido oficializado como Asesor Principal de la tesis del bachiller ${exp.tesista_nombre}. Puede acceder a GEDIPI para emitir su visto bueno al proyecto de investigación.`,
+        asunto: `Designación Oficial como Asesor (${nroRd}) - ${exp.tesista_nombre}`,
+        mensaje: `Estimado(a) ${exp.asesor_nombre}, mediante ${nroRd} ha sido oficializado como Asesor Principal de la tesis de ${exp.tesista_nombre}. Puede descargar el PDF original de su resolución en su portal GEDIPI.`,
         leido: false,
-        prioridad: 'ALTA'
+        prioridad: 'ALTA',
+        documento_url: pdfUrl
       });
 
       this.notify();
@@ -2980,35 +4331,49 @@ class DBService {
     if (!exp) return;
     this.assertPermiso('E2_VBO_ASESOR', exp);
 
+    const currentUser = this.getCurrentUser();
+    if (
+      currentUser?.rol === 'Asesor / Coasesor' &&
+      exp.asesor_id &&
+      exp.asesor_id !== currentUser.id &&
+      exp.coasesor_id !== currentUser.id &&
+      exp.asesor_nombre.toLowerCase() !== currentUser.nombre.toLowerCase()
+    ) {
+      throw new Error(
+        `Acceso denegado: Solo el asesor titular designado (${exp.asesor_nombre}) puede emitir el Visto Bueno sobre este anteproyecto.`
+      );
+    }
+
     const fechaHoy = new Date().toISOString();
     exp.vbo_asesor_proyecto = {
       emitido: aprobado,
       fecha: fechaHoy,
       comentarios: comentarios,
-      firma_digital: `Firma Digital Oficial: ${exp.asesor_nombre} (DNI ${exp.asesor_id === 'user-asesor-1' ? '21854963' : '31456987'} - UNDC)`
+      firma_digital: `Firma Digital Oficial: ${exp.asesor_nombre} (UNDC)`
     };
 
     exp.subactividad_etapa2 = 'REVISION_VBO_ASESOR';
     exp.comentarios_recientes = aprobado
-      ? `El Asesor ${exp.asesor_nombre} otorgó el Visto Bueno (V°B°) formal al Proyecto de Tesis. El tesista puede ahora tramitar la Solicitud de Jurado vía STD.`
-      : `El Asesor ${exp.asesor_nombre} formuló observaciones al borrador de Proyecto. Se requiere subsanación previa a la elevación a Jurado.`;
+      ? `El Asesor ${exp.asesor_nombre} otorgó el Visto Bueno (V°B°) formal al Proyecto de Tesis. El tesista debe presentar ahora el FUT por Mesa de Partes (STD) solicitando Jurado Evaluador.`
+      : `El Asesor ${exp.asesor_nombre} formuló observaciones al borrador de Proyecto. Se requiere nueva versión corregida y V°B° antes de tramitar el FUT.`;
 
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
 
-    // Notificación en STD y correo al Tesista
+    // Notificación en STD y correo al Tesista titular
     this.agregarNotificacion({
       expediente_id: exp.id,
       codigo_std: exp.codigo_std,
       origen_rol: 'Asesor / Coasesor',
       origen_nombre: exp.asesor_nombre,
       destino_rol: 'Tesista',
+      destinatario_usuario_id: exp.tesista_id,
       tipo_documento: 'OFICIO',
       canal: 'Ambos',
       asunto: aprobado
         ? `¡Visto Bueno Otorgado al Proyecto! (${exp.codigo_std})`
         : `Observaciones al Proyecto de Tesis (${exp.codigo_std})`,
       mensaje: aprobado
-        ? `Estimado(a) ${exp.tesista_nombre}, he revisado su Proyecto de Tesis y confirmo mi V°B° formal. Proceda a generar su FUT para solicitar la designación de Jurado Evaluador ante Mesa de Partes.`
+        ? `Estimado(a) ${exp.tesista_nombre}, he revisado su Proyecto de Tesis y confirmo mi V°B° formal. Proceda a presentar su FUT por Mesa de Partes (STD) solicitando designación de Jurado Evaluador.`
         : `Estimado(a) ${exp.tesista_nombre}, he registrado las siguientes observaciones a su proyecto: ${comentarios}.`,
       leido: false,
       prioridad: aprobado ? 'ALTA' : 'URGENTE'
@@ -3086,7 +4451,15 @@ class DBService {
     this.assertPermiso('E2_SUBIR_PROYECTO', exp);
 
     const ahoraIso = new Date().toISOString();
-    const resolvedUrl = metadata?.url || `/docs/proyectos/${archivoNombre}`;
+    const resolvedUrl = metadata?.url || '';
+    if (!resolvedUrl) {
+      throw new Error('No se recibió una URL real del archivo PDF cargado.');
+    }
+
+    // Si existía un V°B° o FUT de una versión anterior del anteproyecto, invalidar para exigir nueva revisión
+    if (exp.proyecto_url && exp.proyecto_url !== resolvedUrl && exp.vbo_asesor_proyecto?.emitido) {
+      exp.vbo_asesor_proyecto = undefined;
+    }
 
     exp.proyecto_url = resolvedUrl;
     exp.proyecto_nombre = archivoNombre;
@@ -3094,7 +4467,7 @@ class DBService {
     if (metadata?.hashSha256) exp.proyecto_hash_sha256 = metadata.hashSha256;
     if (metadata?.sizeBytes !== undefined) exp.proyecto_tamano_bytes = metadata.sizeBytes;
     if (exp.etapa_actual === 2) {
-      exp.subactividad_etapa2 = 'SUBIDA_PROYECTO';
+      exp.subactividad_etapa2 = 'REVISION_VBO_ASESOR';
     }
 
     const prevArchivos = (exp.archivos_reales_subidos || []).filter(
@@ -3144,19 +4517,45 @@ class DBService {
    */
   public solicitarJuradoMesaPartesSTD(
     expedienteId: string,
-    petitorio: string = 'Solicito conformación y designación oficial de Jurado Evaluador para el Proyecto de Tesis aprobado por mi Asesor.'
+    petitorio: string = 'Solicito conformación y designación oficial de Jurado Evaluador para el Proyecto de Tesis aprobado por mi Asesor.',
+    futMetadata?: {
+      url: string;
+      filename: string;
+      hashSha256?: string;
+      codigoFut?: string;
+    }
   ) {
     const list = this.getExpedientes();
     const exp = list.find(e => e.id === expedienteId);
     if (!exp) return;
     this.assertPermiso('E2_SOLICITAR_JURADO_STD', exp);
 
-    exp.subactividad_etapa2 = 'DERIVACION_COMITE';
-    exp.comentarios_recientes = `Solicitud de Jurado registrada formalmente en Mesa de Partes (STD-${exp.codigo_std}). En espera de proveído y derivación a la Unidad de Investigación.`;
+    if (!futMetadata?.url) {
+      throw new Error('Debe adjuntar o generar el documento PDF oficial del FUT antes de enviarlo a Mesa de Partes.');
+    }
+
+    const ahoraIso = new Date().toISOString();
+    const codigoFut = futMetadata.codigoFut || `FUT-${exp.codigo_std}`;
+    exp.fut_jurado_url = futMetadata.url;
+    exp.fut_jurado_nombre = futMetadata.filename;
+    exp.fut_jurado_hash_sha256 = futMetadata.hashSha256;
+    exp.solicitud_jurado_fut_data = {
+      codigo_fut: codigoFut,
+      petitorio: petitorio.trim(),
+      fecha_ingreso: ahoraIso,
+      solicitante_id: exp.tesista_id,
+      solicitante_nombre: exp.tesista_nombre,
+      archivo_pdf_url: futMetadata.url,
+      archivo_pdf_nombre: futMetadata.filename,
+      hash_pdf_sha256: futMetadata.hashSha256,
+      derivado_a_ui: false
+    };
+    exp.subactividad_etapa2 = 'FUT_INGRESADO_STD';
+    exp.comentarios_recientes = `FUT (${codigoFut}) registrado formalmente por el tesista en Mesa de Partes (STD). En espera de recepción y derivación por Mesa de Partes.`;
 
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
 
-    // Notificación en STD para Mesa de Partes y Unidad de Investigación
+    // Notificación en STD únicamente hacia Mesa de Partes (STD) adjuntando PDF real del FUT
     this.agregarNotificacion({
       expediente_id: exp.id,
       codigo_std: exp.codigo_std,
@@ -3165,10 +4564,61 @@ class DBService {
       destino_rol: 'Mesa de Partes (STD)',
       tipo_documento: 'FUT',
       canal: 'STD',
-      asunto: `Ingreso de Trámite: Solicitud de Jurado Evaluador - ${exp.codigo_std}`,
-      mensaje: `El tesista ${exp.tesista_nombre} adjunta FUT formal, Proyecto de Tesis con V°B° de su Asesor (${exp.asesor_nombre}) solicitando la conformación de la comisión dictaminadora.`,
+      asunto: `Ingreso FUT (${codigoFut}): Solicitud de Jurado Evaluador - ${exp.codigo_std}`,
+      mensaje: `El tesista ${exp.tesista_nombre} presenta FUT solicitando designación de Jurado Evaluador con V°B° previo de su Asesor (${exp.asesor_nombre}). Petitorio: ${petitorio.trim()}`,
       leido: false,
-      prioridad: 'ALTA'
+      prioridad: 'ALTA',
+      documento_url: futMetadata.url
+    });
+
+    this.notify();
+  }
+
+  /**
+   * Actividad 2.2b - Mesa de Partes (STD) recepciona el FUT de Solicitud de Jurados y lo deriva a la Unidad/Comité
+   */
+  public recepcionarDerivarFutJuradoMesaPartes(
+    expedienteId: string,
+    payload?: { cargoRecepcion?: string; proveido?: string }
+  ) {
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp || !exp.solicitud_jurado_fut_data) return;
+    this.assertPermiso('E2_RECEPCIONAR_DERIVAR_FUT_MP', exp);
+
+    const currentUser = this.getCurrentUser();
+    const ahoraIso = new Date().toISOString();
+    const cargo = payload?.cargoRecepcion || `MP-STD-JUR-${exp.codigo_std}`;
+    const proveido =
+      payload?.proveido ||
+      `FUT recepcionado en Mesa de Partes Virtual con V°B° de Asesor verificado. Se deriva el expediente ${exp.codigo_std} para validación de similitud y designación de terna de jurados.`;
+
+    exp.solicitud_jurado_fut_data = {
+      ...exp.solicitud_jurado_fut_data,
+      cargo_recepcion_mp: cargo,
+      fecha_recepcion_mp: ahoraIso,
+      receptor_mp: currentUser?.nombre || 'Especialista Mesa de Partes STD',
+      proveido_derivacion_mp: proveido,
+      derivado_a_ui: true
+    };
+    exp.subactividad_etapa2 = 'FUT_DERIVADO_UI';
+    exp.comentarios_recientes = `Mesa de Partes (STD) recepcionó y derivó el FUT (${cargo}) para trámite de designación de jurados.`;
+
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    this.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: exp.codigo_std,
+      origen_rol: 'Mesa de Partes (STD)',
+      origen_nombre: currentUser?.nombre || 'Mesa de Partes UNDC',
+      destino_rol: 'Unidad de Investigación',
+      tipo_documento: 'FUT',
+      canal: 'Ambos',
+      asunto: `Derivación FUT de Jurado Evaluador (${cargo}) - ${exp.codigo_std}`,
+      mensaje: proveido,
+      leido: false,
+      prioridad: 'ALTA',
+      documento_url: exp.solicitud_jurado_fut_data.archivo_pdf_url
     });
 
     this.notify();
@@ -3214,42 +4664,99 @@ class DBService {
    */
   public proponerTernaComite(
     expedienteId: string,
-    actaData: ActaComiteData
+    actaData: ActaComiteData,
+    posgradoExtra?: {
+      esPosgrado?: boolean;
+      vocal2?: { id: string; nombre: string };
+      vocal3?: { id: string; nombre: string };
+      accesitario2?: { id: string; nombre: string };
+    }
   ) {
     const list = this.getExpedientes();
     const exp = list.find(e => e.id === expedienteId);
     if (!exp) return;
-    this.assertPermiso('E2_PROPONER_TERNA_COMITE', exp, { actaData });
 
-    const normalizeStr = (val?: string) =>
-      (val || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/^(dr\.|dra\.|mg\.|ing\.|lic\.)\s*/i, '')
-        .trim();
+    const catalogoVivo = this.getCatalogoDocentes();
+    this.assertPermiso('E2_PROPONER_TERNA_COMITE', exp, { actaData, catalogoDocentes: catalogoVivo });
 
+    const normalizeStr = (val?: string) => normalizePersonName(val);
     const users = this.getUsers();
     const asesorUser = users.find(u => u.id === exp.asesor_id);
     const coasesorUser = exp.coasesor_id ? users.find(u => u.id === exp.coasesor_id) : undefined;
+    const prevJurado = this.getJuradoByExpedienteId(expedienteId);
+    const existingIdsInThisExp = new Set<string>(
+      [
+        prevJurado?.presidente_id,
+        prevJurado?.secretario_id,
+        prevJurado?.vocal_id,
+        prevJurado?.vocal_2_id,
+        prevJurado?.vocal_3_id
+      ].filter(Boolean) as string[]
+    );
 
-    const miembrosTerna = [
-      actaData.presidente,
-      actaData.secretario,
-      actaData.vocal,
-      actaData.accesitario
-    ].filter(Boolean) as { id: string; nombre: string }[];
+    const allSlots = [
+      { cargo: 'Presidente', miembro: actaData.presidente },
+      { cargo: 'Secretario', miembro: actaData.secretario },
+      { cargo: 'Vocal', miembro: actaData.vocal },
+      { cargo: 'Accesitario 1', miembro: actaData.accesitario },
+      ...(posgradoExtra?.esPosgrado
+        ? [
+            { cargo: 'Vocal 2', miembro: posgradoExtra.vocal2 },
+            { cargo: 'Vocal 3', miembro: posgradoExtra.vocal3 },
+            { cargo: 'Accesitario 2', miembro: posgradoExtra.accesitario2 }
+          ]
+        : [])
+    ].filter(s => s.miembro && (s.miembro.id || s.miembro.nombre)) as {
+      cargo: string;
+      miembro: { id: string; nombre: string; categoria?: string; renacyt?: boolean };
+    }[];
 
-    const idsSeleccionados = miembrosTerna.map(m => m.id);
-    const docentesSeleccionados = miembrosTerna.map(m => ({
-      miembro: m,
-      catalogo: CATALOGO_DOCENTES_UNDC.find(
-        d => d.id === m.id || normalizeStr(d.nombre) === normalizeStr(m.nombre)
-      ),
-      usuario: users.find(
-        u => u.id === m.id || normalizeStr(u.nombre) === normalizeStr(m.nombre)
-      )
-    }));
+    const seenCanonical = new Map<string, string>();
+    const docentesSeleccionados = allSlots.map(({ cargo, miembro }) => {
+      const catalogo = catalogoVivo.find(
+        d => d.id === miembro.id || d.usuario_id === miembro.id || normalizeStr(d.nombre) === normalizeStr(miembro.nombre)
+      );
+      const usuario = users.find(
+        u =>
+          u.id === miembro.id ||
+          (catalogo?.usuario_id && u.id === catalogo.usuario_id) ||
+          normalizeStr(u.nombre) === normalizeStr(miembro.nombre)
+      );
+      const canonicalKey = catalogo?.id || usuario?.id || miembro.id || normalizeStr(miembro.nombre);
+
+      if (seenCanonical.has(canonicalKey)) {
+        throw new Error(
+          `Terna inválida: El docente "${miembro.nombre}" se encuentra repetido entre ${seenCanonical.get(canonicalKey)} y ${cargo}.`
+        );
+      }
+      seenCanonical.set(canonicalKey, cargo);
+
+      if (cargo === 'Presidente' && (miembro.categoria === 'Auxiliar' || catalogo?.categoria === 'Auxiliar')) {
+        throw new Error(
+          `Art. 25 Reglamento UNDC: El docente "${miembro.nombre}" posee categoría Auxiliar y no puede presidir el Jurado Evaluador.`
+        );
+      }
+
+      if (catalogo) {
+        if (catalogo.disponible === false) {
+          throw new Error(
+            `Docente NO DISPONIBLE: "${catalogo.nombre}" no puede ser asignado (${catalogo.motivo_indisponibilidad || 'No disponible en catálogo vigente'}).`
+          );
+        }
+        const alreadyInExp =
+          existingIdsInThisExp.has(catalogo.id) ||
+          Boolean(catalogo.usuario_id && existingIdsInThisExp.has(catalogo.usuario_id));
+        const effectiveCount = alreadyInExp ? Math.max(0, catalogo.jurados_activos - 1) : catalogo.jurados_activos;
+        const tope = catalogo.tope_jurados ?? 5;
+        if (!cargo.startsWith('Accesitario') && effectiveCount >= tope) {
+          throw new Error(
+            `Tope de carga superado: "${catalogo.nombre}" ya registra ${catalogo.jurados_activos}/${tope} jurados activos.`
+          );
+        }
+      }
+
+      return { cargo, miembro, catalogo, usuario };
+    });
 
     const esIncompatibleConDocente = (
       targetId?: string,
@@ -3262,7 +4769,10 @@ class DBService {
       const targetEmail = targetUser?.email?.toLowerCase().trim();
 
       return docentesSeleccionados.some(({ miembro, catalogo, usuario }) => {
-        if (targetId && (miembro.id === targetId || catalogo?.id === targetId || usuario?.id === targetId)) {
+        if (
+          targetId &&
+          (miembro.id === targetId || catalogo?.id === targetId || catalogo?.usuario_id === targetId || usuario?.id === targetId)
+        ) {
           return true;
         }
         if (targetDni && (catalogo?.dni === targetDni || usuario?.dni === targetDni || (usuario as any)?.codigo_dni === targetDni)) {
@@ -3281,6 +4791,7 @@ class DBService {
       });
     };
 
+    const idsSeleccionados = allSlots.map(s => s.miembro.id);
     if (
       idsSeleccionados.includes(exp.asesor_id) ||
       (exp.coasesor_id && idsSeleccionados.includes(exp.coasesor_id)) ||
@@ -3294,10 +4805,71 @@ class DBService {
       );
     }
 
-    exp.acta_comite_data = actaData;
-    exp.subactividad_etapa2 = 'RESOLUCION_DECANATO_JURADOS';
-    exp.comentarios_recientes = `Acta de Sesión N° ${actaData.numero_acta} aprobada. Terna propuesta: Pres. ${actaData.presidente.nombre}, Sec. ${actaData.secretario.nombre}, Voc. ${actaData.vocal.nombre}. Elevado a Decanato para emisión de Resolución.`;
+    const resolveCanonicalId = (m?: { id: string; nombre: string }) => {
+      if (!m) return undefined;
+      const ident = this.resolverIdentidadDocente(m.id, m.nombre);
+      return ident.canonicalUserId || ident.canonicalDocId || m.id;
+    };
 
+    const canonicalActa: ActaComiteData = {
+      ...actaData,
+      presidente: {
+        ...actaData.presidente,
+        id: resolveCanonicalId(actaData.presidente) || actaData.presidente.id
+      },
+      secretario: {
+        ...actaData.secretario,
+        id: resolveCanonicalId(actaData.secretario) || actaData.secretario.id
+      },
+      vocal: {
+        ...actaData.vocal,
+        id: resolveCanonicalId(actaData.vocal) || actaData.vocal.id
+      },
+      accesitario: {
+        ...actaData.accesitario,
+        id: resolveCanonicalId(actaData.accesitario) || actaData.accesitario.id
+      }
+    };
+
+    exp.acta_comite_data = canonicalActa;
+    exp.subactividad_etapa2 = 'RESOLUCION_DECANATO_JURADOS';
+    exp.comentarios_recientes = `Acta de Sesión N° ${canonicalActa.numero_acta} aprobada. Terna propuesta: Pres. ${canonicalActa.presidente.nombre}, Sec. ${canonicalActa.secretario.nombre}, Voc. ${canonicalActa.vocal.nombre} (Acc. ${canonicalActa.accesitario.nombre}). Elevado a Decanato para emisión de Resolución.`;
+
+    // Sincronizar también en jurados_asignados con identidad canónica y accesitario
+    const juradosList = this.getJurados();
+    const jurIdx = juradosList.findIndex(j => j.expediente_id === exp.id);
+    const baseJur: JuradosAsignados = {
+      ...(jurIdx >= 0 ? juradosList[jurIdx] : {}),
+      id: jurIdx >= 0 ? juradosList[jurIdx].id || `jur-${exp.id}` : `jur-${exp.id}`,
+      expediente_id: exp.id,
+      presidente_id: canonicalActa.presidente.id,
+      presidente_nombre: canonicalActa.presidente.nombre,
+      secretario_id: canonicalActa.secretario.id,
+      secretario_nombre: canonicalActa.secretario.nombre,
+      vocal_id: canonicalActa.vocal.id,
+      vocal_nombre: canonicalActa.vocal.nombre,
+      accesitario_1_id: canonicalActa.accesitario.id,
+      accesitario_1_nombre: canonicalActa.accesitario.nombre,
+      es_jurado_posgrado: Boolean(posgradoExtra?.esPosgrado),
+      vocal_2_id: posgradoExtra?.esPosgrado ? resolveCanonicalId(posgradoExtra.vocal2) : undefined,
+      vocal_2_nombre: posgradoExtra?.esPosgrado ? posgradoExtra.vocal2?.nombre : undefined,
+      vocal_3_id: posgradoExtra?.esPosgrado ? resolveCanonicalId(posgradoExtra.vocal3) : undefined,
+      vocal_3_nombre: posgradoExtra?.esPosgrado ? posgradoExtra.vocal3?.nombre : undefined,
+      accesitario_2_id: posgradoExtra?.esPosgrado ? resolveCanonicalId(posgradoExtra.accesitario2) : undefined,
+      accesitario_2_nombre: posgradoExtra?.esPosgrado ? posgradoExtra.accesitario2?.nombre : undefined,
+      resolucion_jurado: jurIdx >= 0 ? juradosList[jurIdx].resolucion_jurado || `PROPUESTA-${canonicalActa.numero_acta}` : `PROPUESTA-${canonicalActa.numero_acta}`,
+      dictamen_presidente: jurIdx >= 0 ? juradosList[jurIdx].dictamen_presidente || 'PENDIENTE' : 'PENDIENTE',
+      dictamen_secretario: jurIdx >= 0 ? juradosList[jurIdx].dictamen_secretario || 'PENDIENTE' : 'PENDIENTE',
+      dictamen_vocal: jurIdx >= 0 ? juradosList[jurIdx].dictamen_vocal || 'PENDIENTE' : 'PENDIENTE',
+      fecha_asignacion: new Date().toISOString()
+    };
+    if (jurIdx >= 0) {
+      juradosList[jurIdx] = baseJur;
+    } else {
+      juradosList.push(baseJur);
+    }
+
+    this.safeSetItem(STORAGE_KEYS.JURADOS, juradosList);
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, list);
 
     // Notificación a Decanato
@@ -3305,12 +4877,12 @@ class DBService {
       expediente_id: exp.id,
       codigo_std: exp.codigo_std,
       origen_rol: 'Comité de Investigación',
-      origen_nombre: 'Dr. Jorge Luis Carrión Prado (Presidente CI)',
+      origen_nombre: canonicalActa.firma_presidente_comite || 'Dr. Manuel Antonio Zegarra Cuya (Presidente CI)',
       destino_rol: 'Decanato',
       tipo_documento: 'ACTA',
       canal: 'Ambos',
-      asunto: `Elevación de Acta N° ${actaData.numero_acta}: Terna de Jurados Evaluadores (${exp.codigo_std})`,
-      mensaje: `El Comité de Investigación remite el Acta de Sesión con la designación de los 3 docentes evaluadores conforme a categorías reglamentarias. Se solicita expedir la Resolución Decanal correspondiente.`,
+      asunto: `Elevación de Acta N° ${canonicalActa.numero_acta}: Terna de Jurados Evaluadores (${exp.codigo_std})`,
+      mensaje: `El Comité de Investigación remite el Acta de Sesión con la designación de los docentes evaluadores conforme a categorías reglamentarias y verificación de disponibilidad en catálogo. Se solicita expedir la Resolución Decanal correspondiente.`,
       leido: false,
       prioridad: 'ALTA'
     });
@@ -3344,38 +4916,57 @@ class DBService {
     let juradoReg = juradosList.find(j => j.expediente_id === expedienteId);
 
     const presidenteInfo = exp.acta_comite_data?.presidente || {
-      id: 'doc-002',
+      id: 'user-jurado-pres',
       nombre: 'Dr. Roberto Carlos Flores Díaz'
     };
     const secretarioInfo = exp.acta_comite_data?.secretario || {
-      id: 'doc-003',
+      id: 'user-jurado-sec',
       nombre: 'Mg. Ana Belén Solano Vera'
     };
     const vocalInfo = exp.acta_comite_data?.vocal || {
-      id: 'doc-004',
+      id: 'user-jurado-voc',
       nombre: 'Dr. Jorge Luis Carrión Prado'
     };
+    const accesitarioInfo = exp.acta_comite_data?.accesitario || {
+      id: 'user-jurado-acc1',
+      nombre: 'Mg. Carmen Rosa Quispe Flores'
+    };
+
+    const resolveJurId = (m: { id: string; nombre: string }) => {
+      const ident = this.resolverIdentidadDocente(m.id, m.nombre);
+      return ident.canonicalUserId || ident.canonicalDocId || m.id;
+    };
+
+    const presId = resolveJurId(presidenteInfo);
+    const secId = resolveJurId(secretarioInfo);
+    const vocId = resolveJurId(vocalInfo);
+    const accId = resolveJurId(accesitarioInfo);
 
     if (juradoReg) {
       juradoReg.resolucion_jurado = resolucion.numero_resolucion;
-      juradoReg.presidente_id = presidenteInfo.id;
+      juradoReg.presidente_id = presId;
       juradoReg.presidente_nombre = presidenteInfo.nombre;
-      juradoReg.secretario_id = secretarioInfo.id;
+      juradoReg.secretario_id = secId;
       juradoReg.secretario_nombre = secretarioInfo.nombre;
-      juradoReg.vocal_id = vocalInfo.id;
+      juradoReg.vocal_id = vocId;
       juradoReg.vocal_nombre = vocalInfo.nombre;
+      juradoReg.accesitario_1_id = juradoReg.accesitario_1_id || accId;
+      juradoReg.accesitario_1_nombre = juradoReg.accesitario_1_nombre || accesitarioInfo.nombre;
       juradoReg.dictamen_presidente = 'PENDIENTE';
       juradoReg.dictamen_secretario = 'PENDIENTE';
       juradoReg.dictamen_vocal = 'PENDIENTE';
     } else {
       juradosList.push({
+        id: `jur-${exp.id}`,
         expediente_id: exp.id,
-        presidente_id: presidenteInfo.id,
+        presidente_id: presId,
         presidente_nombre: presidenteInfo.nombre,
-        secretario_id: secretarioInfo.id,
+        secretario_id: secId,
         secretario_nombre: secretarioInfo.nombre,
-        vocal_id: vocalInfo.id,
+        vocal_id: vocId,
         vocal_nombre: vocalInfo.nombre,
+        accesitario_1_id: accId,
+        accesitario_1_nombre: accesitarioInfo.nombre,
         resolucion_jurado: resolucion.numero_resolucion,
         dictamen_presidente: 'PENDIENTE',
         dictamen_secretario: 'PENDIENTE',
@@ -3387,7 +4978,7 @@ class DBService {
     this.safeSetItem(STORAGE_KEYS.JURADOS, JSON.stringify(juradosList));
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
 
-    // Notificación en STD para Unidad de Investigación
+    // Notificación en STD para Unidad de Investigación (solo con URL PDF real si existe)
     this.agregarNotificacion({
       expediente_id: exp.id,
       codigo_std: exp.codigo_std,
@@ -3400,7 +4991,8 @@ class DBService {
       mensaje: `Se remite la Resolución Decanal para su recepción y notificación a los miembros de la comisión evaluadora en la plataforma GEDIPI.`,
       leido: false,
       prioridad: 'URGENTE',
-      documento_url: `/docs/resoluciones/${resolucion.numero_resolucion.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`
+      documento_url: resolucion.archivo_pdf_url || undefined,
+      documento_nombre: resolucion.archivo_pdf_nombre || undefined
     });
 
     this.notify();
@@ -3418,7 +5010,22 @@ class DBService {
     exp.etapa_actual = 3; // Transición reglamentaria a Etapa 3
     exp.subactividad_etapa2 = 'NOTIFICACION_JURADOS_ETAPA3';
     exp.subactividad_etapa3 = 'NOTIFICACION_JURADOS';
-    exp.comentarios_recientes = `Resolución de Jurado recepcionada. El expediente pasa a Etapa 3: Dictamen de Proyecto. Plazo de 15 días hábiles iniciado para el Jurado Evaluador.`;
+    exp.comentarios_recientes = `Resolución de Jurado recepcionada. El expediente pasa a Etapa 3: Dictamen de Proyecto. Plazo de 5 días hábiles para inhibición y 15 días hábiles iniciado para el Jurado Evaluador.`;
+
+    const addBusinessDaysIso = (start: Date, businessDays: number): string => {
+      const cur = new Date(start.getTime());
+      let added = 0;
+      while (added < businessDays) {
+        cur.setDate(cur.getDate() + 1);
+        const day = cur.getDay();
+        if (day !== 0 && day !== 6) added++;
+      }
+      return cur.toISOString().slice(0, 10);
+    };
+
+    const ahora = new Date();
+    const limiteInhibicion5 = addBusinessDaysIso(ahora, 5);
+    const limiteDictamen15 = addBusinessDaysIso(ahora, 15);
 
     const juradosList = this.getJurados();
     const juradoReg = juradosList.find(j => j.expediente_id === expedienteId);
@@ -3426,12 +5033,31 @@ class DBService {
     const presNombre = juradoReg?.presidente_nombre || exp.acta_comite_data?.presidente.nombre || 'Dr. Roberto Carlos Flores Díaz';
     const secNombre = juradoReg?.secretario_nombre || exp.acta_comite_data?.secretario.nombre || 'Mg. Ana Belén Solano Vera';
     const vocNombre = juradoReg?.vocal_nombre || exp.acta_comite_data?.vocal.nombre || 'Dr. Jorge Luis Carrión Prado';
+    const accNombre = juradoReg?.accesitario_1_nombre || exp.acta_comite_data?.accesitario?.nombre;
+
+    const presIdent = this.resolverIdentidadDocente(juradoReg?.presidente_id || exp.acta_comite_data?.presidente?.id, presNombre);
+    const secIdent = this.resolverIdentidadDocente(juradoReg?.secretario_id || exp.acta_comite_data?.secretario?.id, secNombre);
+    const vocIdent = this.resolverIdentidadDocente(juradoReg?.vocal_id || exp.acta_comite_data?.vocal?.id, vocNombre);
+    const accIdent = accNombre
+      ? this.resolverIdentidadDocente(juradoReg?.accesitario_1_id || exp.acta_comite_data?.accesitario?.id, accNombre)
+      : undefined;
+
+    if (juradoReg) {
+      juradoReg.fecha_asignacion = ahora.toISOString();
+      juradoReg.fecha_limite_inhibicion_5_dias = limiteInhibicion5;
+      juradoReg.fecha_limite_15_dias = limiteDictamen15;
+      if (presIdent.canonicalUserId) juradoReg.presidente_id = presIdent.canonicalUserId;
+      if (secIdent.canonicalUserId) juradoReg.secretario_id = secIdent.canonicalUserId;
+      if (vocIdent.canonicalUserId) juradoReg.vocal_id = vocIdent.canonicalUserId;
+      if (accIdent?.canonicalUserId) juradoReg.accesitario_1_id = accIdent.canonicalUserId;
+      this.safeSetItem(STORAGE_KEYS.JURADOS, JSON.stringify(juradosList));
+    }
 
     // Inicializar dictámenes individuales en estado PENDIENTE si aún no existen
     if (!exp.dictamenes_detallados) {
       exp.dictamenes_detallados = {
         presidente: {
-          jurado_id: juradoReg?.presidente_id || 'doc-002',
+          jurado_id: presIdent.canonicalUserId || juradoReg?.presidente_id || 'user-jurado-pres',
           jurado_nombre: presNombre,
           cargo: 'Presidente',
           sentido: 'PENDIENTE',
@@ -3443,7 +5069,7 @@ class DBService {
           }
         },
         secretario: {
-          jurado_id: juradoReg?.secretario_id || 'doc-003',
+          jurado_id: secIdent.canonicalUserId || juradoReg?.secretario_id || 'user-jurado-sec',
           jurado_nombre: secNombre,
           cargo: 'Secretario',
           sentido: 'PENDIENTE',
@@ -3455,7 +5081,7 @@ class DBService {
           }
         },
         vocal: {
-          jurado_id: juradoReg?.vocal_id || 'doc-004',
+          jurado_id: vocIdent.canonicalUserId || juradoReg?.vocal_id || 'user-jurado-voc',
           jurado_nombre: vocNombre,
           cargo: 'Vocal',
           sentido: 'PENDIENTE',
@@ -3471,20 +5097,37 @@ class DBService {
 
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
 
-    // Notificación multicanal a los 3 jurados
-    this.agregarNotificacion({
-      expediente_id: exp.id,
-      codigo_std: exp.codigo_std,
-      origen_rol: 'Unidad de Investigación',
-      origen_nombre: 'Dra. Elizabeth Ramos Huamán',
-      destino_rol: 'Jurado Evaluador',
-      tipo_documento: 'OFICIO',
-      canal: 'Ambos',
-      asunto: `Designación y Plazo de 15 Días Hábiles: Dictamen de Proyecto de Tesis - ${exp.tesista_nombre}`,
-      mensaje: `Estimados miembros del Jurado (${presNombre}, ${secNombre}, ${vocNombre}): Se les notifica la asignación reglamentaria para emitir dictamen sobre el proyecto de tesis "${exp.titulo}". Cuentan con un plazo de quince (15) días hábiles en GEDIPI.`,
-      leido: false,
-      prioridad: 'URGENTE'
-    });
+    const rdPdfUrl = exp.resolucion_jurados_data?.archivo_pdf_url || exp.proyecto_url || undefined;
+    const rdPdfNombre =
+      exp.resolucion_jurados_data?.archivo_pdf_nombre ||
+      (exp.resolucion_jurado_nro ? `${exp.resolucion_jurado_nro}.pdf` : undefined);
+
+    // Notificaciones individuales dirigidas a cada miembro designado del Jurado Evaluador
+    const destinatariosJurado = [
+      { cargo: 'Presidente', nombre: presNombre, userId: presIdent.canonicalUserId },
+      { cargo: 'Secretario', nombre: secNombre, userId: secIdent.canonicalUserId },
+      { cargo: 'Vocal', nombre: vocNombre, userId: vocIdent.canonicalUserId },
+      ...(accNombre ? [{ cargo: 'Accesitario 1', nombre: accNombre, userId: accIdent?.canonicalUserId }] : [])
+    ];
+
+    for (const dest of destinatariosJurado) {
+      this.agregarNotificacion({
+        expediente_id: exp.id,
+        codigo_std: exp.codigo_std,
+        origen_rol: 'Unidad de Investigación',
+        origen_nombre: 'Dra. Elizabeth Ramos Huamán',
+        destino_rol: 'Jurado Evaluador',
+        destinatario_usuario_id: dest.userId,
+        tipo_documento: 'RESOLUCION',
+        canal: 'Ambos',
+        asunto: `Designación como ${dest.cargo} de Jurado Evaluador (${exp.codigo_std}) — Plazo 15 días hábiles`,
+        mensaje: `Estimado(a) ${dest.nombre}: Mediante ${exp.resolucion_jurado_nro || 'RD Decanal'} ha sido oficializado(a) como ${dest.cargo} del proyecto "${exp.titulo}" (${exp.tesista_nombre}). Límite de inhibición (5 días hábiles): ${limiteInhibicion5}. Fecha límite de dictamen (15 días hábiles): ${limiteDictamen15}.`,
+        leido: false,
+        prioridad: 'URGENTE',
+        documento_url: rdPdfUrl,
+        documento_nombre: rdPdfNombre
+      });
+    }
 
     // Notificación al Tesista
     this.agregarNotificacion({
@@ -3493,12 +5136,15 @@ class DBService {
       origen_rol: 'Unidad de Investigación',
       origen_nombre: 'Dra. Elizabeth Ramos Huamán',
       destino_rol: 'Tesista',
+      destinatario_usuario_id: exp.tesista_id,
       tipo_documento: 'RESOLUCION',
       canal: 'Ambos',
       asunto: `Oficialización de Jurado Evaluador y Pase a Etapa 3 (${exp.codigo_std})`,
-      mensaje: `Estimado(a) ${exp.tesista_nombre}, la comisión de jurados evaluadores ha sido oficializada y su proyecto ha pasado a la Etapa 3: Dictamen de Proyecto. Los docentes evaluadores disponen de 15 días hábiles para emitir su veredicto.`,
+      mensaje: `Estimado(a) ${exp.tesista_nombre}, la comisión de jurados evaluadores (${presNombre}, ${secNombre}, ${vocNombre}) ha sido oficializada y su proyecto ha pasado a la Etapa 3: Dictamen de Proyecto. Plazo límite de revisión: ${limiteDictamen15}.`,
       leido: false,
-      prioridad: 'ALTA'
+      prioridad: 'ALTA',
+      documento_url: rdPdfUrl,
+      documento_nombre: rdPdfNombre
     });
 
     this.notify();
@@ -3527,6 +5173,22 @@ class DBService {
     const exp = list.find(e => e.id === expedienteId);
     if (!exp) return;
     this.assertPermiso('E3_EMITIR_DICTAMEN_JURADO', exp);
+
+    const activeUser = this.getCurrentUser();
+    const jExist = this.getJuradoByExpedienteId(expedienteId);
+    if (activeUser && activeUser.rol === 'Jurado Evaluador') {
+      const miCargo = this.obtenerCargoJuradoUsuario(activeUser, exp, jExist);
+      if (!miCargo || miCargo === 'Accesitario') {
+        throw new Error(
+          `Aislamiento de Jurado: Su cuenta (${activeUser.nombre}) no figura como jurado titular asignado en el expediente ${exp.codigo_std}.`
+        );
+      }
+      if (miCargo !== cargo) {
+        throw new Error(
+          `Aislamiento de Jurado: Su cargo asignado en el expediente ${exp.codigo_std} es "${miCargo}". No puede emitir dictamen en nombre del "${cargo}".`
+        );
+      }
+    }
 
     if (!exp.dictamenes_detallados) {
       exp.dictamenes_detallados = {};
@@ -3679,15 +5341,23 @@ class DBService {
   public subsanarObservacionesProyecto(
     expedienteId: string,
     archivoSubsanadoNombre: string,
-    matrizAbsolucion: string
+    matrizAbsolucion: string,
+    archivoUrl?: string,
+    hashSha256?: string
   ) {
     const list = this.getExpedientes();
     const exp = list.find(e => e.id === expedienteId);
     if (!exp) return;
     this.assertPermiso('E3_SUBSANAR_PROYECTO', exp);
 
-    exp.proyecto_subsanado_url = `/docs/subsanaciones/${archivoSubsanadoNombre}`;
-    exp.comentarios_recientes = `El tesista ${exp.tesista_nombre} registró el Proyecto Subsanado (${archivoSubsanadoNombre}) y Matriz de Absolución. Jurados notificados para su conformidad final.`;
+    if (!archivoUrl) {
+      throw new Error('Debe adjuntar y subir el archivo PDF real del proyecto subsanado.');
+    }
+
+    exp.proyecto_subsanado_url = archivoUrl;
+    exp.proyecto_subsanado_nombre = archivoSubsanadoNombre;
+    if (hashSha256) exp.proyecto_subsanado_hash_sha256 = hashSha256;
+    exp.comentarios_recientes = `El tesista ${exp.tesista_nombre} registró el Proyecto Subsanado (${archivoSubsanadoNombre}) y Matriz de Absolución. Jurados notificados para visualizar el PDF subsanado.`;
 
     // Si los jurados habían observado, se resetean o se colocan en revisión para aprobación
     if (exp.dictamenes_detallados) {
@@ -3769,7 +5439,8 @@ class DBService {
       mensaje: `Se expide la Resolución de Aprobación de Proyecto para que la Unidad de Investigación asiente el inicio de la Etapa 4 de Ejecución y Monitoreo de Informes Parciales de 90 días.`,
       leido: false,
       prioridad: 'URGENTE',
-      documento_url: `/docs/resoluciones/${resolucion.numero_resolucion.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`
+      documento_url: resolucion.archivo_pdf_url || undefined,
+      documento_nombre: resolucion.archivo_pdf_nombre || undefined
     });
 
     this.notify();
@@ -3916,7 +5587,10 @@ class DBService {
     const target = informes.find(i => i.numero_informe === numeroInforme);
     if (!target) return;
 
-    target.archivo_url = payload.archivoUrl || `/docs/informes/${payload.archivoNombre}`;
+    if (!payload.archivoUrl) {
+      throw new Error('Debe adjuntar y subir un archivo PDF real del Informe Parcial antes de registrarlo.');
+    }
+    target.archivo_url = payload.archivoUrl;
     target.nombre_archivo = payload.archivoNombre;
     target.avance_porcentaje = payload.avancePorcentaje;
     target.descripcion_actividades = payload.descripcionActividades;
@@ -4068,7 +5742,10 @@ class DBService {
         3: 'Simulación: Análisis comparativo de precisión (94.8%), redacción de discusión de resultados y borrador final consolidado.'
       };
 
-      infPendiente.archivo_url = `/docs/informes/Inf_Parcial_${num}_${exp.tesista_nombre.replace(/[^a-zA-Z]/g, '_')}_${infPendiente.plazo_dias}d.pdf`;
+      infPendiente.archivo_url = buildMinimalInstitutionalPdfDataUrl(
+        `Informe Parcial ${num} (${infPendiente.plazo_dias} dias) - ${exp.tesista_nombre}`,
+        `${exp.codigo_std} - Avance Experimental ${pct}%`
+      );
       infPendiente.nombre_archivo = `Informe_Parcial_${num}_${infPendiente.plazo_dias}dias_Simulado.pdf`;
       infPendiente.avance_porcentaje = pct;
       infPendiente.descripcion_actividades = descripciones[num] || 'Avance de trabajo experimental.';
@@ -4179,7 +5856,10 @@ class DBService {
     if (!exp) return;
     this.assertPermiso('E5_SUBIR_INFORME_FINAL', exp);
 
-    exp.informe_final_url = payload.archivoUrl || `/docs/informe_final/${payload.archivoNombre}`;
+    if (!payload.archivoUrl) {
+      throw new Error('Debe adjuntar y subir el archivo PDF real del Informe Final antes de registrarlo.');
+    }
+    exp.informe_final_url = payload.archivoUrl;
     exp.informe_final_nombre = payload.archivoNombre;
     if (payload.hashSha256) exp.informe_final_hash_sha256 = payload.hashSha256;
     if (exp.etapa_actual === 5) {
@@ -4273,6 +5953,22 @@ class DBService {
     if (!exp) return;
     this.assertPermiso('E5_DICTAMINAR_APTITUD_JURADO', exp);
 
+    const activeUser = this.getCurrentUser();
+    const jExist = this.getJuradoByExpedienteId(expedienteId);
+    if (activeUser && activeUser.rol === 'Jurado Evaluador') {
+      const miCargo = this.obtenerCargoJuradoUsuario(activeUser, exp, jExist);
+      if (!miCargo || miCargo === 'Accesitario') {
+        throw new Error(
+          `Aislamiento de Jurado: Su cuenta (${activeUser.nombre}) no figura como jurado titular asignado en el expediente ${exp.codigo_std}.`
+        );
+      }
+      if (miCargo !== juradoRol) {
+        throw new Error(
+          `Aislamiento de Jurado: Su cargo asignado en este expediente es "${miCargo}" (no "${juradoRol}").`
+        );
+      }
+    }
+
     const sustList = this.getSustentaciones();
     let sust = sustList.find(s => s.expediente_id === expedienteId);
     if (!sust) {
@@ -4357,7 +6053,9 @@ class DBService {
   public subsanarInformeFinalTesista(
     expedienteId: string,
     archivoNombre: string,
-    descargo: string
+    descargo: string,
+    archivoUrl?: string,
+    hashSha256?: string
   ) {
     const list = this.getExpedientes();
     const exp = list.find(e => e.id === expedienteId);
@@ -4372,7 +6070,13 @@ class DBService {
       this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustList));
     }
 
-    exp.informe_final_url = `/docs/informe_final/${archivoNombre}`;
+    if (archivoUrl) {
+      exp.informe_final_url = archivoUrl;
+    } else if (!exp.informe_final_url) {
+      throw new Error('Debe subir el archivo PDF real subsanado del Informe Final.');
+    }
+    exp.informe_final_nombre = archivoNombre;
+    if (hashSha256) exp.informe_final_hash_sha256 = hashSha256;
     exp.subactividad_etapa5 = 'VALIDACION_TASAS_STD';
     exp.comentarios_recientes = `Subsanación de Informe Final registrada por el tesista ("${descargo}"). Conformidad final otorgada por los evaluadores. Habilitado el pago de tasas.`;
 
@@ -4553,7 +6257,8 @@ class DBService {
       mensaje: `Se expide la Resolución autorizando la defensa pública de la tesis de ${exp.tesista_nombre}. Proceder con la citación protocolar formal a los evaluadores y al tesista.`,
       leido: false,
       prioridad: 'URGENTE',
-      documento_url: `/docs/resoluciones/${resolucion.numero_resolucion.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`
+      documento_url: resolucion.archivo_pdf_url || undefined,
+      documento_nombre: resolucion.archivo_pdf_nombre || undefined
     });
 
     this.notify();
@@ -4943,7 +6648,10 @@ class DBService {
     const sustentaciones = this.getSustentaciones();
     const sust = sustentaciones.find(s => s.expediente_id === expedienteId);
     if (sust) {
-      sust.constancia_entrega_final_url = `/docs/constancias/${constanciaEntrega.numero_constancia}.pdf`;
+      sust.constancia_entrega_final_url = buildMinimalInstitutionalPdfDataUrl(
+        `Constancia de Entrega Final ${constanciaEntrega.numero_constancia}`,
+        `${exp.codigo_std} - ${exp.tesista_nombre}`
+      );
       sust.constancia_entrega_final_data = constanciaEntrega;
       this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustentaciones));
     }
@@ -4992,37 +6700,68 @@ class DBService {
    */
   public validarCupoAsesorUNDC(
     asesorId: string,
-    excepcionAutorizada = false
+    excepcionAutorizada = false,
+    expedienteIdActual?: string
   ): {
     permitido: boolean;
     asesoriasActivas: number;
     maximoPermitido: number;
     requiereExcepcion: boolean;
+    disponibleCatalogo: boolean;
     mensaje: string;
   } {
-    const MAX_ASESORIAS = 3;
-    const docente = CATALOGO_DOCENTES_UNDC.find(d => d.id === asesorId);
-    const cargaCatalogo = docente ? docente.asesorias_activas : 1;
+    const catalogo = this.getCatalogoDocentes();
+    const docente = catalogo.find(d => d.id === asesorId || d.usuario_id === asesorId);
+    const MAX_ASESORIAS = docente?.tope_asesorias ?? 3;
 
-    if (cargaCatalogo > MAX_ASESORIAS && !excepcionAutorizada) {
+    let cargaReal = docente ? docente.asesorias_activas : 0;
+    if (docente && expedienteIdActual) {
+      const expActual = this.getExpedienteById(expedienteIdActual);
+      if (
+        expActual &&
+        expActual.estado_expediente !== 'CONCLUIDO' &&
+        (expActual.asesor_id === docente.id ||
+          (docente.usuario_id && expActual.asesor_id === docente.usuario_id) ||
+          normalizePersonName(expActual.asesor_nombre) === normalizePersonName(docente.nombre))
+      ) {
+        // Si ya está asignado a este mismo expediente, evaluar con la carga incluyendo esta asesoría (máx 3)
+        cargaReal = Math.max(0, cargaReal - 1);
+      }
+    }
+
+    if (docente && docente.disponible === false) {
       return {
         permitido: false,
-        asesoriasActivas: cargaCatalogo,
+        asesoriasActivas: docente.asesorias_activas,
         maximoPermitido: MAX_ASESORIAS,
-        requiereExcepcion: true,
-        mensaje: `Art. 7 RCU N° 068-2026-UNDC: El docente ${docente?.nombre || asesorId} registra ${cargaCatalogo} asesorías activas, superando el tope reglamentario de ${MAX_ASESORIAS} asesorías simultáneas. Seleccione otro docente o active la Excepción Justificada por la Unidad de Investigación.`
+        requiereExcepcion: false,
+        disponibleCatalogo: false,
+        mensaje: `Docente NO DISPONIBLE: ${docente.nombre} no se encuentra habilitado en el catálogo vigente (${docente.motivo_indisponibilidad || 'Licencia académica'}).`
       };
     }
 
+    if (cargaReal >= MAX_ASESORIAS && !excepcionAutorizada) {
+      return {
+        permitido: false,
+        asesoriasActivas: docente?.asesorias_activas ?? cargaReal,
+        maximoPermitido: MAX_ASESORIAS,
+        requiereExcepcion: true,
+        disponibleCatalogo: true,
+        mensaje: `Art. 7 RCU N° 068-2026-UNDC: El docente ${docente?.nombre || asesorId} registra ${docente?.asesorias_activas ?? cargaReal}/${MAX_ASESORIAS} asesorías activas (cupo máximo cubierto). Seleccione otro docente disponible o active la Excepción Justificada por la Unidad de Investigación.`
+      };
+    }
+
+    const displayCount = docente?.asesorias_activas ?? cargaReal;
     return {
       permitido: true,
-      asesoriasActivas: cargaCatalogo,
+      asesoriasActivas: displayCount,
       maximoPermitido: MAX_ASESORIAS,
-      requiereExcepcion: cargaCatalogo > MAX_ASESORIAS,
+      requiereExcepcion: cargaReal >= MAX_ASESORIAS,
+      disponibleCatalogo: true,
       mensaje:
-        cargaCatalogo > MAX_ASESORIAS
-          ? `Asesoría habilitada con Excepción Justificada (Art. 7 RCU 068-2026) autorizada por la Unidad de Investigación (${cargaCatalogo}/${MAX_ASESORIAS}).`
-          : `Cupo reglamentario conforme (${cargaCatalogo}/${MAX_ASESORIAS} asesorías activas).`
+        cargaReal >= MAX_ASESORIAS
+          ? `Asesoría habilitada con Excepción Justificada (Art. 7 RCU 068-2026) autorizada por la Unidad de Investigación (${displayCount}/${MAX_ASESORIAS}).`
+          : `Cupo reglamentario conforme (${displayCount}/${MAX_ASESORIAS} asesorías activas).`
     };
   }
 
@@ -5363,8 +7102,14 @@ class DBService {
       sust.nota_acta = 19;
       sust.calificacion_cualitativa = 'APROBADO_CON_EXCELENCIA';
       sust.hoja_conformidad_firmada = true;
-      sust.constancia_repositorio_url = 'https://repositorio.undc.edu.pe/handle/undc/2026/0412';
-      sust.constancia_entrega_final_url = '/docs/constancias/CONST_ENTREGA_FINAL_0124_2026.pdf';
+      sust.constancia_repositorio_url = buildMinimalInstitutionalPdfDataUrl(
+        'Constancia Oficial de Repositorio ALICIA-RENATI',
+        `${exp?.codigo_std || 'STD-2026-00412'} - Biblioteca Central UNDC`
+      );
+      sust.constancia_entrega_final_url = buildMinimalInstitutionalPdfDataUrl(
+        'Constancia de Entrega Final CONST-0124-2026',
+        `${exp?.codigo_std || 'STD-2026-00412'} - Unidad de Investigacion UNDC`
+      );
       this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustentaciones));
     }
 
@@ -5388,7 +7133,10 @@ class DBService {
       feria.conformidad_unidad = {
         emitida: true,
         fecha: '2026-11-08',
-        informe_url: '/docs/finfo/Informe_Conformidad_UI_FINFO_2026.pdf'
+        informe_url: buildMinimalInstitutionalPdfDataUrl(
+          'Informe de Conformidad Tecnica FINFO 2026',
+          'STD-2026-FINFO-01 - Unidad de Investigacion UNDC'
+        )
       };
       if (feria.orden_compra_servicio) {
         feria.orden_compra_servicio.estado = 'ATENDIDA';

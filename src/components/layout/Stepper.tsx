@@ -28,77 +28,83 @@ export const Stepper: React.FC<StepperProps> = ({
   const isObservado = expediente?.estado_expediente === 'OBSERVADO';
 
   const getSubPasoActivoLabel = (stage: number, exp?: ExpedienteTitulacion): string => {
-    if (!exp) return `Etapa ${stage}.1 en curso`;
+    if (!exp) return `Fase ${stage} en curso`;
     switch (stage) {
       case 1:
-        if (exp.resolucion_asesor_nro || exp.resolucion_asesor_data) return 'Etapa 1.5: Pase a Etapa 2 UI';
-        if (exp.informe_tecnico_data) return 'Etapa 1.4: Firma RD Asesor (Decanato)';
-        if (exp.subactividad_etapa1 === 'DERIVADO_UNIDAD') return 'Etapa 1.3: Informe Técnico UI';
-        return 'Etapa 1.2: Derivación STD';
+        if (exp.resolucion_asesor_nro || exp.resolucion_asesor_data) return 'Fase 1.4: RD Asesor Emitida (Pase a F2)';
+        if (exp.informe_tecnico_data) return 'Fase 1.3: Firma RD Asesor (Decanato)';
+        if (exp.subactividad_etapa1 === 'DERIVADO_UNIDAD') return 'Fase 1.2: Verificación UI';
+        return 'Fase 1.1: Carga Formato N° 01 y Requisitos (15d)';
       case 2:
-        if (exp.resolucion_jurado_nro || exp.resolucion_jurados_data) return 'Etapa 2.7: Notificación Pase E3';
-        if (exp.acta_comite_data) return 'Etapa 2.6: Firma RD Jurados';
-        if (exp.similitud_validada_ui) return 'Etapa 2.5: Propuesta Terna Comité';
-        if (exp.vbo_asesor_proyecto?.emitido) return 'Etapa 2.3: Validación Similitud UI';
-        return 'Etapa 2.1: Carga Proyecto y V°B° Asesor';
+        if (exp.anteproyecto_bloqueado) return 'Fase 2.2: Anteproyecto Bloqueado y Enviado';
+        if (exp.vbo_asesor_proyecto?.emitido) return 'Fase 2.1b: V°B° Asesor Emitido (Confirmar Envío)';
+        return 'Fase 2.1: Carga Anteproyecto PDF + V°B° Asesor';
       case 3:
-        if (exp.resolucion_aprobacion_proyecto) return 'Etapa 3.3: Pase a Ejecución (E4)';
-        if (exp.estado_expediente === 'OBSERVADO') return 'Etapa 3.1b: Subsanación Tesista';
-        return 'Etapa 3.1: Votación 2/3 Jurado (15d)';
+        if (exp.resolucion_aprobacion_proyecto) return 'Fase 3.3: Proyecto Aprobado (Pase a F4)';
+        if (exp.estado_expediente === 'OBSERVADO') return 'Fase 3.2b: Subsanación Tesista';
+        if (exp.resolucion_jurado_nro || exp.resolucion_jurados_data) return 'Fase 3.2: Evaluación 3 Jurados (15d)';
+        return 'Fase 3.1: Comité Terna y RD Jurado';
       case 4:
-        return 'Etapa 4: Informes 90d → 180d → 270d';
+        return 'Fase 4: Informes Parciales 90d → 180d → 270d';
       case 5:
-        if (exp.resolucion_sustentacion_nro) return 'Etapa 5.6: Citación Pase a Defensa';
-        if (exp.constancia_similitud_anexo2_emitida) return 'Etapa 5.3: Dictamen Aptitud y TUPA';
-        return 'Etapa 5.1: Informe Final + Anexo 2 + IA';
+        if (exp.resolucion_sustentacion_nro) return 'Fase 5.3: Citación a Sustentación';
+        if (exp.constancia_similitud_anexo2_emitida) return 'Fase 5.2: Dictamen Aptitud y TUPA';
+        return 'Fase 5.1: Borrador Final + Anexo 2 + IA';
       case 6:
-        if (exp.hoja_conformidad_data?.firmada) return 'Etapa 6.3: Pase a Repositorio E7';
-        if (exp.acta_sustentacion_data) return 'Etapa 6.2: Firma Hoja Conformidad';
-        return 'Etapa 6.1: Defensa Pública y Acta';
+        if (exp.hoja_conformidad_data?.firmada) return 'Fase 6.2: Acta y Hoja Conformidad Firmadas';
+        return 'Fase 6.1: Defensa Pública y Calificación';
       case 7:
-        if (exp.constancia_entrega_final_data) return 'Etapa 7.4: Concluido (CEIF Emitida)';
-        if (exp.constancia_repositorio_data) return 'Etapa 7.3: 6 Sellos Anexo 9 y CEIF';
-        return 'Etapa 7.2: Depósito ALICIA / RENATI';
+        if (exp.constancia_entrega_final_data || exp.estado_expediente === 'CONCLUIDO') return 'Fase 7.3: Trámite Concluido (CEIF)';
+        if (exp.constancia_repositorio_data) return 'Fase 7.2: 6 Sellos Anexo 9 y Cierre';
+        return 'Fase 7.1: Depósito ALICIA / RENATI';
       default:
-        return `Etapa ${stage}`;
+        return `Fase ${stage}`;
     }
   };
 
-  const stageLabels = [
+  const stageLabels: Array<{
+    num: number;
+    label: string;
+    rd?: string;
+    lockReason: string;
+    sla: { texto: string; tone: 'emerald' | 'amber' | 'red' };
+  }> = [
     {
       num: 1,
-      label: '1. Solicitud & Asesor',
+      label: '1. Verificar Requisitos',
       rd: expediente?.resolucion_asesor_data?.numero_resolucion || expediente?.resolucion_asesor_nro,
       lockReason: 'Inicio de trámite',
-      sla: { texto: 'SLA 5d', tone: 'emerald' as const }
+      sla: { texto: '15d hábiles', tone: 'emerald' as const }
     },
     {
       num: 2,
-      label: '2. Proyecto & Jurado',
-      rd: expediente?.resolucion_jurados_data?.numero_resolucion || expediente?.resolucion_jurado_nro,
+      label: '2. Anteproyecto',
+      rd: expediente?.anteproyecto_bloqueado ? 'Inmutable / Enviado' : undefined,
       lockReason: 'Candado: Requiere RD Designación de Asesor',
       sla: {
-        texto: simPct !== undefined ? `BOT ${simPct}%` : 'SLA 5d',
-        tone: simPct !== undefined && simPct > 20 ? ('red' as const) : ('emerald' as const)
+        texto: expediente?.anteproyecto_bloqueado ? 'Bloqueado' : 'V°B° Asesor',
+        tone: expediente?.anteproyecto_bloqueado ? ('emerald' as const) : ('amber' as const)
       }
     },
     {
       num: 3,
-      label: '3. Dictamen Jurado',
+      label: '3. Asignar y Evaluar Jurado',
       rd:
         expediente?.resolucion_aprobacion_proyecto_data?.numero_resolucion ||
-        expediente?.resolucion_aprobacion_proyecto,
-      lockReason: 'Candado: Requiere RD de Jurados Evaluadores',
+        expediente?.resolucion_aprobacion_proyecto ||
+        expediente?.resolucion_jurados_data?.numero_resolucion ||
+        expediente?.resolucion_jurado_nro,
+      lockReason: 'Candado: Requiere envío inmutable de Anteproyecto',
       sla: {
-        texto: isObservado ? 'Observado' : '15d hábiles',
+        texto: isObservado ? 'Observado' : '3 Jurados / 15d',
         tone: isObservado ? ('amber' as const) : ('emerald' as const)
       }
     },
     {
       num: 4,
-      label: '4. Informes (90d)',
+      label: '4. Informes Parciales',
       rd: expediente?.etapa_actual && expediente.etapa_actual > 4 ? '3/3 Aprobados' : undefined,
-      lockReason: 'Candado: Requiere RD Aprobación de Proyecto (2/3 votos)',
+      lockReason: 'Candado: Requiere RD Aprobación de Proyecto',
       sla: { texto: '90/180/270d', tone: 'emerald' as const }
     },
     {
@@ -115,16 +121,16 @@ export const Stepper: React.FC<StepperProps> = ({
       label: '6. Sustentación',
       rd: expediente?.acta_sustentacion_data?.numero_acta,
       lockReason: 'Candado: Requiere RD de Programación de Sustentación',
-      sla: { texto: 'Acta + Hoja', tone: 'emerald' as const }
+      sla: { texto: 'Acta + Defensa', tone: 'emerald' as const }
     },
     {
       num: 7,
-      label: '7. Repositorio & Cierre',
+      label: '7. Cierre y Repositorio',
       rd:
         expediente?.constancia_entrega_final_data?.numero_constancia ||
         expediente?.constancia_repositorio_data?.numero_constancia,
-      lockReason: 'Candado: Requiere Hoja de Conformidad + 6 Sellos Anexo 9',
-      sla: { texto: 'ALICIA / CEIF', tone: 'emerald' as const }
+      lockReason: 'Candado: Requiere Hoja Conformidad + 6 Sellos Anexo 9',
+      sla: { texto: 'ALICIA / RENATI', tone: 'emerald' as const }
     }
   ];
 

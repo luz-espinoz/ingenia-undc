@@ -1,0 +1,13 @@
+ENTREGA OFICIAL — AUDITORÍA INTEGRAL SISTEMA INGENIA UNDC / GEDIPI
+=====================================================================
+Modo de auditoría: Solo Lectura (sin modificaciones al código fuente ni BD).
+
+Contenido del paquete:
+1. AUDITORIA_INTEGRAL_GEDIPI.md   - Informe completo en Markdown editable (10 Fases / 12 Secciones + 7 diagramas Mermaid).
+2. AUDITORIA_INTEGRAL_GEDIPI.pdf  - Documento PDF profesional con portada UNDC, índice navegable, numeración de páginas,
+                                    tablas ajustadas y los 7 diagramas renderizados vectorialmente.
+3. AUDITORIA_INTEGRAL_GEDIPI.docx - Documento Word editable (.docx OOXML) con portada, tabla de contenido automática,
+                                    encabezados/pies numerados, tablas nativas y los 7 diagramas en alta resolución.
+4. diagramas/                     - Los 7 diagramas de arquitectura, flujos E1-E7, FINFO, comunicación, ER y estados (.svg y .png).
+5. anexos/                        - Anexos complementarios de auditoría de tablas PostgreSQL y matriz RBAC/RACI (20/11/2026).
+6. AUDITORIA_INTEGRAL_GEDIPI.zip  - Archivo comprimido con todo el contenido anterior listo para descargar o archivar.

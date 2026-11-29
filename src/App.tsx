@@ -698,6 +698,7 @@ export const App: React.FC = () => {
           isOpen={isSTDBandejaOpen}
           onClose={() => startTransition(() => setIsSTDBandejaOpen(false))}
           currentUserRole={currentUser.rol}
+          currentUserId={currentUser.id}
         />
 
         <BuzonCorreoModal

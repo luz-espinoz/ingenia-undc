@@ -14,11 +14,13 @@ import {
   UploadCloud,
   FileCheck,
   Eye,
+  Download,
   Info
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario, SolicitudRepositorioData } from '../../types';
 import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
+import { isRealPdfUrl, openRealPdfInNewTab, downloadRealPdf, getPdfDisplayName } from '../../utils/pdfViewer';
 
 interface SolicitudInclusionRepositorioPanelProps {
   expediente: ExpedienteTitulacion;
@@ -77,13 +79,43 @@ export const SolicitudInclusionRepositorioPanel: React.FC<SolicitudInclusionRepo
       'Trámite de registro de patente / propiedad intelectual o publicación en revista indexada.'
   );
   const [archivoTesis, setArchivoTesis] = useState(
-    expediente.solicitud_repositorio_data?.archivo_tesis_final_url ||
-      expediente.informe_final_url ||
-      '/docs/Tesis_Final_Con_Hoja_Conformidad_Firmada.pdf'
+    (isRealPdfUrl(expediente.solicitud_repositorio_data?.archivo_tesis_final_url)
+      ? expediente.solicitud_repositorio_data?.archivo_tesis_final_url
+      : isRealPdfUrl(expediente.informe_final_url)
+      ? expediente.informe_final_url
+      : '') || ''
   );
+  const [uploadingTesis, setUploadingTesis] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [mensajeExito, setMensajeExito] = useState(false);
+
+  const handleUploadTesisFinal = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      alert('Solo se permiten archivos en formato PDF.');
+      return;
+    }
+    setUploadingTesis(true);
+    try {
+      const uploaded = await dbService.subirArchivoRealServidor({
+        file,
+        filename: file.name,
+        expedienteId: expediente.id,
+        categoria: 'TESIS_REPOSITORIO_FINAL'
+      });
+      if (!uploaded.ok || !uploaded.url) {
+        alert(uploaded.error || 'No se pudo cargar el ejemplar final de tesis en PDF.');
+        return;
+      }
+      setArchivoTesis(uploaded.url);
+    } catch (err: any) {
+      alert(err?.message || 'Error al cargar el ejemplar final de tesis en PDF.');
+    } finally {
+      setUploadingTesis(false);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,6 +130,11 @@ export const SolicitudInclusionRepositorioPanel: React.FC<SolicitudInclusionRepo
 
     if (!orcid.trim()) {
       alert('Debe ingresar su código ORCID válido para indexación en RENATI-SUNEDU.');
+      return;
+    }
+
+    if (!isRealPdfUrl(archivoTesis)) {
+      alert('Debe adjuntar el ejemplar final de tesis en formato PDF binario antes de remitir la solicitud al Repositorio Institucional.');
       return;
     }
 
@@ -384,29 +421,59 @@ export const SolicitudInclusionRepositorioPanel: React.FC<SolicitudInclusionRepo
         </div>
 
         {/* Archivo adjunto: Ejemplar Final */}
-        <div className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-lg bg-red-100 text-red-700 flex items-center justify-center shrink-0">
               <FileText className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <span className="font-bold text-xs text-slate-900 block">
-                Ejemplar Final de Tesis con Hoja de Conformidad Firmada
+                Ejemplar Final de Tesis con Hoja de Conformidad Firmada (PDF)
               </span>
-              <span className="text-[10px] text-slate-500 font-mono">
-                {archivoTesis} • Formato PDF/A normalizado • 12.8 MB
+              <span className="text-[10px] text-slate-500 font-mono truncate block">
+                {isRealPdfUrl(archivoTesis)
+                  ? getPdfDisplayName(archivoTesis, `Tesis_Final_${expediente.codigo_std}.pdf`)
+                  : 'Pendiente adjuntar ejemplar PDF final'}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => alert(`Previsualizando archivo: ${archivoTesis}`)}
-              className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100"
-            >
-              Inspeccionar PDF
-            </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!yaSolicitado && (
+              <label className="px-2.5 py-1.5 text-xs font-bold text-undc-primary bg-white border border-undc-primary/40 rounded-lg hover:bg-blue-50 cursor-pointer flex items-center gap-1.5">
+                <UploadCloud className="w-3.5 h-3.5" />
+                <span>{uploadingTesis ? 'Cargando...' : isRealPdfUrl(archivoTesis) ? 'Reemplazar PDF' : 'Cargar PDF'}</span>
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="hidden"
+                  disabled={uploadingTesis}
+                  onChange={e => void handleUploadTesisFinal(e)}
+                />
+              </label>
+            )}
+            {isRealPdfUrl(archivoTesis) && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void openRealPdfInNewTab(archivoTesis)}
+                  className="px-2.5 py-1.5 text-xs font-semibold text-white bg-undc-primary rounded-lg hover:bg-undc-secondary flex items-center gap-1"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Ver PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void downloadRealPdf(archivoTesis, `Tesis_Final_${expediente.codigo_std}.pdf`)
+                  }
+                  className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 flex items-center gap-1"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Descargar</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 

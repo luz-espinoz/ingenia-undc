@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileCheck,
   CheckCircle,
@@ -9,10 +9,11 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { ExpedienteTitulacion, InformeTecnicoData } from '../../types';
-import { dbService } from '../../services/db';
-import { CATALOGO_DOCENTES_UNDC } from '../../data/docentesCatalog';
+import { dbService, verificarChecklistEtapa1 } from '../../services/db';
+import { DocenteInvestigador } from '../../data/docentesCatalog';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
 import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
+import { ChecklistRequisitosEtapa1Panel } from './ChecklistRequisitosEtapa1Panel';
 
 interface InformeTecnicoAsesorFormProps {
   expediente: ExpedienteTitulacion;
@@ -23,6 +24,19 @@ export const InformeTecnicoAsesorForm: React.FC<InformeTecnicoAsesorFormProps> =
   expediente,
   onEmitidoSuccess
 }) => {
+  const [catalogoDocentes, setCatalogoDocentes] = useState<DocenteInvestigador[]>(() =>
+    dbService.getCatalogoDocentes()
+  );
+  const [checklistTick, setChecklistTick] = useState(0);
+  const currentUser = dbService.getCurrentUser();
+
+  useEffect(() => {
+    const unsub = dbService.subscribe(() => {
+      setCatalogoDocentes(dbService.getCatalogoDocentes());
+    });
+    return () => unsub();
+  }, []);
+
   const [numeroInforme, setNumeroInforme] = useState(
     expediente.informe_tecnico_data?.numero_informe || 'INF-TÉC-082-2026-UI-FIA/UNDC'
   );
@@ -36,20 +50,42 @@ export const InformeTecnicoAsesorForm: React.FC<InformeTecnicoAsesorFormProps> =
   const [feedback, setFeedback] = useState<string | null>(null);
   const [docModalOpen, setDocModalOpen] = useState(false);
 
-  const docente = CATALOGO_DOCENTES_UNDC.find(d => d.nombre === expediente.asesor_nombre) || CATALOGO_DOCENTES_UNDC[0];
+  const docente =
+    catalogoDocentes.find(
+      d =>
+        d.id === expediente.asesor_id ||
+        d.usuario_id === expediente.asesor_id ||
+        d.nombre === expediente.asesor_nombre
+    ) || catalogoDocentes[0];
 
-  const permisoInforme = dbService.checkPermisoAccion('E1_INFORME_TECNICO_ASESOR', expediente);
+  const docsChecklist = dbService.getDocumentosPorExpediente(expediente.id);
+  const extraDocs = docsChecklist.length > 0 || expediente.requiere_checklist_etapa1 ? docsChecklist : undefined;
+  const permisoInforme = dbService.checkPermisoAccion('E1_INFORME_TECNICO_ASESOR', expediente, {
+    documentos: extraDocs
+  });
+  void checklistTick;
+
   const yaEmitido =
-    expediente.subactividad_etapa1 === 'INFORME_TECNICO_EMITIDO' ||
-    expediente.subactividad_etapa1 === 'PENDIENTE_RD_ASESOR' ||
-    expediente.subactividad_etapa1 === 'RESOLUCION_EMITIDA' ||
-    expediente.subactividad_etapa1 === 'NOTIFICADO_ETAPA2';
+    (expediente.subactividad_etapa1 === 'INFORME_TECNICO_EMITIDO' ||
+      expediente.subactividad_etapa1 === 'PENDIENTE_RD_ASESOR' ||
+      expediente.subactividad_etapa1 === 'RESOLUCION_EMITIDA' ||
+      expediente.subactividad_etapa1 === 'RD_ASESOR_DERIVADA_UI' ||
+      expediente.subactividad_etapa1 === 'RD_ASESOR_RECEPCIONADA_UI' ||
+      expediente.subactividad_etapa1 === 'NOTIFICADO_ETAPA2') &&
+    expediente.informe_tecnico_data?.pronunciamiento !== 'NO_PROCEDENTE';
 
   const handleEmitir = (e: React.FormEvent) => {
     e.preventDefault();
     if (!permisoInforme.permitido) {
       alert(permisoInforme.motivo);
       return;
+    }
+    if (extraDocs) {
+      const chk = verificarChecklistEtapa1(extraDocs, expediente.es_asesor_externo);
+      if (!chk.completoYVerificado) {
+        alert(chk.motivo || 'Debe verificar todos los requisitos documentales antes de emitir el Informe Técnico.');
+        return;
+      }
     }
 
     const informeData: InformeTecnicoData = {
@@ -60,14 +96,23 @@ export const InformeTecnicoAsesorForm: React.FC<InformeTecnicoAsesorFormProps> =
       analisis_viabilidad: analisis,
       verificacion_renacyt: Boolean(docente.renacyt),
       linea_pertinencia: true,
-      resolucion_propuesta: 'Proyecto de Resolución Decanal de Designación Oficial de Asesor de Tesis',
+      resolucion_propuesta:
+        pronunciamiento === 'PROCEDENTE'
+          ? 'Proyecto de Resolución Decanal de Designación Oficial de Asesor de Tesis'
+          : 'Devolución de Expediente por Observación Técnica',
       firma_directora: 'Dra. Elizabeth Ramos Huamán — Directora de la Unidad de Investigación'
     };
 
     try {
       dbService.emitirInformeTecnico(expediente.id, informeData);
-      setFeedback(`Informe Técnico ${numeroInforme} emitido y elevado con éxito al Decanato.`);
-      if (onEmitidoSuccess) onEmitidoSuccess();
+      if (pronunciamiento === 'PROCEDENTE') {
+        setFeedback(`Informe Técnico ${numeroInforme} (PROCEDENTE) emitido y elevado con éxito al Decanato.`);
+        if (onEmitidoSuccess) onEmitidoSuccess();
+      } else {
+        setFeedback(
+          `Informe Técnico ${numeroInforme} emitido como NO PROCEDENTE. El expediente fue devuelto al Tesista en estado OBSERVADO (no se eleva a Decanato).`
+        );
+      }
     } catch (err: any) {
       alert(err.message);
     }
@@ -118,10 +163,23 @@ export const InformeTecnicoAsesorForm: React.FC<InformeTecnicoAsesorFormProps> =
         </div>
 
         <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-          <span className="text-[10px] font-bold text-slate-400 uppercase">Carga de Asesorías</span>
-          <p className="text-lg font-black text-undc-primary font-mono">{docente.asesorias_activas} / 5</p>
-          <span className="text-emerald-600 font-bold text-[10px] flex items-center gap-1">
-            <CheckCircle className="w-3 h-3" /> Disponibilidad conforme al Art. 28°
+          <span className="text-[10px] font-bold text-slate-400 uppercase">Carga de Asesorías (Art. 7)</span>
+          <p className="text-lg font-black text-undc-primary font-mono">
+            {docente.asesorias_activas} / {docente.tope_asesorias ?? 3}
+          </p>
+          <span
+            className={`font-bold text-[10px] flex items-center gap-1 ${
+              docente.disponible === false
+                ? 'text-rose-600'
+                : docente.asesorias_activas <= (docente.tope_asesorias ?? 3)
+                ? 'text-emerald-600'
+                : 'text-amber-600'
+            }`}
+          >
+            <CheckCircle className="w-3 h-3" />{' '}
+            {docente.disponible === false
+              ? 'Docente en licencia / no disponible'
+              : 'Disponibilidad conforme al Art. 7 RCU 068-2026'}
           </span>
         </div>
 
@@ -133,6 +191,14 @@ export const InformeTecnicoAsesorForm: React.FC<InformeTecnicoAsesorFormProps> =
           </span>
         </div>
       </div>
+
+      {/* Checklist de Requisitos Documentales Auditables por Unidad de Investigación */}
+      <ChecklistRequisitosEtapa1Panel
+        expediente={expediente}
+        currentUser={currentUser}
+        modo="UNIDAD_INVESTIGACION"
+        onChecklistChange={() => setChecklistTick(t => t + 1)}
+      />
 
       <form onSubmit={handleEmitir} className="space-y-4 text-xs">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

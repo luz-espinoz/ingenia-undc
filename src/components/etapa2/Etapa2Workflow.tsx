@@ -80,9 +80,15 @@ export const Etapa2Workflow: React.FC<Etapa2WorkflowProps> = ({
       setActividadIndex(5);
     } else if (expedienteActivo.subactividad_etapa2 === 'SESION_COMITE_TERNA') {
       setActividadIndex(4);
-    } else if (expedienteActivo.subactividad_etapa2 === 'DERIVACION_COMITE') {
+    } else if (
+      expedienteActivo.subactividad_etapa2 === 'FUT_DERIVADO_UI' ||
+      expedienteActivo.subactividad_etapa2 === 'DERIVACION_COMITE'
+    ) {
       setActividadIndex(3);
-    } else if (expedienteActivo.vbo_asesor_proyecto?.emitido) {
+    } else if (
+      expedienteActivo.vbo_asesor_proyecto?.emitido ||
+      expedienteActivo.subactividad_etapa2 === 'FUT_INGRESADO_STD'
+    ) {
       setActividadIndex(2);
     } else {
       setActividadIndex(1);
@@ -101,6 +107,7 @@ export const Etapa2Workflow: React.FC<Etapa2WorkflowProps> = ({
       titulo: '2.2 Solicitud Jurado FUT',
       rol: 'Tesista (STD)',
       completado:
+        expedienteActivo?.subactividad_etapa2 === 'FUT_DERIVADO_UI' ||
         expedienteActivo?.subactividad_etapa2 === 'DERIVACION_COMITE' ||
         expedienteActivo?.subactividad_etapa2 === 'SESION_COMITE_TERNA' ||
         expedienteActivo?.subactividad_etapa2 === 'RESOLUCION_DECANATO_JURADOS' ||

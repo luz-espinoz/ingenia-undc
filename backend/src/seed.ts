@@ -12,6 +12,104 @@ import {
   CATALOGO_DOCENTES_UNDC,
   TESIS_REPOSITORIO_UNDC
 } from './seedData';
+import { runBackfillTaxonomiaYFases } from './services/proyectosService';
+
+function toAsciiLettersUpper(input?: string | null): string {
+  return String(input || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '');
+}
+
+export function generateInstitutionalUsernameBase(params: {
+  nombres?: string | null;
+  apellidoPaterno?: string | null;
+  apellidoMaterno?: string | null;
+  nombresApellidos?: string | null;
+  emailFallback?: string | null;
+}): string {
+  const { nombres, apellidoPaterno, apellidoMaterno, nombresApellidos, emailFallback } = params;
+
+  if (nombres && apellidoPaterno) {
+    const firstWord = String(nombres).trim().split(/\s+/)[0] || '';
+    const iniNombre = toAsciiLettersUpper(firstWord).slice(0, 1);
+    const pat = toAsciiLettersUpper(apellidoPaterno);
+    const iniMaterno = toAsciiLettersUpper(apellidoMaterno || '').slice(0, 1);
+    const candidate = `${iniNombre}${pat}${iniMaterno}`.slice(0, 48);
+    if (candidate.length >= 3) return candidate;
+  }
+
+  let cleanedFull = String(nombresApellidos || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .trim();
+  while (/^(dr\.?|dra\.?|mg\.?|msc\.?|ing\.?|lic\.?|bach\.?|c\.?p\.?c\.?|econ\.?)\s+/i.test(cleanedFull)) {
+    cleanedFull = cleanedFull.replace(/^(dr\.?|dra\.?|mg\.?|msc\.?|ing\.?|lic\.?|bach\.?|c\.?p\.?c\.?|econ\.?)\s+/i, '').trim();
+  }
+
+  const words = cleanedFull
+    .split(/\s+/)
+    .map(w => toAsciiLettersUpper(w))
+    .filter(Boolean);
+
+  if (words.length >= 3) {
+    const base = `${words[0][0]}${words[words.length - 2]}${words[words.length - 1][0]}`.slice(0, 48);
+    if (base.length >= 3) return base;
+  }
+  if (words.length === 2) {
+    const base = `${words[0][0]}${words[1]}`.slice(0, 48);
+    if (base.length >= 3) return base;
+  }
+  if (words.length === 1 && words[0].length >= 3) {
+    return words[0].slice(0, 48);
+  }
+
+  const emailLocal = String(emailFallback || '').split('@')[0] || 'USUARIO';
+  return (toAsciiLettersUpper(emailLocal) || 'USUARIOGEDIPI').slice(0, 48);
+}
+
+export async function allocateUniqueUsername(
+  client: { query: (sql: string, params?: any[]) => Promise<any> },
+  baseCandidate: string
+): Promise<string> {
+  const cleanBase = (toAsciiLettersUpper(baseCandidate) || 'USUARIO').slice(0, 48);
+  const res = await client.query(
+    'SELECT UPPER(username) AS u FROM usuarios WHERE username IS NOT NULL AND UPPER(username) LIKE $1',
+    [`${cleanBase}%`]
+  );
+  const used = new Set<string>((res.rows || []).map((r: any) => String(r.u || '').toUpperCase()));
+  if (!used.has(cleanBase)) return cleanBase;
+  let suffix = 2;
+  while (used.has(`${cleanBase}${suffix}`)) {
+    suffix += 1;
+  }
+  return `${cleanBase}${suffix}`;
+}
+
+async function backfillMissingUsernames(client: any): Promise<void> {
+  const missingRes = await client.query(
+    `SELECT id, nombres_apellidos, email, datos_adicionales
+     FROM usuarios
+     WHERE username IS NULL OR BTRIM(username) = ''
+     ORDER BY created_at ASC, id ASC`
+  );
+  for (const row of missingRes.rows || []) {
+    const base = generateInstitutionalUsernameBase({
+      nombresApellidos: row.nombres_apellidos || row.datos_adicionales?.nombre,
+      emailFallback: row.email
+    });
+    const uniqueUsername = await allocateUniqueUsername(client, base);
+    await client.query(
+      `UPDATE usuarios
+       SET username = $1,
+           activo = COALESCE(activo, TRUE),
+           debe_cambiar_password = COALESCE(debe_cambiar_password, FALSE),
+           datos_adicionales = COALESCE(datos_adicionales, '{}'::jsonb) || jsonb_build_object('username', $2::text)
+       WHERE id = $3`,
+      [uniqueUsername, uniqueUsername, row.id]
+    );
+  }
+}
 
 async function seedExtendedUndcModulesIfEmpty(client: any, force = false): Promise<void> {
   // 13. Radar de Pertinencia
@@ -157,9 +255,83 @@ export async function seedInitialData(pool: Pool, force = false): Promise<void> 
     const docCountRes = await client.query('SELECT COUNT(*) FROM catalogo_docentes_undc');
     const docCount = parseInt(docCountRes.rows[0].count, 10);
 
-    if (userCount >= INITIAL_USERS.length && docCount > 0 && !force) {
+    if (userCount > 0 && !force) {
       await seedExtendedUndcModulesIfEmpty(client, false);
-      console.log(`[PostgreSQL Seed] La base de datos ya contiene ${userCount} usuarios y ${docCount} docentes. Omitiendo sembrado inicial.`);
+      // Asegurar nuevos usuarios docentes del catálogo sin sobrescribir expedientes existentes
+      const defaultSalt = 'undc2026salt0001';
+      const defaultPasswordHash = `scrypt$${defaultSalt}$${crypto.scryptSync('123456', defaultSalt, 64).toString('hex')}`;
+      for (const u of INITIAL_USERS as any[]) {
+        const { password: _p, password_hash: _ph, ...safeUser } = u;
+        await client.query(
+          `INSERT INTO usuarios (id, nombres_apellidos, codigo_dni, email, password_hash, rol, escuela_profesional, datos_adicionales)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           ON CONFLICT (id) DO UPDATE SET
+             codigo_dni = COALESCE(NULLIF(usuarios.codigo_dni, usuarios.id), EXCLUDED.codigo_dni),
+             datos_adicionales = usuarios.datos_adicionales || jsonb_build_object('dni', COALESCE(usuarios.datos_adicionales->>'dni', EXCLUDED.datos_adicionales->>'dni'))`,
+          [u.id, u.nombre, u.dni || u.codigo_universitario || u.id, u.email, defaultPasswordHash, u.rol, u.escuela_profesional || null, JSON.stringify(safeUser)]
+        );
+      }
+      for (const doc of CATALOGO_DOCENTES_UNDC as any[]) {
+        await client.query(
+          `INSERT INTO catalogo_docentes_undc (
+             id, usuario_id, nombre, dni, email, categoria, especialidad, codigo_renacyt, orcid, es_renacyt,
+             carga_asesorias, disponible, motivo_indisponibilidad, tope_asesorias, tope_jurados, escuela, lineas_especialidad, datos_adicionales
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+           ON CONFLICT (id) DO UPDATE SET
+             usuario_id = EXCLUDED.usuario_id,
+             nombre = EXCLUDED.nombre,
+             dni = EXCLUDED.dni,
+             email = EXCLUDED.email,
+             categoria = EXCLUDED.categoria,
+             especialidad = EXCLUDED.especialidad,
+             codigo_renacyt = EXCLUDED.codigo_renacyt,
+             orcid = EXCLUDED.orcid,
+             es_renacyt = EXCLUDED.es_renacyt,
+             disponible = CASE WHEN catalogo_docentes_undc.nombre = EXCLUDED.nombre THEN COALESCE(catalogo_docentes_undc.disponible, EXCLUDED.disponible) ELSE EXCLUDED.disponible END,
+             motivo_indisponibilidad = CASE WHEN catalogo_docentes_undc.nombre = EXCLUDED.nombre THEN COALESCE(catalogo_docentes_undc.motivo_indisponibilidad, EXCLUDED.motivo_indisponibilidad) ELSE EXCLUDED.motivo_indisponibilidad END,
+             tope_asesorias = COALESCE(catalogo_docentes_undc.tope_asesorias, EXCLUDED.tope_asesorias),
+             tope_jurados = COALESCE(catalogo_docentes_undc.tope_jurados, EXCLUDED.tope_jurados),
+             escuela = EXCLUDED.escuela,
+             lineas_especialidad = EXCLUDED.lineas_especialidad,
+             datos_adicionales = EXCLUDED.datos_adicionales || jsonb_build_object(
+               'disponible', CASE WHEN catalogo_docentes_undc.nombre = EXCLUDED.nombre THEN COALESCE((catalogo_docentes_undc.datos_adicionales->>'disponible')::boolean, EXCLUDED.disponible) ELSE EXCLUDED.disponible END,
+               'motivo_indisponibilidad', CASE WHEN catalogo_docentes_undc.nombre = EXCLUDED.nombre THEN COALESCE(catalogo_docentes_undc.motivo_indisponibilidad, EXCLUDED.motivo_indisponibilidad) ELSE EXCLUDED.motivo_indisponibilidad END
+             )`,
+          [
+            doc.id,
+            doc.usuario_id || null,
+            doc.nombre,
+            doc.dni,
+            doc.email,
+            doc.categoria,
+            doc.especialidad,
+            doc.codigo_renacyt || null,
+            doc.orcid || null,
+            Boolean(doc.es_renacyt),
+            doc.carga_asesorias || 0,
+            doc.disponible !== false,
+            doc.motivo_indisponibilidad || null,
+            doc.tope_asesorias || 3,
+            doc.tope_jurados || 5,
+            doc.escuela || null,
+            JSON.stringify(doc.lineas_especialidad || []),
+            JSON.stringify(doc)
+          ]
+        );
+      }
+      // Backfill usuario_creado_id en solicitudes aprobadas cuando coincida email
+      await client.query(
+        `UPDATE solicitudes_usuario_gedipi s
+         SET usuario_creado_id = u.id,
+             datos_adicionales = s.datos_adicionales || jsonb_build_object('usuario_creado_id', u.id)
+         FROM usuarios u
+         WHERE s.estado = 'APROBADO'
+           AND s.usuario_creado_id IS NULL
+           AND LOWER(s.email_institucional) = LOWER(u.email)`
+      );
+      await backfillMissingUsernames(client);
+      await runBackfillTaxonomiaYFases(client);
+      console.log(`[PostgreSQL Seed] Base de datos activa sincronizada (${userCount} usuarios previos conservados, catálogo P1 actualizado).`);
       return;
     }
 
@@ -167,7 +339,7 @@ export async function seedInitialData(pool: Pool, force = false): Promise<void> 
     await client.query('BEGIN');
 
     if (force) {
-      await client.query('TRUNCATE TABLE excedencias_similitud_anexo1, tramites_especiales_undc, proyectos_investigacion_docente, radar_pertinencia, repositorio_tesis_historicas, catalogo_docentes_undc, bitacora_auditoria_oti, resoluciones_firmadas_decanato, ferias_finfo_logistica, tramites_std_notificaciones, sustentaciones_y_cierre, informes_parciales, jurados_asignados, expedientes_titulacion, solicitudes_usuario_gedipi, usuarios CASCADE');
+      await client.query('TRUNCATE TABLE fase_documentos, proyecto_fases, proyecto_asesores, proyecto_autores, proyectos, proyecto_correlativos, documentos_expediente, excedencias_similitud_anexo1, tramites_especiales_undc, proyectos_investigacion_docente, radar_pertinencia, repositorio_tesis_historicas, catalogo_docentes_undc, bitacora_auditoria_oti, resoluciones_firmadas_decanato, ferias_finfo_logistica, tramites_std_notificaciones, sustentaciones_y_cierre, informes_parciales, jurados_asignados, expedientes_titulacion, solicitudes_usuario_gedipi, usuarios CASCADE');
     }
 
     // 1. Usuarios (con hash criptográfico scrypt en password_hash y datos_adicionales sanitizados)
@@ -189,14 +361,15 @@ export async function seedInitialData(pool: Pool, force = false): Promise<void> 
     }
 
     // 2. Solicitudes de Usuario
-    for (const s of INITIAL_SOLICITUDES_USUARIO) {
+    for (const s of INITIAL_SOLICITUDES_USUARIO as any[]) {
       await client.query(
-        `INSERT INTO solicitudes_usuario_gedipi (id, dni_codigo, nombres_apellidos, email_institucional, escuela_profesional, estado, datos_adicionales)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+        `INSERT INTO solicitudes_usuario_gedipi (id, dni_codigo, nombres_apellidos, email_institucional, escuela_profesional, estado, usuario_creado_id, datos_adicionales)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (id) DO UPDATE SET
            estado = EXCLUDED.estado,
+           usuario_creado_id = COALESCE(solicitudes_usuario_gedipi.usuario_creado_id, EXCLUDED.usuario_creado_id),
            datos_adicionales = EXCLUDED.datos_adicionales`,
-        [s.id, s.tesista_dni || s.tesista_codigo, s.tesista_nombre, s.tesista_email, s.escuela_profesional, s.estado, JSON.stringify(s)]
+        [s.id, s.tesista_dni || s.tesista_codigo, s.tesista_nombre, s.tesista_email, s.escuela_profesional, s.estado, s.usuario_creado_id || null, JSON.stringify(s)]
       );
     }
 
@@ -289,7 +462,7 @@ export async function seedInitialData(pool: Pool, force = false): Promise<void> 
           sust.nota_acta || null,
           sust.calificacion_cualitativa || sust.aptitud_jurado || 'PENDIENTE',
           Boolean(sust.hoja_conformidad_firmada),
-          sust.constancia_repositorio_url || null,
+          (sust as any).constancia_repositorio_url || null,
           JSON.stringify(sust)
         ]
       );
@@ -348,30 +521,48 @@ export async function seedInitialData(pool: Pool, force = false): Promise<void> 
     }
 
     // 9. Catálogo Oficial de Docentes UNDC
-    for (const doc of CATALOGO_DOCENTES_UNDC) {
+    for (const doc of CATALOGO_DOCENTES_UNDC as any[]) {
       await client.query(
         `INSERT INTO catalogo_docentes_undc (
-           id, nombre, dni, email, categoria, especialidad, codigo_renacyt, orcid, es_renacyt, carga_asesorias, datos_adicionales
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+           id, usuario_id, nombre, dni, email, categoria, especialidad, codigo_renacyt, orcid, es_renacyt,
+           carga_asesorias, disponible, motivo_indisponibilidad, tope_asesorias, tope_jurados, escuela, lineas_especialidad, datos_adicionales
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
          ON CONFLICT (id) DO UPDATE SET
+           usuario_id = EXCLUDED.usuario_id,
            nombre = EXCLUDED.nombre,
+           dni = EXCLUDED.dni,
+           email = EXCLUDED.email,
            especialidad = EXCLUDED.especialidad,
            categoria = EXCLUDED.categoria,
            codigo_renacyt = EXCLUDED.codigo_renacyt,
+           orcid = EXCLUDED.orcid,
            es_renacyt = EXCLUDED.es_renacyt,
            carga_asesorias = EXCLUDED.carga_asesorias,
+           disponible = EXCLUDED.disponible,
+           motivo_indisponibilidad = EXCLUDED.motivo_indisponibilidad,
+           tope_asesorias = EXCLUDED.tope_asesorias,
+           tope_jurados = EXCLUDED.tope_jurados,
+           escuela = EXCLUDED.escuela,
+           lineas_especialidad = EXCLUDED.lineas_especialidad,
            datos_adicionales = EXCLUDED.datos_adicionales`,
         [
           doc.id,
+          doc.usuario_id || null,
           doc.nombre,
           doc.dni,
           doc.email,
           doc.categoria,
           doc.especialidad,
-          doc.codigo_renacyt,
-          doc.orcid,
+          doc.codigo_renacyt || null,
+          doc.orcid || null,
           Boolean(doc.es_renacyt),
           doc.carga_asesorias || 0,
+          doc.disponible !== false,
+          doc.motivo_indisponibilidad || null,
+          doc.tope_asesorias || 3,
+          doc.tope_jurados || 5,
+          doc.escuela || null,
+          JSON.stringify(doc.lineas_especialidad || []),
           JSON.stringify(doc)
         ]
       );
@@ -420,7 +611,9 @@ export async function seedInitialData(pool: Pool, force = false): Promise<void> 
       ]
     );
 
+    await backfillMissingUsernames(client);
     await seedExtendedUndcModulesIfEmpty(client, force);
+    await runBackfillTaxonomiaYFases(client);
 
     await client.query('COMMIT');
     console.log('[PostgreSQL Seed] ¡Datos semilla sembrados exitosamente en PostgreSQL!');

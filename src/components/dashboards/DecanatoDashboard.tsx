@@ -1,35 +1,32 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Scroll,
-  CheckCircle,
-  FileText,
-  Send,
-  Award,
-  BookOpen,
-  Inbox,
-  Download,
-  Calendar,
-  Sparkles,
-  ArrowLeft,
-  ArrowRight,
-  LayoutDashboard,
-  ShieldCheck,
+  FileBadge,
   CheckCircle2,
-  X
+  ShieldCheck,
+  ArrowLeft,
+  Download,
+  Eye,
+  Loader2,
+  AlertTriangle
 } from 'lucide-react';
-import { Usuario, ExpedienteTitulacion, TipoDocumentoOficial, ResolucionDecanalData } from '../../types';
+import {
+  ExpedienteTitulacion,
+  ResolucionDecanalData,
+  TipoDocumentoOficial,
+  Usuario
+} from '../../types';
 import {
   dbService,
   ResolucionFirmadaRegistro,
-  validarPermisoYPrecondicion,
-  validarPermisoFinfo
+  validarPermisoYPrecondicion
 } from '../../services/db';
-import { FlujoActividadCard } from '../common/FlujoActividadCard';
-import { ModalFirmaResolucionDecanal, DatosPrevisualizacionRD } from './ModalFirmaResolucionDecanal';
-import { DocumentViewerModal } from '../common/DocumentViewerModal';
-import { DashboardKpiGrid } from '../common/AnalyticsCharts';
-import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
-import { AdminBandejaPendientes } from './AdminBandejaPendientes';
+import { proyectosApi } from '../../services/proyectosApi';
+import {
+  EmbeddedPdfPreview,
+  buildResolucionDraftPdfDataUrl
+} from '../common/EmbeddedPdfPreview';
+import { downloadRealPdf, isRealPdfUrl } from '../../utils/pdfViewer';
+import { emitAppToast } from '../common/ToastContainer';
 
 interface DecanatoDashboardProps {
   currentUser: Usuario;
@@ -39,868 +36,742 @@ interface DecanatoDashboardProps {
   onSelectStepId?: (stepId: string | null) => void;
 }
 
-const STEPS_DECANATO = [
-  { id: 'paso-d1', codigo: 'D1', titulo: 'Emitir RD de Designación de Asesor y Coasesor' },
-  { id: 'paso-d2', codigo: 'D2', titulo: 'Emitir RD de Aprobación de Terna de Jurados' },
-  { id: 'paso-d3', codigo: 'D3', titulo: 'Emitir RD de Aprobación de Proyecto de Tesis' },
-  { id: 'paso-d4', codigo: 'D4', titulo: 'Emitir RD de Autorización y Fijación de Sustentación' },
-  { id: 'paso-d5', codigo: 'D5', titulo: 'Emitir RD de Aprobación del Plan Anual FINFO' }
-];
+type DecanatoSection = 'dec-por-firmar' | 'dec-emitidas';
+
+interface SolicitudFirmaItem {
+  key: string;
+  stepId: 'paso-d1' | 'paso-d2' | 'paso-d3' | 'paso-d4';
+  tipoCorto: 'RD de Asesor' | 'RD de Jurado' | 'RD de Proyecto' | 'RD de Sustentación';
+  tipoResolucion: ResolucionDecanalData['tipo'];
+  tipoDocOficial: TipoDocumentoOficial;
+  tituloResolucion: string;
+  codigoSugerido: string;
+  expediente: ExpedienteTitulacion;
+  codigoProyecto: string;
+  validadoPorTexto: string;
+  asignacionLabel: string;
+  asignacionDetalle: string;
+  fundamentoTecnico: string;
+}
 
 export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
   currentUser,
-  onOpenEtapa,
-  onOpenSTDBandeja,
   activeStepId,
   onSelectStepId
 }) => {
   const [expedientes, setExpedientes] = useState<ExpedienteTitulacion[]>(() => dbService.getExpedientes());
-  const [selectedExp, setSelectedExp] = useState<ExpedienteTitulacion>(() => expedientes[0]);
   const [resolucionesFirmadas, setResolucionesFirmadas] = useState<Record<string, ResolucionFirmadaRegistro>>(() =>
     dbService.getResolucionesFirmadasDecanato()
   );
 
-  // Estados para modal de previsualización/firma y visor de documento PDF
-  const [modalFirmaData, setModalFirmaData] = useState<DatosPrevisualizacionRD | null>(null);
-  const [viewerDoc, setViewerDoc] = useState<{ tipo: TipoDocumentoOficial; data: any } | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [selectedFirmaKey, setSelectedFirmaKey] = useState<string | null>(null);
+  const [numeroResolucionInput, setNumeroResolucionInput] = useState('');
+  const [signing, setSigning] = useState(false);
 
-  // Suscribirse a cambios en dbService para sincronizar en tiempo real
+  // Devolver con observación
+  const [mostrarDevolver, setMostrarDevolver] = useState(false);
+  const [motivoDevolucion, setMotivoDevolucion] = useState('');
+
+  // Vista previa en Resoluciones Emitidas
+  const [selectedEmitida, setSelectedEmitida] = useState<ResolucionFirmadaRegistro | null>(null);
+
+  const section: DecanatoSection =
+    activeStepId === 'dec-emitidas' ? 'dec-emitidas' : 'dec-por-firmar';
+
   useEffect(() => {
-    const handleUpdate = () => {
-      const expList = dbService.getExpedientes();
-      setExpedientes(expList);
-      if (selectedExp) {
-        const found = expList.find(e => e.id === selectedExp.id);
-        if (found) setSelectedExp(found);
-      }
+    const unsub = dbService.subscribe(() => {
+      setExpedientes(dbService.getExpedientes());
       setResolucionesFirmadas(dbService.getResolucionesFirmadasDecanato());
-    };
-
-    const unsubscribe = dbService.subscribe(handleUpdate);
-    return () => unsubscribe();
-  }, [selectedExp]);
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage(prev => (prev === msg ? null : prev));
-    }, 4500);
-  };
-
-  // Apertura del modal con validación estricta de precondiciones UNDC
-  const handleAbrirModalFirma = (pasoId: string, targetExpOverride?: ExpedienteTitulacion) => {
-    const expObjetivo = targetExpOverride || selectedExp;
-    if (targetExpOverride && targetExpOverride.id !== selectedExp.id) {
-      setSelectedExp(targetExpOverride);
-    }
-    const ferias = dbService.getFerias();
-    const feria = ferias[0];
-    const sust = dbService.getSustentacionByExpediente(expObjetivo.id);
-    const jur = dbService.getJuradoByExpedienteId(expObjetivo.id);
-
-    const stepPermisoMap: Record<string, any> = {
-      'paso-d1': 'E1_EMITIR_RD_ASESOR',
-      'paso-d2': 'E2_EMITIR_RD_JURADOS',
-      'paso-d3': 'E3_EMITIR_RD_APROBACION_PROYECTO',
-      'paso-d4': 'E5_EMITIR_RD_SUSTENTACION'
-    };
-
-    if (pasoId === 'paso-d5' && feria) {
-      const checkF = validarPermisoFinfo('FINFO_EMITIR_RD', currentUser.rol, feria);
-      if (!checkF.permitido) {
-        alert(checkF.motivo);
-        return;
-      }
-    } else if (stepPermisoMap[pasoId]) {
-      const check = validarPermisoYPrecondicion(stepPermisoMap[pasoId], currentUser.rol, expObjetivo, {
-        jurado: jur,
-        sust: sust
-      });
-      if (!check.permitido) {
-        alert(check.motivo);
-        return;
-      }
-    }
-
-    switch (pasoId) {
-      case 'paso-d1':
-        setModalFirmaData({
-          stepId: 'paso-d1',
-          codigoResolucion: 'RD-N°-0589-2026-UNDC/FIA',
-          tipoResolucion: 'DESIGNACION_ASESOR',
-          tituloResolucion: 'Designar al Docente Asesor y Coasesor de Tesis',
-          subtitulo: 'Oficialización de Asesor Principal',
-          proceso: 'TITULACION',
-          tesistaNombre: expObjetivo.tesista_nombre,
-          tesistaCodigo: expObjetivo.codigo_std,
-          tesistaTitulo: expObjetivo.titulo,
-          docentesAsignados: expObjetivo.asesor_nombre || 'Dr. Víctor Raúl Sánchez Paredes (Asesor Principal)',
-          fundamentoTecnico:
-            'Que, mediante Informe Técnico favorable emitido por la Directora de la Unidad de Investigación, se concluye que el plan de tesis cumple con los requisitos metodológicos, pertinencia temática en las líneas de investigación de la FIA y disponibilidad de carga del docente asesor propuesto.',
-          codigoStd: expObjetivo.codigo_std,
-          expedienteId: expObjetivo.id
-        });
-        break;
-
-      case 'paso-d2':
-        setModalFirmaData({
-          stepId: 'paso-d2',
-          codigoResolucion: 'RD-N°-0612-2026-UNDC/FIA',
-          tipoResolucion: 'OFICIALIZACION_JURADO',
-          tituloResolucion: 'Aprobar y Oficializar la Terna del Jurado Evaluador',
-          subtitulo: 'Nombramiento de Comisión de Jurados',
-          proceso: 'TITULACION',
-          tesistaNombre: expObjetivo.tesista_nombre,
-          tesistaCodigo: expObjetivo.codigo_std,
-          tesistaTitulo: expObjetivo.titulo,
-          docentesAsignados:
-            'Dr. Roberto Carlos Flores Díaz (Pres.), Mg. Ana Belén Solano Vera (Sec.), Dr. Jorge Luis Carrión Prado (Voc.)',
-          fundamentoTecnico:
-            'Que, a mérito del Acta de Sesión y propuesta remitida por el Comité de Investigación de la FIA, se ha validado que los tres docentes ordinarios propuestos cumplen con las categorías y especialidades académicas requeridas y no presentan causal de incompatibilidad.',
-          codigoStd: expObjetivo.codigo_std,
-          expedienteId: expObjetivo.id
-        });
-        break;
-
-      case 'paso-d3':
-        setModalFirmaData({
-          stepId: 'paso-d3',
-          codigoResolucion: 'RD-N°-0678-2026-UNDC/FIA',
-          tipoResolucion: 'APROBACION_PROYECTO',
-          tituloResolucion: 'Aprobar el Proyecto de Tesis y Autorizar su Ejecución',
-          subtitulo: 'Apertura de Periodo de Ejecución Reglamentaria',
-          proceso: 'TITULACION',
-          tesistaNombre: expObjetivo.tesista_nombre,
-          tesistaCodigo: expObjetivo.codigo_std,
-          tesistaTitulo: expObjetivo.titulo,
-          docentesAsignados: 'Jurado Evaluador y Asesor Dr. Víctor Sánchez',
-          fundamentoTecnico:
-            'Que, los tres miembros del Jurado Evaluador han emitido pronunciamientos favorables unánimes en sus dictámenes individuales, certificando el rigor científico y la viabilidad del proyecto, habilitando el pase formal a la Etapa 4 de ejecución con informes trimestrales.',
-          codigoStd: expObjetivo.codigo_std,
-          expedienteId: expObjetivo.id
-        });
-        break;
-
-      case 'paso-d4':
-        setModalFirmaData({
-          stepId: 'paso-d4',
-          codigoResolucion: 'RD-N°-0742-2026-UNDC/FIA',
-          tipoResolucion: 'SUSTENTACION',
-          tituloResolucion: 'Autorizar y Fijar Fecha y Hora de Sustentación Pública',
-          subtitulo: 'Convocatoria Protocolar a Defensa Solemne',
-          proceso: 'TITULACION',
-          tesistaNombre: expObjetivo.tesista_nombre,
-          tesistaCodigo: expObjetivo.codigo_std,
-          tesistaTitulo: expObjetivo.titulo,
-          docentesAsignados: 'Jurado Evaluador Pleno',
-          fundamentoTecnico:
-            'Que, habiéndose emitido el Dictamen de Aptitud unánime por el Jurado Evaluador y certificado la conformidad de pago de tasas universitarias en Trámite Documentario STD, corresponde señalar fecha, hora y auditorio para el acto de defensa presencial.',
-          codigoStd: expObjetivo.codigo_std,
-          expedienteId: expObjetivo.id
-        });
-        break;
-
-      case 'paso-d5':
-        setModalFirmaData({
-          stepId: 'paso-d5',
-          codigoResolucion: 'RD-N°-015-2026-UNDC-FIA',
-          tipoResolucion: 'FINFO',
-          tituloResolucion: 'Aprobar el Plan de Trabajo Anual y Presupuesto de la Feria FINFO 2026',
-          subtitulo: 'Marco Institucional y Contrataciones Logísticas',
-          proceso: 'FINFO',
-          tesistaNombre: 'Facultad de Ingeniería • Unidad de Investigación',
-          tesistaCodigo: 'STD-2026-FINFO',
-          tesistaTitulo: 'VII Feria de Investigación y Presentación de Proyectos - FINFO 2026',
-          docentesAsignados: 'Comisión Organizadora FINFO / Unidad de Investigación',
-          fundamentoTecnico:
-            'Que, la Dirección de la Unidad de Investigación elevó el Plan de Trabajo FINFO 2026 y la Oficina de Planificación y Presupuesto (OPP) emitió la Certificación Presupuestal Favorable por el importe de S/ 45,000.00 con cargo a la Meta POI institucional.',
-          codigoStd: 'STD-2026-FINFO',
-          feriaId: feria?.id
-        });
-        break;
-
-      default:
-        break;
-    }
-  };
-
-  // Generador determinista de huella digital basado en el contenido de la Resolución (SEC-03)
-  const generarHashDeterministaRD = (payload: string): string => {
-    let h1 = 0xdeadbeef ^ payload.length;
-    let h2 = 0x41c6ce57 ^ payload.length;
-    for (let i = 0; i < payload.length; i++) {
-      const ch = payload.charCodeAt(i);
-      h1 = Math.imul(h1 ^ ch, 2654435761);
-      h2 = Math.imul(h2 ^ ch, 1597334677);
-    }
-    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-    const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
-    const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
-    const hex3 = ((h1 ^ h2) >>> 0).toString(16).padStart(8, '0');
-    return `SHA256:${(hex1 + hex2).toUpperCase()}...${hex3.toUpperCase()}`;
-  };
-
-  // Confirmación de firma digital desde el modal
-  const handleConfirmarFirmaDigital = (_pin: string) => {
-    if (!modalFirmaData) return;
-
-    const fechaHoy = new Date().toLocaleDateString('es-PE', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric'
     });
+    return () => unsub();
+  }, []);
 
-    const ahora = new Date();
-    const fechaHoraFirma = `${ahora.toLocaleDateString('es-PE')} ${ahora.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}`;
+  useEffect(() => {
+    setSelectedEmitida(null);
+    if (section !== 'dec-por-firmar') {
+      setSelectedFirmaKey(null);
+    }
+  }, [section]);
 
-    const firmanteOficial = 'Dr. Fernando Morales Bustamante';
-    const payloadFirma = `${modalFirmaData.codigoResolucion}|${modalFirmaData.codigoStd}|${firmanteOficial}|${fechaHoraFirma}`;
-    const hashGenerado = generarHashDeterministaRD(payloadFirma);
+  // =========================================================================
+  // CONSTRUCCIÓN DE BANDEJA DE SOLICITUDES LISTAS PARA FIRMA
+  // =========================================================================
+  const solicitudesPorFirmar = useMemo<SolicitudFirmaItem[]>(() => {
+    const out: SolicitudFirmaItem[] = [];
 
-    let tipoDoc: TipoDocumentoOficial = 'RESOLUCION_ASESOR';
-    if (modalFirmaData.stepId === 'paso-d1') tipoDoc = 'RESOLUCION_ASESOR';
-    if (modalFirmaData.stepId === 'paso-d2') tipoDoc = 'RESOLUCION_JURADOS';
-    if (modalFirmaData.stepId === 'paso-d3') tipoDoc = 'RESOLUCION_APROBACION_PROYECTO';
-    if (modalFirmaData.stepId === 'paso-d4') tipoDoc = 'RESOLUCION_SUSTENTACION';
-    if (modalFirmaData.stepId === 'paso-d5') tipoDoc = 'RESOLUCION_FINFO';
+    for (const exp of expedientes) {
+      const jur = dbService.getJuradoByExpedienteId(exp.id);
+      const sust = dbService.getSustentacionByExpediente(exp.id);
+      const codProy = exp.codigo_proyecto_institucional || exp.codigo_std || exp.id;
+      const corrSuffix = codProy.slice(-4).replace(/[^0-9A-Z]/gi, '01');
 
-    const nuevoRegistro: ResolucionFirmadaRegistro = {
-      stepId: modalFirmaData.stepId,
-      codigoResolucion: modalFirmaData.codigoResolucion,
-      tipo: tipoDoc,
-      tipoResolucion: modalFirmaData.tipoResolucion,
-      titulo: modalFirmaData.tituloResolucion,
-      subtitulo: modalFirmaData.subtitulo,
-      descripcion: `Resolución Decanal emitida y firmada digitalmente el ${fechaHoraFirma} por el Dr. Fernando Morales Bustamante.`,
-      proceso: modalFirmaData.proceso,
-      fechaEmision: fechaHoy,
-      fechaHoraFirma,
-      firmadoPor: firmanteOficial,
-      cargo: 'Decano de la Facultad de Ingeniería',
-      hashDigital: hashGenerado,
-      qrAutenticacion: `QR-UNDC-${modalFirmaData.codigoResolucion}-2026`,
-      tesistaNombre: modalFirmaData.tesistaNombre,
-      docentesAsignados: modalFirmaData.docentesAsignados,
-      fundamentoTecnico: modalFirmaData.fundamentoTecnico,
-      codigoStd: modalFirmaData.codigoStd,
-      expedienteId: modalFirmaData.expedienteId,
-      feriaId: modalFirmaData.feriaId
-    };
-
-    // 1. Ejecutar la lógica de negocio oficial PRIMERO (valida rol + precondiciones UNDC)
-    const resData: ResolucionDecanalData = {
-      numero_resolucion: modalFirmaData.codigoResolucion,
-      tipo: modalFirmaData.tipoResolucion,
-      fecha_emision: ahora.toISOString().split('T')[0],
-      visto: `El Expediente STD-${modalFirmaData.codigoStd} y los informes correspondientes.`,
-      considerando: [
-        'Que, la Ley Universitaria N° 30220 establece que la investigación constituye una función obligatoria de las universidades.',
-        modalFirmaData.fundamentoTecnico
-      ],
-      se_resuelve: [modalFirmaData.tituloResolucion],
-      firma_decano: 'Dr. Fernando Morales Bustamante',
-      firma_secretario_academico: 'Secretaría Académica FIA',
-      qr_autenticacion: nuevoRegistro.qrAutenticacion
-    };
-
-    try {
-      if (modalFirmaData.stepId === 'paso-d1') {
-        dbService.emitirResolucionAsesor(selectedExp.id, resData);
-      } else if (modalFirmaData.stepId === 'paso-d2') {
-        dbService.emitirResolucionJuradosDecanato(selectedExp.id, resData);
-      } else if (modalFirmaData.stepId === 'paso-d3') {
-        dbService.emitirResolucionAprobacionProyecto(selectedExp.id, resData);
-      } else if (modalFirmaData.stepId === 'paso-d4') {
-        dbService.emitirResolucionSustentacionDecanato(selectedExp.id, resData);
-      } else if (modalFirmaData.stepId === 'paso-d5') {
-        const ferias = dbService.getFerias();
-        const feria = ferias[0];
-        if (feria) {
-          dbService.emitirResolucionAprobacionFinfo(feria.id, resData);
-        }
+      // 1. RD de Asesor
+      if (
+        !exp.resolucion_asesor_nro &&
+        validarPermisoYPrecondicion('E1_EMITIR_RD_ASESOR', 'Decanato', exp).permitido
+      ) {
+        out.push({
+          key: `${exp.id}::paso-d1`,
+          stepId: 'paso-d1',
+          tipoCorto: 'RD de Asesor',
+          tipoResolucion: 'DESIGNACION_ASESOR',
+          tipoDocOficial: 'RESOLUCION_ASESOR',
+          tituloResolucion: 'Designar al Docente Asesor y Coasesor de Proyecto de Investigación',
+          codigoSugerido: `RD-N°-${corrSuffix}-2026-UNDC/FIA`,
+          expediente: exp,
+          codigoProyecto: codProy,
+          validadoPorTexto: 'Validado por Unidad de Investigación',
+          asignacionLabel: 'Asesor propuesto',
+          asignacionDetalle: [exp.asesor_nombre, exp.coasesor_nombre ? `Coasesor: ${exp.coasesor_nombre}` : '']
+            .filter(Boolean)
+            .join(' • ') || 'Docente Asesor UNDC',
+          fundamentoTecnico:
+            'Que, mediante revisión favorable de la Unidad de Investigación, el proyecto cumple con los requisitos académicos y disponibilidad de asesoría.'
+        });
       }
 
-      // 2. Guardar en registro persistente de resoluciones firmadas del Decanato
+      // 2. RD de Jurado
+      if (
+        !exp.resolucion_jurado_nro &&
+        (exp.estado_eleccion_jurado === 'EN_DECANATO_RD' ||
+          validarPermisoYPrecondicion('E2_EMITIR_RD_JURADOS', 'Decanato', exp, { jurado: jur }).permitido)
+      ) {
+        const ternaTexto = jur
+          ? `Presidente: ${jur.presidente_nombre} • Secretario: ${jur.secretario_nombre} • Vocal: ${jur.vocal_nombre}`
+          : exp.acta_comite_data
+          ? `Presidente: ${exp.acta_comite_data.presidente?.nombre || '-'} • Secretario: ${exp.acta_comite_data.secretario?.nombre || '-'} • Vocal: ${exp.acta_comite_data.vocal?.nombre || '-'}`
+          : 'Terna propuesta por el Comité de Investigación';
+
+        out.push({
+          key: `${exp.id}::paso-d2`,
+          stepId: 'paso-d2',
+          tipoCorto: 'RD de Jurado',
+          tipoResolucion: 'OFICIALIZACION_JURADO',
+          tipoDocOficial: 'RESOLUCION_JURADOS',
+          tituloResolucion: 'Oficializar la Terna del Jurado Evaluador de Proyecto de Tesis',
+          codigoSugerido: `RD-JUR-${corrSuffix}-2026-UNDC/FIA`,
+          expediente: exp,
+          codigoProyecto: codProy,
+          validadoPorTexto: 'Validado por UI / Comité',
+          asignacionLabel: 'Terna elegida por el Comité',
+          asignacionDetalle: ternaTexto,
+          fundamentoTecnico:
+            'Que, el Comité de Investigación propuso la terna de docentes evaluadores verificando especialidad, categoría docente e inexistencia de incompatibilidad.'
+        });
+      }
+
+      // 3. RD de Aprobación de Proyecto
+      if (
+        !exp.resolucion_aprobacion_proyecto &&
+        validarPermisoYPrecondicion('E3_EMITIR_RD_APROBACION_PROYECTO', 'Decanato', exp, { jurado: jur }).permitido
+      ) {
+        out.push({
+          key: `${exp.id}::paso-d3`,
+          stepId: 'paso-d3',
+          tipoCorto: 'RD de Proyecto',
+          tipoResolucion: 'APROBACION_PROYECTO',
+          tipoDocOficial: 'RESOLUCION_APROBACION_PROYECTO',
+          tituloResolucion: 'Aprobar el Proyecto de Tesis y Autorizar su Ejecución',
+          codigoSugerido: `RD-PROY-${corrSuffix}-2026-UNDC/FIA`,
+          expediente: exp,
+          codigoProyecto: codProy,
+          validadoPorTexto: 'Dictamen favorable del Jurado',
+          asignacionLabel: 'Asesor y Jurado',
+          asignacionDetalle: exp.asesor_nombre || 'Jurado Evaluador UNDC',
+          fundamentoTecnico:
+            'Que, el Jurado Evaluador emitió dictamen aprobatorio habilitando el inicio del periodo reglamentario de ejecución del proyecto.'
+        });
+      }
+
+      // 4. RD de Sustentación
+      if (
+        !sust?.resolucion_sustentacion &&
+        validarPermisoYPrecondicion('E5_EMITIR_RD_SUSTENTACION', 'Decanato', exp, { sust }).permitido
+      ) {
+        out.push({
+          key: `${exp.id}::paso-d4`,
+          stepId: 'paso-d4',
+          tipoCorto: 'RD de Sustentación',
+          tipoResolucion: 'SUSTENTACION',
+          tipoDocOficial: 'RESOLUCION_SUSTENTACION',
+          tituloResolucion: 'Autorizar y Programar Fecha y Hora de Sustentación Pública',
+          codigoSugerido: `RD-SUST-${corrSuffix}-2026-UNDC/FIA`,
+          expediente: exp,
+          codigoProyecto: codProy,
+          validadoPorTexto: 'Aptitud unánime y tasas validadas',
+          asignacionLabel: 'Programación de defensa',
+          asignacionDetalle: `${sust?.fecha_defensa || 'Próxima fecha hábil'} • ${sust?.lugar_defensa || 'Auditorio Central UNDC'}`,
+          fundamentoTecnico:
+            'Que, habiéndose declarado la aptitud del informe final y verificado los requisitos administrativos, corresponde fijar fecha y hora para el acto público de sustentación.'
+        });
+      }
+    }
+
+    return out;
+  }, [expedientes]);
+
+  const selectedItem = useMemo(
+    () => solicitudesPorFirmar.find(it => it.key === selectedFirmaKey) || null,
+    [solicitudesPorFirmar, selectedFirmaKey]
+  );
+
+  useEffect(() => {
+    if (selectedItem) {
+      setNumeroResolucionInput(selectedItem.codigoSugerido);
+      setMostrarDevolver(false);
+      setMotivoDevolucion('');
+    }
+  }, [selectedItem?.key]);
+
+  const emitidasList = useMemo(
+    () => Object.values(resolucionesFirmadas).reverse(),
+    [resolucionesFirmadas]
+  );
+
+  const draftPdfPreviewUrl = useMemo(() => {
+    if (!selectedItem) return null;
+    const nro = numeroResolucionInput.trim() || selectedItem.codigoSugerido;
+    return buildResolucionDraftPdfDataUrl({
+      numeroResolucion: nro,
+      titulo: selectedItem.tituloResolucion,
+      tesista: selectedItem.expediente.tesista_nombre,
+      codigoProyecto: selectedItem.codigoProyecto,
+      asignacionLabel: selectedItem.asignacionLabel,
+      asignacionDetalle: selectedItem.asignacionDetalle,
+      codigoQr: `QR-UNDC-${nro}`
+    });
+  }, [selectedItem, numeroResolucionInput]);
+
+  // =========================================================================
+  // FIRMAR Y EMITIR RESOLUCIÓN
+  // =========================================================================
+  const handleFirmarYEmitir = async () => {
+    if (!selectedItem) return;
+    const nroResolucion = (numeroResolucionInput || selectedItem.codigoSugerido).trim();
+    if (!nroResolucion) return;
+
+    setSigning(true);
+    try {
+      const targetExp = selectedItem.expediente;
+      const ahora = new Date();
+      const fechaHoy = ahora.toLocaleDateString('es-PE', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric'
+      });
+      const fechaHoraFirma = `${ahora.toLocaleDateString('es-PE')} ${ahora.toLocaleTimeString('es-PE', {
+        hour: '2-digit',
+        minute: '2-digit'
+      })}`;
+      const firmanteOficial = currentUser.nombre || 'Dr. Fernando Morales Bustamante';
+
+      let pdfUrl = '';
+      let pdfFilename = '';
+      let pdfSha256 = '';
+
+      // Si es RD de Jurado y el expediente está en turno de Decanato en PostgreSQL, usar el endpoint transaccional oficial
+      if (selectedItem.stepId === 'paso-d2' && targetExp.estado_eleccion_jurado === 'EN_DECANATO_RD') {
+        const rdJurBackend = await proyectosApi.emitirRdJuradoDecanato(targetExp.id, {
+          numero_resolucion: nroResolucion,
+          firmante: firmanteOficial
+        });
+        pdfUrl = rdJurBackend.archivo_pdf_url || '';
+        pdfFilename = `RD_Jurado_${nroResolucion}.pdf`;
+      }
+
+      if (!pdfUrl) {
+        const genRes = await dbService.generarPdfResolucionBackend({
+          stepId: selectedItem.stepId,
+          expedienteId: targetExp.id,
+          codigoResolucion: nroResolucion,
+          numero_resolucion: nroResolucion,
+          codigoStd: selectedItem.codigoProyecto,
+          tituloResolucion: selectedItem.tituloResolucion,
+          tesistaNombre: targetExp.tesista_nombre,
+          tesistaTitulo: targetExp.titulo,
+          docentesAsignados: selectedItem.asignacionDetalle,
+          fundamentoTecnico: selectedItem.fundamentoTecnico,
+          fechaEmision: fechaHoy,
+          firmadoPor: firmanteOficial,
+          qrAutenticacion: `QR-UNDC-${nroResolucion}`
+        });
+        pdfUrl = genRes.url || draftPdfPreviewUrl || '';
+        pdfFilename = genRes.filename || `${nroResolucion}.pdf`;
+        pdfSha256 = genRes.hashSha256 || '';
+      }
+
+      const qrCode = `QR-UNDC-${nroResolucion}-2026`;
+      const resKey = `${targetExp.id}__${selectedItem.stepId}`;
+
+      const nuevoRegistro: ResolucionFirmadaRegistro = {
+        id: resKey,
+        stepId: selectedItem.stepId,
+        codigoResolucion: nroResolucion,
+        tipo: selectedItem.tipoDocOficial,
+        tipoResolucion: selectedItem.tipoResolucion,
+        titulo: selectedItem.tituloResolucion,
+        subtitulo: selectedItem.tipoCorto,
+        descripcion: `Resolución Decanal firmada el ${fechaHoraFirma} por ${firmanteOficial}.`,
+        proceso: 'TITULACION',
+        fechaEmision: fechaHoy,
+        fechaHoraFirma,
+        firmadoPor: firmanteOficial,
+        cargo: 'Decano de la Facultad',
+        hashDigital: pdfSha256 ? `SHA256:${pdfSha256.slice(0, 16).toUpperCase()}` : `QR:${nroResolucion}`,
+        qrAutenticacion: qrCode,
+        tesistaNombre: targetExp.tesista_nombre,
+        docentesAsignados: selectedItem.asignacionDetalle,
+        fundamentoTecnico: selectedItem.fundamentoTecnico,
+        codigoStd: selectedItem.codigoProyecto,
+        expedienteId: targetExp.id,
+        archivoPdfUrl: pdfUrl,
+        archivoPdfNombre: pdfFilename,
+        hashPdfSha256: pdfSha256
+      };
+
+      const resData: ResolucionDecanalData = {
+        numero_resolucion: nroResolucion,
+        tipo: selectedItem.tipoResolucion,
+        fecha_emision: ahora.toISOString().split('T')[0],
+        visto: `El expediente ${selectedItem.codigoProyecto} y los informes favorables adjuntos.`,
+        considerando: [selectedItem.fundamentoTecnico],
+        se_resuelve: [selectedItem.tituloResolucion],
+        firma_decano: firmanteOficial,
+        firma_secretario_academico: 'Secretaría Académica',
+        qr_autenticacion: qrCode,
+        archivo_pdf_url: pdfUrl,
+        archivo_pdf_nombre: pdfFilename,
+        hash_pdf_sha256: pdfSha256
+      };
+
+      if (selectedItem.stepId === 'paso-d1') {
+        dbService.emitirResolucionAsesor(targetExp.id, resData);
+        try {
+          dbService.derivarResolucionAsesorAUnidad(targetExp.id);
+        } catch {
+          // continuar
+        }
+        await proyectosApi
+          .avanzarFase(targetExp.id, 'RESOLUCION_ASESOR', 'APROBAR', `Emitida ${nroResolucion}`)
+          .catch(() => {});
+      } else if (selectedItem.stepId === 'paso-d2') {
+        try {
+          dbService.emitirResolucionJuradosDecanato(targetExp.id, resData);
+        } catch {
+          // ya sincronizado por emitirRdJuradoDecanato
+        }
+      } else if (selectedItem.stepId === 'paso-d3') {
+        dbService.emitirResolucionAprobacionProyecto(targetExp.id, resData);
+      } else if (selectedItem.stepId === 'paso-d4') {
+        dbService.emitirResolucionSustentacionDecanato(targetExp.id, resData);
+      }
+
       dbService.guardarResolucionFirmadaDecanato(nuevoRegistro);
+
+      emitAppToast({
+        title: `Resolución ${nroResolucion} emitida`,
+        message: 'Documento firmado digitalmente y remitido a la Unidad de Investigación.',
+        variant: 'success'
+      });
+
+      setSelectedFirmaKey(null);
+      setExpedientes(dbService.getExpedientes());
+      setResolucionesFirmadas(dbService.getResolucionesFirmadasDecanato());
     } catch (err: any) {
-      alert(err.message);
-      setModalFirmaData(null);
+      emitAppToast({
+        title: 'No se pudo firmar la resolución',
+        message: err?.message || 'Verifique los requisitos previos del expediente.',
+        variant: 'warning'
+      });
+    } finally {
+      setSigning(false);
+    }
+  };
+
+  const handleDevolverConObservacion = () => {
+    if (!selectedItem) return;
+    if (!motivoDevolucion.trim()) {
+      emitAppToast({
+        title: 'Motivo requerido',
+        message: 'Indique el motivo de la devolución.',
+        variant: 'warning'
+      });
       return;
     }
 
-    // 3. Notificación general STD
     dbService.agregarNotificacion({
-      codigo_std: modalFirmaData.codigoStd,
+      expediente_id: selectedItem.expediente.id,
+      codigo_std: selectedItem.codigoProyecto,
       origen_rol: 'Decanato',
       origen_nombre: currentUser.nombre,
-      destino_rol: modalFirmaData.stepId === 'paso-d5' ? 'OPP' : 'Unidad de Investigación',
-      tipo_documento: 'RESOLUCION',
-      canal: 'Ambos',
-      asunto: `Emisión Oficial de ${modalFirmaData.codigoResolucion}`,
-      mensaje: `El Decanato ha emitido la ${modalFirmaData.codigoResolucion} formalmente rubricada con firma digital por el Dr. Fernando Morales. Disponible en el Sistema STD y Plataforma Institucional.`,
+      destino_rol: selectedItem.stepId === 'paso-d2' ? 'Comité de Investigación' : 'Unidad de Investigación',
+      tipo_documento: 'NOTIFICACION',
+      canal: 'STD',
+      asunto: `Devolución para subsanación — ${selectedItem.codigoProyecto}`,
+      mensaje: motivoDevolucion.trim(),
       leido: false,
       prioridad: 'ALTA'
     });
 
-    // 4. Cerrar modal y mostrar Toast confirmatorio
-    setModalFirmaData(null);
-    showToast('Resolución Decanal firmada y emitida exitosamente');
+    emitAppToast({
+      title: 'Expediente devuelto con observación',
+      message: 'Se notificó al área correspondiente para su revisión.',
+      variant: 'info'
+    });
+    setMostrarDevolver(false);
+    setMotivoDevolucion('');
+    setSelectedFirmaKey(null);
   };
-
-  // Apertura de DocumentViewerModal para ver / descargar el documento oficial
-  const handleVerDescargarPdf = (stepId: string) => {
-    const reg = resolucionesFirmadas[stepId];
-    const ferias = dbService.getFerias();
-    const feria = ferias[0];
-
-    let tipoDoc: TipoDocumentoOficial = 'RESOLUCION_ASESOR';
-    let dataDoc: any = selectedExp;
-
-    if (stepId === 'paso-d1') {
-      tipoDoc = 'RESOLUCION_ASESOR';
-      dataDoc = {
-        ...selectedExp,
-        numero_resolucion: reg?.codigoResolucion || 'RD-N°-0589-2026-UNDC/FIA',
-        fecha_emision: reg?.fechaEmision || '13 de Noviembre de 2026',
-        asesor_nombre: 'Dr. Víctor Raúl Sánchez Paredes',
-        firma_decano: 'Dr. Fernando Morales Bustamante'
-      };
-    } else if (stepId === 'paso-d2') {
-      tipoDoc = 'RESOLUCION_JURADOS';
-      dataDoc = {
-        ...selectedExp,
-        numero_resolucion: reg?.codigoResolucion || 'RD-N°-0612-2026-UNDC/FIA',
-        fecha_emision: reg?.fechaEmision || '13 de Noviembre de 2026',
-        firma_decano: 'Dr. Fernando Morales Bustamante'
-      };
-    } else if (stepId === 'paso-d3') {
-      tipoDoc = 'RESOLUCION_APROBACION_PROYECTO';
-      dataDoc = {
-        ...selectedExp,
-        numero_resolucion: reg?.codigoResolucion || 'RD-N°-0678-2026-UNDC/FIA',
-        fecha_emision: reg?.fechaEmision || '13 de Noviembre de 2026',
-        firma_decano: 'Dr. Fernando Morales Bustamante'
-      };
-    } else if (stepId === 'paso-d4') {
-      tipoDoc = 'RESOLUCION_SUSTENTACION';
-      dataDoc = {
-        ...selectedExp,
-        numero_resolucion: reg?.codigoResolucion || 'RD-N°-0742-2026-UNDC/FIA',
-        fecha_emision: reg?.fechaEmision || '13 de Noviembre de 2026',
-        firma_decano: 'Dr. Fernando Morales Bustamante'
-      };
-    } else if (stepId === 'paso-d5') {
-      tipoDoc = 'RESOLUCION_FINFO';
-      dataDoc = {
-        ...feria,
-        numero_resolucion: reg?.codigoResolucion || 'RD-N°-015-2026-UNDC-FIA',
-        fecha_emision: reg?.fechaEmision || '13 de Noviembre de 2026',
-        firma_decano: 'Dr. Fernando Morales Bustamante'
-      };
-    }
-
-    setViewerDoc({ tipo: tipoDoc, data: dataDoc });
-  };
-
-  const isResumen = !activeStepId || activeStepId === 'resumen';
-  const activeIndex = STEPS_DECANATO.findIndex(s => s.id === activeStepId);
-  const currentStep = activeIndex >= 0 ? STEPS_DECANATO[activeIndex] : STEPS_DECANATO[0];
-  const prevStep = activeIndex > 0 ? STEPS_DECANATO[activeIndex - 1] : null;
-  const nextStep = activeIndex >= 0 && activeIndex < STEPS_DECANATO.length - 1 ? STEPS_DECANATO[activeIndex + 1] : null;
-
-  const navigateTo = (stepId: string | null) => {
-    if (onSelectStepId) {
-      onSelectStepId(stepId);
-    }
-  };
-
-  const renderBottomNavigationBar = () => (
-    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-4 bg-white rounded-2xl border border-slate-200 shadow-sm mt-5">
-      <button
-        disabled={!prevStep}
-        onClick={() => prevStep && navigateTo(prevStep.id)}
-        className="w-full sm:w-auto px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold rounded-xl flex items-center justify-center gap-2 transition-all border border-slate-300"
-      >
-        <ArrowLeft className="w-4 h-4 text-undc-primary" />
-        <span>Anterior: {prevStep ? `${prevStep.codigo} ${prevStep.titulo}` : 'Inicio'}</span>
-      </button>
-
-      <button
-        onClick={() => navigateTo('resumen')}
-        className="w-full sm:w-auto px-4 py-2.5 bg-undc-accent/20 hover:bg-undc-accent/30 text-slate-950 border border-undc-accent/50 text-xs font-black rounded-xl flex items-center justify-center gap-2 transition-all shadow-xs"
-      >
-        <LayoutDashboard className="w-4 h-4 text-slate-950" />
-        <span>Ver Todos los Módulos</span>
-      </button>
-
-      <button
-        disabled={!nextStep}
-        onClick={() => nextStep && navigateTo(nextStep.id)}
-        className="w-full sm:w-auto px-4 py-2.5 bg-undc-primary hover:bg-undc-primaryDark text-white disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold rounded-xl flex items-center justify-center gap-2 transition-all shadow-sm"
-      >
-        <span>Siguiente: {nextStep ? `${nextStep.codigo} ${nextStep.titulo}` : 'Fin'}</span>
-        <ArrowRight className="w-4 h-4 text-undc-accent" />
-      </button>
-    </div>
-  );
 
   return (
-    <div className="space-y-6 pt-1">
-      
-      {/* Toast Notification en la Esquina Superior Derecha */}
-      {toastMessage && (
-        <div className="fixed top-20 right-4 sm:right-6 z-[9999] flex items-center gap-3 px-5 py-3.5 bg-emerald-600 text-white rounded-2xl shadow-2xl border-2 border-emerald-400 animate-in slide-in-from-top-4 duration-300">
-          <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center flex-shrink-0">
-            <CheckCircle className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <p className="text-[10px] font-black tracking-wider uppercase text-emerald-200">Operación Exitosa</p>
-            <p className="text-xs font-bold text-white">{toastMessage}</p>
-          </div>
+    <div className="space-y-5">
+      {/* Cabecera limpia de 1 línea */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-6 py-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+            Bandeja de Firma — Resoluciones Decanales
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            Revise los expedientes validados y firme las resoluciones de asesor, jurado o sustentación.
+          </p>
+        </div>
+
+        <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold self-start sm:self-auto">
           <button
-            onClick={() => setToastMessage(null)}
-            className="ml-2 text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors"
+            type="button"
+            onClick={() => onSelectStepId?.('dec-por-firmar')}
+            className={`px-3 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1.5 ${
+              section === 'dec-por-firmar'
+                ? 'bg-white dark:bg-slate-900 text-[#0b5394] dark:text-sky-300 shadow-2xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
           >
-            <X className="w-4 h-4" />
+            <span>Por Firmar</span>
+            <span className="px-2 py-0.2 rounded-full bg-blue-100 text-[#0b5394] text-[10px] font-black">
+              {solicitudesPorFirmar.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectStepId?.('dec-emitidas')}
+            className={`px-3 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1.5 ${
+              section === 'dec-emitidas'
+                ? 'bg-white dark:bg-slate-900 text-[#0b5394] dark:text-sky-300 shadow-2xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <span>Resoluciones Emitidas</span>
+            <span className="px-2 py-0.2 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">
+              {emitidasList.length}
+            </span>
           </button>
         </div>
-      )}
+      </div>
 
-      {/* Banner Principal Decanato */}
-      <div className="bg-gradient-to-r from-undc-primary via-undc-primaryDark to-[#072459] rounded-2xl p-6 text-white shadow-xl border-b-4 border-undc-accent">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="bg-undc-accent text-slate-950 text-xs font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1.5 shadow-xs">
-                <Scroll className="w-3.5 h-3.5" />
-                Flujo de Trabajo: Decanato de Facultad (5 Resoluciones Decanales)
-              </span>
-              <span className="text-xs text-blue-200">
-                Máxima Autoridad de Gobierno de Facultad
-              </span>
+      {/* ===================================================================== */}
+      {/* PANTALLA DIVIDIDA (60/40) AL SELECCIONAR UNA SOLICITUD PARA FIRMAR    */}
+      {/* ===================================================================== */}
+      {section === 'dec-por-firmar' && selectedItem ? (
+        <div className="space-y-4">
+          <button
+            type="button"
+            onClick={() => setSelectedFirmaKey(null)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-[#0b5394] dark:text-sky-400 hover:bg-slate-50"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Volver a solicitudes por firmar</span>
+          </button>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* IZQUIERDA (60%): Vista previa embebida del PDF de la Resolución Decanal con sello y QR */}
+            <div className="lg:col-span-7">
+              <EmbeddedPdfPreview
+                url={draftPdfPreviewUrl}
+                filename={`${numeroResolucionInput || selectedItem.codigoSugerido}.pdf`}
+                heightClass="h-[68vh]"
+              />
             </div>
-            <h2 className="text-xl sm:text-2xl font-black tracking-tight">
-              {currentUser.nombre}
+
+            {/* DERECHA (40%): Tarjeta limpia "Detalle para Firma" */}
+            <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  Detalle para Firma
+                </h2>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[11px]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Validado por UI / Comité</span>
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-500">Código de proyecto</span>
+                    <span className="font-mono font-black text-[#0b5394] dark:text-sky-300">
+                      {selectedItem.codigoProyecto}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-semibold text-slate-500 block">Tesista</span>
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      {selectedItem.expediente.tesista_nombre}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-semibold text-slate-500 block">Título del proyecto</span>
+                    <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                      {selectedItem.expediente.titulo}
+                    </p>
+                  </div>
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+                    <span className="text-[11px] font-semibold text-slate-500 block">
+                      {selectedItem.asignacionLabel}
+                    </span>
+                    <p className="font-bold text-slate-900 dark:text-white mt-0.5 leading-relaxed">
+                      {selectedItem.asignacionDetalle}
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Número de Resolución Decanal
+                  </label>
+                  <input
+                    type="text"
+                    value={numeroResolucionInput}
+                    onChange={e => setNumeroResolucionInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono font-bold text-xs text-[#0b5394] dark:text-sky-300 focus:outline-none focus:border-[#0b5394]"
+                  />
+                </div>
+              </div>
+
+              {mostrarDevolver ? (
+                <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <label className="block font-bold text-slate-700 dark:text-slate-300">
+                    Motivo de la devolución *
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={motivoDevolucion}
+                    onChange={e => setMotivoDevolucion(e.target.value)}
+                    placeholder="Indique qué dato o sustento debe revisarse antes de la firma..."
+                    className="w-full p-3 rounded-xl border border-amber-300 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMostrarDevolver(false)}
+                      className="flex-1 py-2 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDevolverConObservacion}
+                      className="flex-1 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                    >
+                      Confirmar devolución
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="pt-2 space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={signing}
+                    onClick={() => void handleFirmarYEmitir()}
+                    className="w-full py-3 px-4 rounded-xl bg-[#0b5394] hover:bg-[#083e70] disabled:opacity-50 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors"
+                  >
+                    {signing ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <FileBadge className="w-4 h-4" />
+                    )}
+                    <span>{signing ? 'Firmando resolución...' : 'Firmar y Emitir Resolución'}</span>
+                  </button>
+
+                  <div className="text-center">
+                    <button
+                      type="button"
+                      onClick={() => setMostrarDevolver(true)}
+                      className="text-xs font-semibold text-slate-500 hover:text-amber-700 hover:underline inline-flex items-center gap-1"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <span>Devolver con observación</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : section === 'dec-por-firmar' ? (
+        /* LISTA COMPACTA DE SOLICITUDES LISTAS PARA FIRMA */
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                Solicitudes listas para firma
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Seleccione una solicitud para abrir la vista previa del documento y firmarlo
+              </p>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {solicitudesPorFirmar.length === 0 ? (
+              <div className="py-12 px-4 text-center text-xs text-slate-500">
+                <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
+                No hay resoluciones pendientes de firma en este momento.
+              </div>
+            ) : (
+              solicitudesPorFirmar.map(item => (
+                <div
+                  key={item.key}
+                  className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors text-xs"
+                >
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-[#0b5394] border border-blue-200 font-bold text-[11px]">
+                        {item.tipoCorto}
+                      </span>
+                      <span className="font-mono font-bold text-slate-700 dark:text-slate-300">
+                        {item.codigoProyecto}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold text-[10px]">
+                        {item.validadoPorTexto}
+                      </span>
+                    </div>
+                    <p className="font-bold text-sm text-slate-900 dark:text-white line-clamp-1">
+                      {item.expediente.titulo}
+                    </p>
+                    <p className="text-slate-500 line-clamp-1">
+                      Tesista: <strong className="text-slate-700 dark:text-slate-300">{item.expediente.tesista_nombre}</strong> • {item.asignacionDetalle}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFirmaKey(item.key)}
+                    className="px-4 py-2 rounded-xl bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0 shadow-2xs transition-colors"
+                  >
+                    <FileBadge className="w-4 h-4" />
+                    <span>Revisar y firmar</span>
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      ) : selectedEmitida ? (
+        /* VISTA DIVIDIDA DE RESOLUCIÓN YA EMITIDA */
+        <div className="space-y-4">
+          <button
+            type="button"
+            onClick={() => setSelectedEmitida(null)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white dark:bg-slate-900 text-xs font-bold text-[#0b5394]"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Volver a resoluciones emitidas</span>
+          </button>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-7">
+              <EmbeddedPdfPreview
+                url={selectedEmitida.archivoPdfUrl}
+                filename={selectedEmitida.archivoPdfNombre || `${selectedEmitida.codigoResolucion}.pdf`}
+                fallbackTitle={`Resolución Decanal ${selectedEmitida.codigoResolucion}`}
+                fallbackSubtitle={selectedEmitida.titulo}
+                lockedBadge
+              />
+            </div>
+            <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-3 text-xs">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[11px]">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Firmada y emitida
+              </span>
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white font-mono">
+                {selectedEmitida.codigoResolucion}
+              </h3>
+              <p className="text-slate-700 dark:text-slate-300 font-semibold">{selectedEmitida.titulo}</p>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 space-y-1.5">
+                <p><strong>Tesista:</strong> {selectedEmitida.tesistaNombre}</p>
+                <p><strong>Designación:</strong> {selectedEmitida.docentesAsignados}</p>
+                <p><strong>Fecha de firma:</strong> {selectedEmitida.fechaHoraFirma}</p>
+                <p className="font-mono text-[11px] text-slate-500">{selectedEmitida.qrAutenticacion}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* HISTORIAL DE RESOLUCIONES EMITIDAS */
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+              Resoluciones Decanales Emitidas
             </h2>
-            <p className="text-xs sm:text-sm text-slate-200 mt-0.5">
-              Oficialización de Asesores, Jurados, Aprobación de Proyectos, Autorización de Sustentación y Ferias FINFO
-            </p>
           </div>
 
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-xs font-bold whitespace-nowrap flex-shrink-0">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>Firma Digital Activa</span>
-          </span>
-        </div>
-      </div>
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {emitidasList.length === 0 ? (
+              <div className="py-10 px-4 text-center text-xs text-slate-500">
+                Aún no se han emitido resoluciones en este periodo.
+              </div>
+            ) : (
+              emitidasList.map(reg => (
+                <div
+                  key={reg.id}
+                  className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 text-xs"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-black text-[#0b5394] dark:text-sky-300">
+                        {reg.codigoResolucion}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">
+                        Firmada
+                      </span>
+                    </div>
+                    <p className="font-bold text-slate-900 dark:text-white">{reg.titulo}</p>
+                    <p className="text-slate-500">
+                      {reg.tesistaNombre} • {reg.fechaHoraFirma}
+                    </p>
+                  </div>
 
-      {isResumen && (
-        <>
-          <AdminBandejaPendientes
-            currentUser={currentUser}
-            onOpenSTDBandeja={onOpenSTDBandeja}
-            onFirmarDecanato={(exp, tipo) => {
-              const mapPaso = {
-                ASESOR: 'paso-d1',
-                JURADOS: 'paso-d2',
-                PROYECTO: 'paso-d3',
-                SUSTENTACION: 'paso-d4',
-                FINFO: 'paso-d5'
-              } as const;
-              handleAbrirModalFirma(mapPaso[tipo], exp);
-            }}
-          />
-
-          <DashboardKpiGrid
-            items={[
-              {
-                label: 'Resoluciones Firmadas',
-                value: `${Object.keys(resolucionesFirmadas).length} / 5`,
-                sublabel: 'Con Firma Digital y Hash SHA-256',
-                tone: Object.keys(resolucionesFirmadas).length >= 5 ? 'emerald' : 'primary'
-              },
-              {
-                label: 'Expediente Activo',
-                value: selectedExp?.codigo_std || 'STD-2026-00412',
-                sublabel: selectedExp?.tesista_nombre,
-                tone: 'primary',
-                onClick: () => onOpenEtapa(selectedExp?.etapa_actual || 1),
-                title: 'Abrir etapa actual del expediente'
-              },
-              { label: 'Documentos Totales', value: dbService.getContadorTotalDocumentos(), sublabel: 'Catálogo Oficial Imprimible', tone: 'amber' },
-              {
-                label: 'Bandeja STD',
-                value: 'VIGENTE',
-                sublabel: 'PIN & Sello Criptográfico FIA',
-                tone: 'emerald',
-                onClick: onOpenSTDBandeja,
-                title: 'Abrir Bandeja del Sistema de Trámite Documentario'
-              }
-            ]}
-          />
-        </>
-      )}
-
-      {/* Header contextual si hay paso activo */}
-      {!isResumen && (
-        <div className="flex items-center justify-between gap-2 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              onClick={() => navigateTo('resumen')}
-              className="text-slate-600 dark:text-slate-300 hover:text-undc-primary dark:hover:text-amber-300 font-bold flex items-center gap-1.5 flex-shrink-0"
-            >
-              <LayoutDashboard className="w-3.5 h-3.5 text-undc-accent" />
-              <span>Ver Todo</span>
-            </button>
-            <span className="text-slate-300 dark:text-slate-600">/</span>
-            <span className="font-mono font-black text-undc-primary dark:text-amber-300 bg-blue-50 dark:bg-slate-800 px-2 py-0.5 rounded flex-shrink-0">
-              {currentStep.codigo}
-            </span>
-            <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
-              {currentStep.titulo}
-            </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedEmitida(reg)}
+                      className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-[#0b5394]" />
+                      <span>Ver documento</span>
+                    </button>
+                    {isRealPdfUrl(reg.archivoPdfUrl) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void downloadRealPdf(
+                            reg.archivoPdfUrl!,
+                            reg.archivoPdfNombre || `${reg.codigoResolucion}.pdf`
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold inline-flex items-center gap-1"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>PDF</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
           </div>
-        </div>
+        </section>
       )}
-
-      {/* LÍNEA DE FLUJO DE 5 ACTIVIDADES DEL DECANATO */}
-      <TurnoEstadoBanner currentUser={currentUser} expediente={selectedExp} />
-
-      <div className="space-y-4">
-        
-        {/* ========================================================================= */}
-        {/* PASO D1: Emitir RD de Designación de Asesor y Coasesor */}
-        {/* ========================================================================= */}
-        {(isResumen || activeStepId === 'paso-d1') && (() => {
-          const isFirmado = !!resolucionesFirmadas['paso-d1'];
-          const reg = resolucionesFirmadas['paso-d1'];
-
-          return (
-            <FlujoActividadCard
-              id="paso-d1"
-              metadatos={{
-                pasoCodigo: 'Paso D1',
-                tipo: 'Gestión',
-                fase: 'Oficialización Asesor',
-                actividad: 'Emitir RD de Designación de Asesor y Coasesor',
-                descripcion:
-                  'A mérito del Informe Técnico emitido por la Unidad de Investigación, Decanato oficializa la designación del docente asesor y coasesor mediante Resolución Decanal.',
-                responsable: 'Decanato',
-                recursoRegla: 'Resolución Decanal (RD)',
-                estado: isFirmado ? 'FIRMADO Y EMITIDO' : 'PENDIENTE'
-              }}
-            >
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                <div>
-                  <p className="text-xs font-bold text-slate-800">
-                    Resolución: <span className="font-mono text-undc-primary font-bold">RD-N°-0589-2026-UNDC/FIA</span>
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Designa al Dr. Víctor Raúl Sánchez Paredes como Asesor del tesista {selectedExp.tesista_nombre}.
-                  </p>
-                  {isFirmado && (
-                    <p className="text-[10px] text-emerald-700 font-bold mt-1 flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                      <span>Emitido el {reg.fechaHoraFirma} • Firma Digital Dr. Fernando Morales</span>
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  {isFirmado ? (
-                    <button
-                      onClick={() => handleVerDescargarPdf('paso-d1')}
-                      className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-undc-primary" />
-                      <span>Ver / Descargar PDF</span>
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => handleAbrirModalFirma('paso-d1')}
-                      className="px-3.5 py-1.5 bg-undc-primary hover:bg-undc-primaryDark text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-sm transition-all hover:scale-105"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-undc-accent" />
-                      <span>Firmar y Emitir RD Asesor</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </FlujoActividadCard>
-          );
-        })()}
-
-        {/* ========================================================================= */}
-        {/* PASO D2: Emitir RD de Designación y Aprobación de Terna de Jurados */}
-        {/* ========================================================================= */}
-        {(isResumen || activeStepId === 'paso-d2') && (() => {
-          const isFirmado = !!resolucionesFirmadas['paso-d2'];
-          const reg = resolucionesFirmadas['paso-d2'];
-
-          return (
-            <FlujoActividadCard
-              id="paso-d2"
-              metadatos={{
-                pasoCodigo: 'Paso D2',
-                tipo: 'Gestión',
-                fase: 'Oficialización Jurados',
-                actividad: 'Emitir RD de Designación y Aprobación de Terna de Jurados',
-                descripcion:
-                  'A mérito de la propuesta de terna remitida por el Comité de Investigación, Decanato expide la RD que nombra formalmente al Presidente, Secretario, Vocal y Accesitario.',
-                responsable: 'Decanato',
-                recursoRegla: 'Resolución Decanal (RD)',
-                estado: isFirmado ? 'FIRMADO Y EMITIDO' : 'PENDIENTE'
-              }}
-            >
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                <div>
-                  <p className="text-xs font-bold text-slate-800">
-                    Resolución: <span className="font-mono text-undc-primary font-bold">RD-N°-0612-2026-UNDC/FIA</span>
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Nombra al jurado: Dr. Roberto Flores (Pres.), Mg. Ana Solano (Sec.), Dr. Jorge Carrión (Voc.).
-                  </p>
-                  {isFirmado && (
-                    <p className="text-[10px] text-emerald-700 font-bold mt-1 flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                      <span>Emitido el {reg.fechaHoraFirma} • Firma Digital Dr. Fernando Morales</span>
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  {isFirmado ? (
-                    <button
-                      onClick={() => handleVerDescargarPdf('paso-d2')}
-                      className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-undc-primary" />
-                      <span>Ver / Descargar PDF</span>
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => handleAbrirModalFirma('paso-d2')}
-                      className="px-3.5 py-1.5 bg-undc-primary hover:bg-undc-primaryDark text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-sm transition-all hover:scale-105"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-undc-accent" />
-                      <span>Firmar y Emitir RD Jurado</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </FlujoActividadCard>
-          );
-        })()}
-
-        {/* ========================================================================= */}
-        {/* PASO D3: Emitir RD de Aprobación de Proyecto de Tesis */}
-        {/* ========================================================================= */}
-        {(isResumen || activeStepId === 'paso-d3') && (() => {
-          const isFirmado = !!resolucionesFirmadas['paso-d3'];
-          const reg = resolucionesFirmadas['paso-d3'];
-
-          return (
-            <FlujoActividadCard
-              id="paso-d3"
-              metadatos={{
-                pasoCodigo: 'Paso D3',
-                tipo: 'Gestión',
-                fase: 'Aprobación de Proyecto',
-                actividad: 'Emitir RD de Aprobación de Proyecto de Tesis',
-                descripcion:
-                  'Una vez dictaminado favorablemente por mayoría o unanimidad de los jurados, Decanato emite la RD de Aprobación del Proyecto, habilitando el pase obligatorio a la Etapa 4.',
-                responsable: 'Decanato',
-                recursoRegla: 'Resolución Decanal (RD)',
-                estado: isFirmado ? 'FIRMADO Y EMITIDO' : 'PENDIENTE'
-              }}
-            >
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                <div>
-                  <p className="text-xs font-bold text-slate-800">
-                    Resolución: <span className="font-mono text-undc-primary font-bold">RD-N°-0678-2026-UNDC/FIA</span>
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Aprueba formalmente el Proyecto e inicia el cómputo de 90, 180 y 270 días de ejecución.
-                  </p>
-                  {isFirmado && (
-                    <p className="text-[10px] text-emerald-700 font-bold mt-1 flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                      <span>Emitido el {reg.fechaHoraFirma} • Firma Digital Dr. Fernando Morales</span>
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  {isFirmado ? (
-                    <button
-                      onClick={() => handleVerDescargarPdf('paso-d3')}
-                      className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-undc-primary" />
-                      <span>Ver / Descargar PDF</span>
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => handleAbrirModalFirma('paso-d3')}
-                      className="px-3.5 py-1.5 bg-undc-primary hover:bg-undc-primaryDark text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-sm transition-all hover:scale-105"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-undc-accent" />
-                      <span>Firmar y Emitir RD Proyecto</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </FlujoActividadCard>
-          );
-        })()}
-
-        {/* ========================================================================= */}
-        {/* PASO D4: Emitir RD de Autorización y Fijación de Sustentación Pública */}
-        {/* ========================================================================= */}
-        {(isResumen || activeStepId === 'paso-d4') && (() => {
-          const isFirmado = !!resolucionesFirmadas['paso-d4'];
-          const reg = resolucionesFirmadas['paso-d4'];
-
-          return (
-            <FlujoActividadCard
-              id="paso-d4"
-              metadatos={{
-                pasoCodigo: 'Paso D4',
-                tipo: 'Gestión',
-                fase: 'Programación de Defensa',
-                actividad: 'Emitir RD de Autorización y Fijación de Sustentación Pública',
-                descripcion:
-                  'Habiéndose validado la aptitud unánime y el pago de tasas universitarias, Decanato emite la RD autorizando la defensa pública presencial e indicando fecha, hora y auditorio.',
-                responsable: 'Decanato',
-                recursoRegla: 'Resolución Decanal (RD)',
-                estado: isFirmado ? 'FIRMADO Y EMITIDO' : 'PENDIENTE'
-              }}
-            >
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                <div>
-                  <p className="text-xs font-bold text-slate-800">
-                    Resolución: <span className="font-mono text-undc-primary font-bold">RD-N°-0742-2026-UNDC/FIA</span>
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Fija sustentación: 20 de noviembre de 2026, 10:00 AM • Auditorio Central Casa Blanca UNDC.
-                  </p>
-                  {isFirmado && (
-                    <p className="text-[10px] text-emerald-700 font-bold mt-1 flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                      <span>Emitido el {reg.fechaHoraFirma} • Firma Digital Dr. Fernando Morales</span>
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  {isFirmado ? (
-                    <button
-                      onClick={() => handleVerDescargarPdf('paso-d4')}
-                      className="px-3 py-1.5 bg-white hover:bg-slate-100 text-undc-primary border border-undc-primary text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-undc-primary" />
-                      <span>Ver / Descargar PDF</span>
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => handleAbrirModalFirma('paso-d4')}
-                      className="px-3.5 py-1.5 bg-undc-primary hover:bg-undc-primaryDark text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-sm transition-all hover:scale-105"
-                    >
-                      <Calendar className="w-3.5 h-3.5 text-undc-accent" />
-                      <span>Firmar y Emitir RD Sustentación</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </FlujoActividadCard>
-          );
-        })()}
-
-        {/* ========================================================================= */}
-        {/* PASO D5: Emitir RD de Aprobación del Plan Anual de la Feria FINFO */}
-        {/* ========================================================================= */}
-        {(isResumen || activeStepId === 'paso-d5') && (() => {
-          const isFirmado = !!resolucionesFirmadas['paso-d5'];
-          const reg = resolucionesFirmadas['paso-d5'];
-
-          return (
-            <FlujoActividadCard
-              id="paso-d5"
-              metadatos={{
-                pasoCodigo: 'Paso D5',
-                tipo: 'Gestión',
-                fase: 'Aprobación FINFO 2.1',
-                actividad: 'Emitir RD de Aprobación del Plan Anual de la Feria FINFO',
-                descripcion:
-                  'A mérito del expediente remitido por la Unidad de Investigación, Decanato emite la Resolución Decanal aprobando el Plan de Trabajo y Presupuesto de la Feria FINFO 2026.',
-                responsable: 'Decanato',
-                recursoRegla: 'Resolución Decanal (RD)',
-                estado: isFirmado ? 'FIRMADO Y EMITIDO' : 'PENDIENTE'
-              }}
-            >
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                <div>
-                  <p className="text-xs font-bold text-slate-800">
-                    Resolución: <span className="font-mono text-undc-primary font-bold">RD-N°-015-2026-UNDC-FIA</span>
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Aprueba el Plan de Trabajo FINFO 2026 con un presupuesto asignado de S/ 45,000.
-                  </p>
-                  {isFirmado && (
-                    <p className="text-[10px] text-emerald-700 font-bold mt-1 flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                      <span>Emitido el {reg.fechaHoraFirma} • Firma Digital Dr. Fernando Morales</span>
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  {isFirmado ? (
-                    <button
-                      onClick={() => handleVerDescargarPdf('paso-d5')}
-                      className="px-3 py-1.5 bg-white hover:bg-slate-100 text-amber-800 border border-amber-600 text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Ver / Descargar PDF</span>
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => handleAbrirModalFirma('paso-d5')}
-                      className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-105"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Firmar y Emitir RD FINFO</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </FlujoActividadCard>
-          );
-        })()}
-
-        {!isResumen && renderBottomNavigationBar()}
-      </div>
-
-      {/* Modal de Vista Previa y Firma Digital */}
-      <ModalFirmaResolucionDecanal
-        isOpen={!!modalFirmaData}
-        onClose={() => setModalFirmaData(null)}
-        datos={modalFirmaData}
-        onConfirmarFirma={handleConfirmarFirmaDigital}
-      />
-
-      {/* Visor de Documento Oficial PDF */}
-      {viewerDoc && (
-        <DocumentViewerModal
-          isOpen={true}
-          onClose={() => setViewerDoc(null)}
-          tipo={viewerDoc.tipo}
-          data={viewerDoc.data}
-        />
-      )}
-
     </div>
   );
 };

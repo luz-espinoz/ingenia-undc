@@ -11,11 +11,15 @@ import {
   FileText,
   FileCheck,
   ShieldCheck,
-  Award
+  Award,
+  Eye,
+  Download,
+  Upload
 } from 'lucide-react';
 import { ExpedienteTitulacion, SustentacionesYCierre, Usuario } from '../../types';
 import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
+import { isRealPdfUrl, downloadRealPdf, openRealPdfInNewTab, getPdfDisplayName } from '../../utils/pdfViewer';
 
 interface DictamenAptitudJuradoPanelProps {
   expediente: ExpedienteTitulacion;
@@ -32,7 +36,20 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
   onRefresh,
   onAdvance
 }) => {
-  const [cargoActivo, setCargoActivo] = useState<'Presidente' | 'Secretario' | 'Vocal'>('Presidente');
+  const cargoAsignadoUsuario =
+    currentUser.rol === 'Jurado Evaluador'
+      ? dbService.obtenerCargoJuradoUsuario(currentUser, expediente)
+      : null;
+
+  const [cargoActivo, setCargoActivo] = useState<'Presidente' | 'Secretario' | 'Vocal'>(
+    cargoAsignadoUsuario && cargoAsignadoUsuario !== 'Accesitario' ? cargoAsignadoUsuario : 'Presidente'
+  );
+
+  React.useEffect(() => {
+    if (cargoAsignadoUsuario && cargoAsignadoUsuario !== 'Accesitario') {
+      setCargoActivo(cargoAsignadoUsuario);
+    }
+  }, [cargoAsignadoUsuario, expediente.id]);
   const [resultadoAptitud, setResultadoAptitud] = useState<'APTO' | 'NO_APTO'>('APTO');
 
   // Campos para fijar fecha y lugar de defensa si es APTO
@@ -49,7 +66,8 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
 
   const [observaciones, setObservaciones] = useState('');
   const [descargoSubsanacion, setDescargoSubsanacion] = useState('');
-  const [archivoSubsanado, setArchivoSubsanado] = useState('Tesis_Final_Subsanada_V2.pdf');
+  const [archivoSubsanado, setArchivoSubsanado] = useState('');
+  const [archivoSubsanadoFile, setArchivoSubsanadoFile] = useState<File | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [mensajeExito, setMensajeExito] = useState('');
@@ -110,28 +128,44 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
     }, 600);
   };
 
-  const handleSubsanarTesista = (e: React.FormEvent) => {
+  const handleSubsanarTesista = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!permisoSubsanarFinal.permitido) {
       alert(permisoSubsanarFinal.motivo);
       return;
     }
+    if (!archivoSubsanadoFile) {
+      alert('Debe seleccionar el archivo PDF subsanado real (.pdf) de su Informe Final.');
+      return;
+    }
     setIsSubmitting(true);
-    setTimeout(() => {
-      try {
-        dbService.subsanarInformeFinalTesista(
-          expediente.id,
-          archivoSubsanado,
-          descargoSubsanacion || 'Se absolvieron todas las observaciones de formato y discusión de resultados.'
-        );
-        setMensajeExito('¡Subsanación registrada! Jurados han validado la corrección.');
-        onRefresh();
-      } catch (err: any) {
-        alert(err.message);
-      } finally {
-        setIsSubmitting(false);
+    try {
+      const up = await dbService.subirArchivoRealServidor({
+        file: archivoSubsanadoFile,
+        filename: archivoSubsanadoFile.name,
+        expedienteId: expediente.id,
+        categoria: 'INFORME_FINAL_SUBSANADO_ETAPA5',
+        skipExpedienteUpdate: true
+      });
+      if (!up.ok || !up.url) {
+        alert(up.error || 'No se pudo cargar el archivo PDF subsanado en el servidor.');
+        return;
       }
-    }, 600);
+      dbService.subsanarInformeFinalTesista(
+        expediente.id,
+        up.originalName || archivoSubsanadoFile.name,
+        descargoSubsanacion || 'Se absolvieron todas las observaciones de formato y discusión de resultados.',
+        up.url,
+        up.hashSha256
+      );
+      setArchivoSubsanadoFile(null);
+      setMensajeExito('¡Subsanación registrada con PDF real! Jurados han validado la corrección.');
+      onRefresh();
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -171,6 +205,51 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
       </div>
 
       <div className="p-6 space-y-6">
+        {/* Documento del Informe Final a Evaluar */}
+        <div className="border border-blue-200 bg-blue-50/50 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2 bg-undc-primary text-white rounded-lg shrink-0">
+              <FileText className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-800 truncate">
+                {isRealPdfUrl(expediente.informe_final_url)
+                  ? expediente.informe_final_nombre ||
+                    getPdfDisplayName(expediente.informe_final_url, `Informe_Final_${expediente.codigo_std}.pdf`)
+                  : 'Pendiente de carga de Informe Final PDF'}
+              </p>
+              <p className="text-[11px] text-slate-500">
+                Revise el documento PDF original antes de emitir su dictamen de aptitud.
+              </p>
+            </div>
+          </div>
+          {isRealPdfUrl(expediente.informe_final_url) && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void openRealPdfInNewTab(expediente.informe_final_url)}
+                className="px-3 py-1.5 bg-white border border-undc-primary text-undc-primary hover:bg-undc-primary hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Ver PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadRealPdf(
+                    expediente.informe_final_url,
+                    expediente.informe_final_nombre || `Informe_Final_${expediente.codigo_std}.pdf`
+                  )
+                }
+                className="px-3 py-1.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-lg text-xs font-bold inline-flex items-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Descargar PDF</span>
+              </button>
+            </div>
+          )}
+        </div>
+
         {/* Selector de Miembro del Jurado */}
         <div className="space-y-2">
           <label className="text-xs font-bold text-slate-700 uppercase tracking-wide block">
@@ -186,14 +265,23 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
                   ? terna.secretario.nombre
                   : terna.vocal.nombre;
 
+              const bloqueadoPorIdentidad =
+                currentUser.rol === 'Jurado Evaluador' &&
+                cargoAsignadoUsuario !== cargo;
+
               return (
                 <button
                   key={cargo}
                   type="button"
-                  onClick={() => setCargoActivo(cargo)}
+                  disabled={bloqueadoPorIdentidad}
+                  onClick={() => {
+                    if (!bloqueadoPorIdentidad) setCargoActivo(cargo);
+                  }}
                   className={`p-3.5 rounded-xl border text-left transition-all ${
                     isSelected
                       ? 'border-undc-primary bg-blue-50/70 shadow-sm ring-2 ring-undc-primary/20'
+                      : bloqueadoPorIdentidad
+                      ? 'border-slate-200 bg-slate-100/70 opacity-60 cursor-not-allowed'
                       : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
                   }`}
                 >
@@ -401,12 +489,32 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
               />
             </div>
 
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Archivo PDF de Tesis Subsanada (.pdf) *:
+              </label>
+              <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-xs font-bold text-slate-700">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{archivoSubsanado || 'Seleccionar PDF Subsanado'}</span>
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="hidden"
+                  onChange={e => {
+                    const f = e.target.files?.[0] || null;
+                    setArchivoSubsanadoFile(f);
+                    if (f) setArchivoSubsanado(f.name);
+                  }}
+                />
+              </label>
+            </div>
+
             {!permisoSubsanarFinal.permitido && <CandadoAccionAlert permiso={permisoSubsanarFinal} />}
 
             <div className="flex justify-end">
               <button
                 type="submit"
-                disabled={isSubmitting || !permisoSubsanarFinal.permitido}
+                disabled={isSubmitting || !permisoSubsanarFinal.permitido || !archivoSubsanadoFile}
                 className="px-5 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-sm transition-all"
               >
                 Registrar Tesis Subsanada y Solicitar Conformidad

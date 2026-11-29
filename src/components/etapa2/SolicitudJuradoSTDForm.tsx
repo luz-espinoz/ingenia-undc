@@ -34,15 +34,19 @@ export const SolicitudJuradoSTDForm: React.FC<SolicitudJuradoSTDFormProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showFUTModal, setShowFUTModal] = useState(false);
   const [enviadoExitoso, setEnviadoExitoso] = useState(false);
+  const [futFile, setFutFile] = useState<File | null>(null);
 
   const permisoSolicitarJurado = validarPermisoYPrecondicion('E2_SOLICITAR_JURADO_STD', currentUser.rol, expediente);
   const yaEnviado =
+    expediente.subactividad_etapa2 === 'FUT_INGRESADO_STD' ||
+    expediente.subactividad_etapa2 === 'FUT_DERIVADO_UI' ||
     expediente.subactividad_etapa2 === 'DERIVACION_COMITE' ||
     expediente.subactividad_etapa2 === 'SESION_COMITE_TERNA' ||
     expediente.subactividad_etapa2 === 'RESOLUCION_DECANATO_JURADOS' ||
-    expediente.subactividad_etapa2 === 'NOTIFICACION_JURADOS_ETAPA3';
+    expediente.subactividad_etapa2 === 'NOTIFICACION_JURADOS_ETAPA3' ||
+    Boolean(expediente.solicitud_jurado_fut_data?.archivo_pdf_url);
 
-  const handleEnviarSolicitudSTD = (e: React.FormEvent) => {
+  const handleEnviarSolicitudSTD = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!permisoSolicitarJurado.permitido) {
       alert(permisoSolicitarJurado.motivo);
@@ -50,17 +54,59 @@ export const SolicitudJuradoSTDForm: React.FC<SolicitudJuradoSTDFormProps> = ({
     }
     setIsSubmitting(true);
 
-    setTimeout(() => {
-      try {
-        dbService.solicitarJuradoMesaPartesSTD(expediente.id, petitorio);
-        setEnviadoExitoso(true);
-        onRefresh();
-      } catch (err: any) {
-        alert(err.message);
-      } finally {
-        setIsSubmitting(false);
+    try {
+      let futUrl = '';
+      let futFilename = '';
+      let futHash = '';
+
+      if (futFile) {
+        const up = await dbService.subirArchivoRealServidor({
+          file: futFile,
+          filename: futFile.name,
+          expedienteId: expediente.id,
+          categoria: 'FUT_SOLICITUD_JURADOS',
+          skipExpedienteUpdate: true
+        });
+        if (!up.ok || !up.url) {
+          alert(up.error || 'No se pudo cargar el archivo PDF del FUT.');
+          return;
+        }
+        futUrl = up.url;
+        futFilename = up.originalName || futFile.name;
+        futHash = up.hashSha256 || '';
+      } else {
+        const gen = await dbService.generarPdfFutBackend({
+          expedienteId: expediente.id,
+          codigoStd: expediente.codigo_std,
+          tesistaNombre: expediente.tesista_nombre,
+          escuela: expediente.escuela_profesional,
+          titulo: expediente.titulo,
+          asesorNombre: expediente.asesor_nombre,
+          petitorio
+        });
+        if (!gen.ok || !gen.url) {
+          alert(gen.error || 'No se pudo generar el PDF oficial del FUT en el servidor.');
+          return;
+        }
+        futUrl = gen.url;
+        futFilename = gen.filename;
+        futHash = gen.hashSha256 || '';
       }
-    }, 700);
+
+      dbService.solicitarJuradoMesaPartesSTD(expediente.id, petitorio, {
+        url: futUrl,
+        filename: futFilename,
+        hashSha256: futHash,
+        codigoFut: `FUT-${expediente.codigo_std}`
+      });
+      setEnviadoExitoso(true);
+      setFutFile(null);
+      onRefresh();
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -157,20 +203,22 @@ export const SolicitudJuradoSTDForm: React.FC<SolicitudJuradoSTDFormProps> = ({
               />
             </div>
 
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 space-y-1">
-              <span className="font-bold text-slate-700 block">Requisitos Anexados al FUT Digital:</span>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 space-y-2">
+              <span className="font-bold text-slate-700 block">Adjuntar FUT firmado en PDF (Opcional — si se omite, el servidor genera el FUT PDF oficial):</span>
+              {!yaEnviado && (
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  onChange={e => setFutFile(e.target.files?.[0] || null)}
+                  className="block w-full text-xs text-slate-700 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-undc-primary file:text-white cursor-pointer"
+                />
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] pt-1">
                 <span className="flex items-center gap-1.5 text-emerald-700 font-medium">
-                  <CheckCircle className="w-3.5 h-3.5" /> 1. Proyecto de Tesis firmado por Asesor
+                  <CheckCircle className="w-3.5 h-3.5" /> 1. Proyecto de Tesis con V°B° de Asesor
                 </span>
                 <span className="flex items-center gap-1.5 text-emerald-700 font-medium">
-                  <CheckCircle className="w-3.5 h-3.5" /> 2. Reporte de Originalidad BOT Antiplagio (&lt;15%)
-                </span>
-                <span className="flex items-center gap-1.5 text-emerald-700 font-medium">
-                  <CheckCircle className="w-3.5 h-3.5" /> 3. Copia de RD de Designación de Asesor
-                </span>
-                <span className="flex items-center gap-1.5 text-emerald-700 font-medium">
-                  <CheckCircle className="w-3.5 h-3.5" /> 4. Constancia de Egresado / Bachiller
+                  <CheckCircle className="w-3.5 h-3.5" /> 2. Reporte de Originalidad BOT Antiplagio
                 </span>
               </div>
             </div>
@@ -179,7 +227,9 @@ export const SolicitudJuradoSTDForm: React.FC<SolicitudJuradoSTDFormProps> = ({
               <div className="p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl text-xs flex items-center gap-2">
                 <CheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
                 <span>
-                  <strong>Solicitud ingresada con éxito en Mesa de Partes (STD).</strong> El expediente se encuentra en la bandeja de la Unidad de Investigación para su derivación al Comité.
+                  {expediente.solicitud_jurado_fut_data?.derivado_a_ui
+                    ? `FUT (${expediente.solicitud_jurado_fut_data.codigo_fut}) recepcionado y derivado por Mesa de Partes (Cargo: ${expediente.solicitud_jurado_fut_data.cargo_recepcion_mp}).`
+                    : `FUT ingresado en Mesa de Partes (STD). Pendiente de recepción y derivación por Mesa de Partes (STD).`}
                 </span>
               </div>
             )}
@@ -226,24 +276,26 @@ export const SolicitudJuradoSTDForm: React.FC<SolicitudJuradoSTDFormProps> = ({
           isOpen={showFUTModal}
           onClose={() => setShowFUTModal(false)}
           tipo="FUT"
+          pdfUrl={expediente.fut_jurado_url || expediente.solicitud_jurado_fut_data?.archivo_pdf_url}
+          pdfNombre={expediente.fut_jurado_nombre || `FUT_Jurado_${expediente.codigo_std}.pdf`}
           data={{
             codigo_std: expediente.codigo_std,
             solicitante_nombre: expediente.tesista_nombre,
-            solicitante_dni: '73456789',
-            solicitante_codigo: '202010452',
+            solicitante_dni: currentUser.dni || '74125896',
+            solicitante_codigo: currentUser.codigo_universitario || '202010452',
             facultad: expediente.facultad,
             escuela: expediente.escuela_profesional,
             telefono: '987 654 321',
-            email: 'carlos.mendoza@undc.edu.pe',
-            fundamentacion_petitorio: petitorio,
+            email: currentUser.email,
+            fundamentacion_petitorio: expediente.solicitud_jurado_fut_data?.petitorio || petitorio,
             documentos_adjuntos: [
               'Proyecto de Tesis Visado por Asesor (PDF)',
               'Reporte Antiplagio BOT GEDIPI',
-              'Resolución Decanal de Asesor N° 0384-2026-UNDC',
-              'Recibo de Trámite Documentario STD'
+              `RD Asesor: ${expediente.resolucion_asesor_nro || 'Vigente'}`,
+              'FUT Oficial STD'
             ],
             fecha_ingreso: new Date().toLocaleDateString('es-PE'),
-            sello_digital: 'SELLO-STD-UNDC-MESA-PARTES-OK'
+            sello_digital: expediente.solicitud_jurado_fut_data?.cargo_recepcion_mp || 'SELLO-STD-UNDC-MESA-PARTES-OK'
           }}
         />
       )}

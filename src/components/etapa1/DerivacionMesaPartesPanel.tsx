@@ -1,18 +1,16 @@
 import React, { useState } from 'react';
 import {
-  Building,
   CheckCircle,
   Send,
-  FileCheck,
   Clock,
-  Eye,
-  ShieldCheck,
-  ArrowRight
+  Eye
 } from 'lucide-react';
 import { ExpedienteTitulacion } from '../../types';
-import { dbService } from '../../services/db';
+import { dbService, verificarChecklistEtapa1 } from '../../services/db';
+import { proyectosApi } from '../../services/proyectosApi';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
 import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
+import { ChecklistRequisitosEtapa1Panel } from './ChecklistRequisitosEtapa1Panel';
 
 interface DerivacionMesaPartesPanelProps {
   expediente: ExpedienteTitulacion;
@@ -26,40 +24,67 @@ export const DerivacionMesaPartesPanel: React.FC<DerivacionMesaPartesPanelProps>
   const [proveido, setProveido] = useState(
     `Pase a la Unidad de Investigación de la Facultad de Ingeniería para emisión del Informe Técnico de Procedencia de Asesoría de Tesis, de conformidad con el Art. 18° del Reglamento de Grados y Títulos.`
   );
-  const [futVisado, setFutVisado] = useState(true);
-  const [a1Visado, setA1Visado] = useState(true);
+  const [checklistTick, setChecklistTick] = useState(0);
   const [docModalOpen, setDocModalOpen] = useState(false);
   const [modalTipo, setModalTipo] = useState<'FORMATO_A1' | 'FUT'>('FUT');
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const permisoDerivar = dbService.checkPermisoAccion('E1_DERIVAR_STD', expediente);
+  const currentUser = dbService.getCurrentUser();
+  const tesistaUser = dbService.getUsers().find(u => u.id === expediente.tesista_id);
+  const docsChecklist = dbService.getDocumentosPorExpediente(expediente.id);
+  const extraDocs = docsChecklist.length > 0 || expediente.requiere_checklist_etapa1 ? docsChecklist : undefined;
+  const permisoDerivar = dbService.checkPermisoAccion('E1_DERIVAR_STD', expediente, {
+    documentos: extraDocs
+  });
+  void checklistTick;
+
   const yaDerivado =
+    expediente.estado_std_etapa1 === 'DERIVADO_A_UI' ||
+    expediente.estado_std_etapa1 === 'VERIFICADO_UI' ||
     expediente.subactividad_etapa1 === 'DERIVADO_UNIDAD' ||
     expediente.subactividad_etapa1 === 'EN_EVALUACION_ASESOR_UI' ||
     expediente.subactividad_etapa1 === 'INFORME_TECNICO_EMITIDO' ||
     expediente.subactividad_etapa1 === 'PENDIENTE_RD_ASESOR' ||
     expediente.subactividad_etapa1 === 'RESOLUCION_EMITIDA' ||
+    expediente.subactividad_etapa1 === 'RD_ASESOR_DERIVADA_UI' ||
+    expediente.subactividad_etapa1 === 'RD_ASESOR_RECEPCIONADA_UI' ||
     expediente.subactividad_etapa1 === 'NOTIFICADO_ETAPA2';
 
-  const handleDerivar = (e: React.FormEvent) => {
+  const handleDerivar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!permisoDerivar.permitido) {
       alert(permisoDerivar.motivo);
       return;
     }
-    if (!futVisado || !a1Visado) {
-      alert('Debe verificar ambos requisitos formales (FUT y Formato A1) antes de derivar.');
+    const chk = verificarChecklistEtapa1(
+      dbService.ensureChecklistEtapa1(expediente.id),
+      expediente.es_asesor_externo
+    );
+    if (!chk.todosPresentados) {
+      alert(
+        chk.motivo ||
+          'El tesista debe adjuntar los 3 PDFs obligatorios (FUT + Formato 01 + Bachiller/Historial) en Mesa de Partes Virtual antes de derivar a la Unidad de Investigación.'
+      );
       return;
     }
 
     try {
+      const tramiteE1 = dbService
+        .getTramitesMesaPartesPorExpediente(expediente.id)
+        .find(t => t.tipo_tramite === 'FUT_DESIGNACION_ASESOR' && t.estado_std !== 'DERIVADO_A_UI');
+      if (tramiteE1?.id) {
+        await proyectosApi.derivarMesaPartesAUi(tramiteE1.id, proveido).catch(() => {});
+      } else {
+        await proyectosApi.derivarUiEtapa1(expediente.id, proveido).catch(() => {});
+      }
       dbService.derivarExpedienteSTD(
         expediente.id,
         'Mesa de Partes (STD)',
         'Unidad de Investigación',
         proveido
       );
-      setFeedback(`Expediente ${expediente.codigo_std} derivado formalmente a la Unidad de Investigación.`);
+      const stdLabel = expediente.codigo_tramite_std_externo || expediente.codigo_std || expediente.codigo_proyecto_institucional || expediente.id;
+      setFeedback(`Expediente ${stdLabel} derivado formalmente a la Unidad de Investigación.`);
       if (onDerivadoSuccess) onDerivadoSuccess();
     } catch (err: any) {
       alert(err.message);
@@ -69,8 +94,8 @@ export const DerivacionMesaPartesPanel: React.FC<DerivacionMesaPartesPanelProps>
   const docData = {
     ...expediente,
     solicitante_nombre: expediente.tesista_nombre,
-    solicitante_dni: '74125896',
-    solicitante_codigo: '202010452',
+    solicitante_dni: expediente.formato_a1_data?.tesista_dni || tesistaUser?.dni || '-',
+    solicitante_codigo: expediente.formato_a1_data?.tesista_codigo || tesistaUser?.codigo_universitario || '-',
     facultad: expediente.facultad,
     escuela: expediente.escuela_profesional
   };
@@ -104,7 +129,7 @@ export const DerivacionMesaPartesPanel: React.FC<DerivacionMesaPartesPanelProps>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-2">
           <div className="flex items-center gap-2">
             <span className="bg-undc-primary text-white font-mono font-bold px-2.5 py-0.5 rounded text-xs">
-              {expediente.codigo_std}
+              {expediente.codigo_tramite_std_externo || expediente.codigo_std || expediente.codigo_proyecto_institucional || expediente.id}
             </span>
             <span className="font-bold text-slate-900">{expediente.tesista_nombre}</span>
           </div>
@@ -149,31 +174,13 @@ export const DerivacionMesaPartesPanel: React.FC<DerivacionMesaPartesPanelProps>
 
       {/* Formulario de Derivación */}
       <form onSubmit={handleDerivar} className="space-y-4 text-xs">
-        {/* Checklist */}
-        <div className="bg-amber-50/50 border border-amber-200 p-4 rounded-xl space-y-2">
-          <h5 className="font-bold text-amber-900 text-xs flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-amber-700" />
-            <span>Control de Admisibilidad Formal (Mesa de Partes):</span>
-          </h5>
-          <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={futVisado}
-              onChange={e => setFutVisado(e.target.checked)}
-              className="rounded text-undc-primary"
-            />
-            <span>FUT institucional debidamente registrado, sellado y firmado por el solicitante.</span>
-          </label>
-          <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={a1Visado}
-              onChange={e => setA1Visado(e.target.checked)}
-              className="rounded text-undc-primary"
-            />
-            <span>Formato A1 conforme, articulado con las líneas de investigación UNDC y validado por BOT GEDIPI.</span>
-          </label>
-        </div>
+        {/* Checklist Real de Verificación Documental (Mesa de Partes STD) */}
+        <ChecklistRequisitosEtapa1Panel
+          expediente={expediente}
+          currentUser={currentUser}
+          modo="MESA_PARTES"
+          onChecklistChange={() => setChecklistTick(t => t + 1)}
+        />
 
         {/* Proveído */}
         <div>

@@ -19,6 +19,7 @@ import { Etapa4Workflow } from '../etapa4/Etapa4Workflow';
 import { Etapa5Workflow } from '../etapa5/Etapa5Workflow';
 import { Etapa6Workflow } from '../etapa6/Etapa6Workflow';
 import { Etapa7Workflow } from '../etapa7/Etapa7Workflow';
+import { BibliotecaDashboard } from '../dashboards/BibliotecaDashboard';
 import { GobernanzaSimilitudEticaPanel } from '../common/GobernanzaSimilitudEticaPanel';
 
 interface ProcesoTitulacionViewProps {
@@ -118,6 +119,9 @@ export const ProcesoTitulacionView: React.FC<ProcesoTitulacionViewProps> = ({
   }
 
   if (etapaNumero === 7) {
+    if (currentUser.rol === 'Biblioteca Central') {
+      return <BibliotecaDashboard currentUser={currentUser} onOpenSTDBandeja={onOpenSTDBandeja} />;
+    }
     return (
       <div className="space-y-6">
         <Etapa7Workflow

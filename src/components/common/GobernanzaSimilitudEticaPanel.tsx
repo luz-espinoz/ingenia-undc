@@ -31,7 +31,8 @@ export const GobernanzaSimilitudEticaPanel: React.FC<GobernanzaSimilitudEticaPan
 
   // Descargo y Dictamen Comité de Ética
   const [descargoTexto, setDescargoTexto] = useState('');
-  const [evidenciaArchivo, setEvidenciaArchivo] = useState('Borradores_y_Datos_Primarios_UNDC.pdf');
+  const [evidenciaArchivo, setEvidenciaArchivo] = useState('');
+  const [evidenciaFile, setEvidenciaFile] = useState<File | null>(null);
   const [dictamenEticaObs, setDictamenEticaObs] = useState('');
 
   // Anexo 1 Digital OTI
@@ -227,27 +228,45 @@ export const GobernanzaSimilitudEticaPanel: React.FC<GobernanzaSimilitudEticaPan
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#0B2545] dark:text-amber-300 cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />
-                      <span>Evidencia: {evidenciaArchivo}</span>
+                      <span>{evidenciaArchivo ? `Evidencia: ${evidenciaArchivo}` : 'Adjuntar Evidencia PDF / ZIP'}</span>
                       <input
                         type="file"
                         accept=".pdf,.zip"
                         className="hidden"
                         onChange={e => {
-                          const f = e.target.files?.[0];
+                          const f = e.target.files?.[0] || null;
+                          setEvidenciaFile(f);
                           if (f) setEvidenciaArchivo(f.name);
                         }}
                       />
                     </label>
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
+                        if (!evidenciaFile) {
+                          emitAppToast({ title: 'Archivo Requerido', message: 'Seleccione un archivo PDF real como evidencia antes de enviar el descargo.', variant: 'warning' });
+                          return;
+                        }
+                        const up = await dbService.subirArchivoRealServidor({
+                          file: evidenciaFile,
+                          filename: evidenciaFile.name,
+                          expedienteId: expediente.id,
+                          categoria: 'DESCARGO_ETICA_SIMILITUD',
+                          skipExpedienteUpdate: true
+                        });
+                        if (!up.ok || !up.url) {
+                          emitAppToast({ title: 'Error al Subir Evidencia', message: up.error || 'No se pudo cargar el archivo en el servidor.', variant: 'warning' });
+                          return;
+                        }
                         dbService.presentarDescargoExcedencia(
                           exc.id,
                           descargoTexto || 'Se adjuntan borradores de campo y matriz de datos primarios verificables.',
-                          `/uploads/${evidenciaArchivo}`
+                          up.url
                         );
                         setDescargoTexto('');
-                        emitAppToast({ title: 'Descargo Enviado', message: 'Evidencias remitidas al Comité de Ética.', variant: 'success' });
+                        setEvidenciaFile(null);
+                        setEvidenciaArchivo('');
+                        emitAppToast({ title: 'Descargo Enviado', message: 'Evidencias reales remitidas al Comité de Ética.', variant: 'success' });
                       }}
                       className="px-3 py-1.5 bg-[#0B2545] hover:bg-[#1E3A8A] text-white font-bold rounded-lg flex items-center gap-1"
                     >

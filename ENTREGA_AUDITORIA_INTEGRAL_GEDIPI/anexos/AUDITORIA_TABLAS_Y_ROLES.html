@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auditoría de Tablas PostgreSQL y Matriz de Roles (RBAC) — INGENIA UNDC / GEDIPI</title>
+  <style>
+    :root {
+      --navy: #0B2545;
+      --indigo: #1E3A8A;
+      --gold: #D97706;
+      --bg: #F8FAFC;
+      --card: #FFFFFF;
+      --border: #E2E8F0;
+      --text: #0F172A;
+      --muted: #475569;
+      --emerald-bg: #ECFDF5;
+      --emerald-text: #047857;
+      --emerald-bd: #A7F3D0;
+      --amber-bg: #FFFBEB;
+      --amber-text: #B45309;
+      --amber-bd: #FDE68A;
+      --rose-bg: #FFF1F2;
+      --rose-text: #BE123C;
+      --rose-bd: #FECDD3;
+      --blue-bg: #EFF6FF;
+      --blue-text: #1D4ED8;
+      --blue-bd: #BFDBFE;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      font-size: 13.5px;
+    }
+    header {
+      background: linear-gradient(120deg, var(--navy) 0%, var(--indigo) 100%);
+      color: #fff;
+      padding: 28px 32px;
+      border-bottom: 4px solid var(--gold);
+    }
+    .header-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .badge-top {
+      display: inline-block;
+      background: rgba(217, 119, 6, 0.22);
+      color: #FDE68A;
+      border: 1px solid rgba(253, 230, 138, 0.5);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 4px 0 0;
+      color: #CBD5E1;
+      font-size: 13px;
+    }
+    .print-btn {
+      background: var(--gold);
+      color: #0F172A;
+      border: none;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-weight: 800;
+      font-size: 12px;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+    }
+    .print-btn:hover { background: #F59E0B; }
+    main {
+      max-width: 1360px;
+      margin: 24px auto 48px;
+      padding: 0 24px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .kpi-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--muted);
+      letter-spacing: .04em;
+    }
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--navy);
+      margin-top: 4px;
+    }
+    .kpi-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      margin-bottom: 26px;
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+    .sec-head {
+      background: #F1F5F9;
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .sec-head h2 {
+      margin: 0;
+      font-size: 16px;
+      color: var(--navy);
+      letter-spacing: -0.01em;
+    }
+    .filter-input {
+      padding: 7px 12px;
+      border: 1px solid #CBD5E1;
+      border-radius: 8px;
+      font-size: 12px;
+      min-width: 260px;
+      background: #fff;
+    }
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.2px;
+    }
+    th {
+      background: var(--navy);
+      color: #fff;
+      text-align: left;
+      padding: 10px 12px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: .04em;
+      white-space: nowrap;
+    }
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:nth-child(even) td { background: #FAFCFF; }
+    tr:hover td { background: #F1F5F9; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      background: #F1F5F9;
+      color: #0F172A;
+      padding: 2px 5px;
+      border-radius: 4px;
+      border: 1px solid #E2E8F0;
+      word-break: break-word;
+    }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .pill-ok { background: var(--emerald-bg); color: var(--emerald-text); border: 1px solid var(--emerald-bd); }
+    .pill-warn { background: var(--amber-bg); color: var(--amber-text); border: 1px solid var(--amber-bd); }
+    .pill-err { background: var(--rose-bg); color: var(--rose-text); border: 1px solid var(--rose-bd); }
+    .pill-blue { background: var(--blue-bg); color: var(--blue-text); border: 1px solid var(--blue-bd); }
+    .callout {
+      padding: 14px 20px;
+      background: #F8FAFC;
+      border-top: 1px solid var(--border);
+      font-size: 12.2px;
+    }
+    .callout ul { margin: 6px 0 0 18px; padding: 0; }
+    .callout li { margin-bottom: 4px; }
+    .diagram-box {
+      padding: 20px;
+      background: #FFFFFF;
+      overflow-x: auto;
+    }
+    pre.mermaid-code {
+      background: #0F172A;
+      color: #E2E8F0;
+      padding: 16px;
+      border-radius: 10px;
+      font-size: 11.5px;
+      overflow-x: auto;
+      margin: 14px 0 0;
+    }
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 11.5px;
+      padding: 16px;
+    }
+    @media print {
+      body { background: #fff; font-size: 11px; }
+      header { padding: 16px 20px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .no-print { display: none !important; }
+      main { margin: 12px auto; padding: 0; }
+      section { break-inside: avoid-page; box-shadow: none; }
+      th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .pill { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div>
+        <span class="badge-top">Auditoría Técnica Solo Lectura • PostgreSQL 17.11 &amp; RBAC</span>
+        <h1>INGENIA UNDC / GEDIPI — Inventario de Tablas y Matriz de Roles</h1>
+        <p class="subtitle">
+          Verificado directamente contra <strong>ingenia_undc</strong> (<code>BEGIN TRANSACTION READ ONLY</code>),
+          <code>backend/sql/init.sql</code>, <code>backend/src/server.ts</code>, <code>src/services/db.ts</code>, <code>src/App.tsx</code> y <code>src/components/auth/LoginView.tsx</code>.
+        </p>
+      </div>
+      <button class="print-btn no-print" onclick="window.print()">Imprimir / Guardar como PDF</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- KPIs DE VERIFICACIÓN EN VIVO -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Base de Datos PostgreSQL</div>
+        <div class="kpi-value">ingenia_undc</div>
+        <div class="kpi-sub">PostgreSQL 17.11 • 16/16 Tablas Activas (100% paridad)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Integridad Referencial</div>
+        <div class="kpi-value">4 Llaves Foráneas</div>
+        <div class="kpi-sub">3 ON DELETE CASCADE + 1 ON DELETE SET NULL</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Roles Institucionales</div>
+        <div class="kpi-value">12 Roles + 1 Alias</div>
+        <div class="kpi-sub">8 Proceso 1 (Titulación) + 4 Proceso 2 (FINFO)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Trazabilidad Forense OTI</div>
+        <div class="kpi-value">171 Eventos SHA-256</div>
+        <div class="kpi-sub">Tabla <code>bitacora_auditoria_oti</code> activa en vivo</div>
+      </div>
+    </div>
+
+    <!-- SECCIÓN 1: TABLAS POSTGRESQL -->
+    <section>
+      <div class="sec-head">
+        <h2>1. Inventario Completo de Tablas de Base de Datos (16 Tablas en PostgreSQL)</h2>
+        <input id="filterTables" class="filter-input no-print" type="text" placeholder="Filtrar tabla, colección API o columna..." oninput="filterTable('tblPostgres', this.value)" />
+      </div>
+      <div class="table-wrap">
+        <table id="tblPostgres">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Tabla PostgreSQL (<code>public</code>)</th>
+              <th>Estado / Filas / Cols</th>
+              <th>Colección API &amp; Endpoints</th>
+              <th>Clave <code>STORAGE_KEYS</code></th>
+              <th>Columnas Clave, <code>JSONB</code> y Llaves Foráneas</th>
+              <th>Propósito Funcional</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1</strong></td>
+              <td><code>usuarios</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>19 filas • 14 cols</td>
+              <td><code>users</code><br/><code>PATCH/POST /api/sync/users</code><br/><code>POST /api/auth/change-password</code></td>
+              <td><code>gedipi_undc_users_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <strong>UQ:</strong> <code>codigo_dni</code>, <code>email</code> • <code>password_hash</code> (<code>scrypt$</code>), <code>debe_cambiar_clave</code>, <code>rol</code>, <code>asesorias_activas</code> • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Cuentas de los 12 roles, autenticación <code>scrypt</code> y cambio obligatorio de clave en primer acceso.</td>
+            </tr>
+            <tr>
+              <td><strong>2</strong></td>
+              <td><code>solicitudes_usuario_gedipi</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>6 filas • 9 cols</td>
+              <td><code>solicitudes</code><br/><code>PATCH/POST /api/sync/solicitudes</code></td>
+              <td><code>gedipi_undc_solicitudes_usuario_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <code>dni_codigo</code>, <code>nombres_apellidos</code>, <code>estado</code> • <strong>FK:</strong> <code>usuario_creado_id &rarr; usuarios(id)</code> (<code>SET NULL</code>) • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Solicitudes públicas de registro de egresados nuevos pendientes de habilitación por la UI.</td>
+            </tr>
+            <tr>
+              <td><strong>3</strong></td>
+              <td><code>expedientes_titulacion</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>7 filas • 40 cols</td>
+              <td><code>expedientes</code><br/><code>PATCH/POST /api/sync/expedientes</code><br/><code>GET/POST /api/expedientes</code></td>
+              <td><code>gedipi_undc_expedientes_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <strong>UQ:</strong> <code>codigo_expediente</code> • <code>etapa_actual (1..7)</code>, <code>estado_general</code>, <code>porcentaje_similitud</code>, <code>uso_ia_declarado</code>, <code>resolucion_*</code>, <code>radar_codigo</code>, <code>fecha_vencimiento_2_anios</code> • <strong>JSONB:</strong> <code>datos_adicionales</code> (PDFs, hashes, Anexo 9, constancias). <em>Padre de 3 FKs CASCADE.</em></td>
+              <td>Entidad maestra del <strong>Proceso 1 (Etapas 1 a 7)</strong> conforme a RCU N° 068-2026 y RCO N° 503-2025.</td>
+            </tr>
+            <tr>
+              <td><strong>4</strong></td>
+              <td><code>jurados_asignados</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>6 filas • 18 cols</td>
+              <td><code>jurados</code><br/><code>PATCH/POST /api/sync/jurados</code></td>
+              <td><code>gedipi_undc_jurados_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <strong>UQ+FK:</strong> <code>expediente_id &rarr; expedientes_titulacion(id)</code> (<code>CASCADE</code>) • <code>presidente_id</code>, <code>secretario_id</code>, <code>vocal_id</code>, <code>vocal_2_id</code>, <code>vocal_3_id</code>, <code>accesitario_1/2_id</code>, <code>dictamen_*</code>, <code>fecha_limite_15_dias</code> • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Ternas (`3+1` Pregrado / `5+2` Posgrado), votos Etapa 3 (regla 2/3), inhibición 5d y SLA 15d (Art. 25).</td>
+            </tr>
+            <tr>
+              <td><strong>5</strong></td>
+              <td><code>informes_parciales</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>21 filas • 7 cols</td>
+              <td><code>informes</code><br/><code>PATCH/POST /api/sync/informes</code></td>
+              <td><code>gedipi_undc_informes_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <strong>FK:</strong> <code>expediente_id &rarr; expedientes_titulacion(id)</code> (<code>CASCADE</code>) • <code>numero_entrega (1,2,3)</code>, <code>estado_asesor</code>, <code>aprobado_unidad_inv</code> • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Informes trimestrales secuenciales de Etapa 4 (<strong>90, 180 y 270 días</strong>) y conformidad del Asesor.</td>
+            </tr>
+            <tr>
+              <td><strong>6</strong></td>
+              <td><code>sustentaciones_y_cierre</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>2 filas • 14 cols</td>
+              <td><code>sustentaciones</code><br/><code>PATCH/POST /api/sync/sustentaciones</code><br/><code>POST /api/tupa/validate</code></td>
+              <td><code>gedipi_undc_sustentaciones_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <strong>UQ+FK:</strong> <code>expediente_id &rarr; expedientes_titulacion(id)</code> (<code>CASCADE</code>) • <code>nota_final_promedio</code>, <code>numero_operacion_tupa</code>, <code>url_repositorio_alicia</code>, <code>codigo_renati</code> • <strong>JSONB:</strong> <code>constancia_no_adeudo_anexo9</code>, <code>datos_adicionales</code></td>
+              <td>Etapas 5–7: Aptitud Jurado, antifraude TUPA (HTTP 409), Acta, Hoja Conformidad, ALICIA/RENATI y Anexo 9.</td>
+            </tr>
+            <tr>
+              <td><strong>7</strong></td>
+              <td><code>tramites_std_notificaciones</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>64 filas • 12 cols</td>
+              <td><code>notificaciones</code><br/><code>PATCH/POST /api/sync/notificaciones</code><br/><code>GET /api/std</code></td>
+              <td><code>gedipi_undc_notificaciones_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <code>expediente_id</code>, <code>codigo_tramite_std</code>, <code>remitente_rol</code>, <code>destinatario_rol</code>, <code>leido</code>, <code>fecha_hora</code> • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Bandeja oficial de Trámite Documentario (STD) y alertas interinstitucionales entre roles.</td>
+            </tr>
+            <tr>
+              <td><strong>8</strong></td>
+              <td><code>ferias_finfo_logistica</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>1 fila • 15 cols</td>
+              <td><code>ferias</code><br/><code>PATCH/POST /api/sync/ferias</code><br/><code>GET /api/finfo</code></td>
+              <td><code>gedipi_undc_ferias_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <strong>UQ:</strong> <code>codigo_feria</code> • <code>presupuesto_estimado</code>, <code>certificacion_presupuestal_opp</code>, <code>resolucion_decanato_finfo</code>, <code>orden_servicio_nro</code>, <code>estado_siaf</code>, <code>actividad_actual</code> • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Flujo completo del <strong>Proceso 2 (Ferias FINFO, Pasos 1–10)</strong>: CEPLAN/OPP, RD, TDR, OCS, Conformidad UI y SIAF-SP.</td>
+            </tr>
+            <tr>
+              <td><strong>9</strong></td>
+              <td><code>resoluciones_firmadas_decanato</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>3 filas • 7 cols</td>
+              <td><code>resoluciones</code><br/><code>PATCH/POST /api/sync/resoluciones</code><br/><code>GET /api/verificar-documento/:codigo</code></td>
+              <td><code>undc_decanato_resoluciones_firmadas_v1</code></td>
+              <td><strong>PK:</strong> <code>paso_id</code> • <code>numero_resolucion</code>, <code>codigo_expediente</code>, <code>firmante</code>, <code>hash_digital</code>, <code>fecha_hora_emision</code> • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Bóveda oficial de las 5 Resoluciones Decanales firmadas con PIN, sello <code>SHA-256</code> y código QR verificable.</td>
+            </tr>
+            <tr>
+              <td><strong>10</strong></td>
+              <td><code>bitacora_auditoria_oti</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>171 filas • 9 cols</td>
+              <td><em>Solo escritura en backend</em><br/><code>GET /api/auditoria-oti</code><br/><code>GET /api/verificar-documento/:codigo</code></td>
+              <td><em>Solo PostgreSQL</em></td>
+              <td><strong>PK:</strong> <code>id (UUID)</code> • <code>usuario_id</code>, <code>rol_activo</code>, <code>accion</code>, <code>entidad_afectada</code>, <code>registro_id</code>, <code>hash_integridad</code>, <code>fecha_evento</code> • <strong>JSONB:</strong> <code>detalles</code></td>
+              <td>Bitácora forense OTI inmutable con sello <code>SHA-256</code> por cada sincronización Delta y subida de PDF.</td>
+            </tr>
+            <tr>
+              <td><strong>11</strong></td>
+              <td><code>catalogo_docentes_undc</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>6 filas • 11 cols</td>
+              <td><em>Lectura API</em><br/><code>GET /api/docentes</code><br/><code>GET /api/public/portal</code></td>
+              <td><em>Catálogo estático + hidratación</em></td>
+              <td><strong>PK:</strong> <code>id</code> • <strong>UQ:</strong> <code>dni</code>, <code>email</code> • <code>nombre</code>, <code>categoria</code>, <code>codigo_renacyt</code>, <code>es_renacyt</code>, <code>carga_asesorias</code> • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Padrón de docentes investigadores RENACYT y control del límite de 3 asesorías simultáneas (Art. 7).</td>
+            </tr>
+            <tr>
+              <td><strong>12</strong></td>
+              <td><code>repositorio_tesis_historicas</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>4 filas • 7 cols</td>
+              <td><em>Lectura API</em><br/><code>GET /api/repositorio-tesis</code><br/><code>GET /api/public/portal</code></td>
+              <td><em>Catálogo base + hidratación</em></td>
+              <td><strong>PK:</strong> <code>id</code> • <code>titulo</code>, <code>autor</code>, <code>anio</code>, <code>escuela</code>, <code>url_alicia</code> • <strong>JSONB:</strong> <code>palabras_clave</code></td>
+              <td>Base histórica de referencia para el motor BOT GEDIPI de detección de duplicidad de títulos.</td>
+            </tr>
+            <tr>
+              <td><strong>13</strong></td>
+              <td><code>radar_pertinencia</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>3 filas • 11 cols</td>
+              <td><code>radar</code><br/><code>PATCH/POST /api/sync/radar</code><br/><code>GET /api/public/portal</code></td>
+              <td><code>gedipi_undc_radar_pertinencia_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <strong>UQ:</strong> <code>codigo_publicacion</code> • <code>titulo_problema</code>, <code>linea_investigacion</code>, <code>escuela_profesional</code>, <code>estado</code> • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Banco público de problemas prioritarios de la provincia de Cañete (<code>RAD-2026-...</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>14</strong></td>
+              <td><code>proyectos_investigacion_docente</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>2 filas • 12 cols</td>
+              <td><code>proyectosDocentes</code><br/><code>PATCH/POST /api/sync/proyectosDocentes</code><br/><code>GET /api/public/portal</code></td>
+              <td><code>gedipi_undc_proyectos_docentes_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <strong>UQ:</strong> <code>codigo_proyecto</code> • <code>docente_lider_id</code>, <code>modalidad_docente</code>, <code>tipo_financiamiento</code>, <code>monto_soles</code>, <code>estado</code> • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Gestión de proyectos de investigación propios de docentes e informes trimestrales (Manual 002).</td>
+            </tr>
+            <tr>
+              <td><strong>15</strong></td>
+              <td><code>tramites_especiales_undc</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>2 filas • 10 cols</td>
+              <td><code>tramitesEspeciales</code><br/><code>PATCH/POST /api/sync/tramitesEspeciales</code></td>
+              <td><code>gedipi_undc_tramites_especiales_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <strong>UQ:</strong> <code>codigo_std</code> • <code>tipo_tramite</code>, <code>solicitante_nombre</code>, <code>plazo_dias_habiles</code>, <code>estado</code> • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Convalidaciones de universidades con licencia denegada y duplicados de diploma (Caps. IX–X RCU 068-2026).</td>
+            </tr>
+            <tr>
+              <td><strong>16</strong></td>
+              <td><code>excedencias_similitud_anexo1</code></td>
+              <td><span class="pill pill-ok">Activa</span><br/>2 filas • 9 cols</td>
+              <td><code>gobernanzaSimilitud</code><br/><code>PATCH/POST /api/sync/gobernanzaSimilitud</code></td>
+              <td><code>gedipi_undc_gobernanza_similitud_v1</code></td>
+              <td><strong>PK:</strong> <code>id</code> • <code>tipo_registro</code>, <code>expediente_id</code>, <code>porcentaje_similitud</code>, <code>umbral_maximo</code>, <code>estado</code> • <strong>JSONB:</strong> <code>datos_adicionales</code></td>
+              <td>Casos de excedencia de similitud, detección de IA no declarada y solicitudes Anexo 1 OTI (RCO N° 503-2025).</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout">
+        <strong>Verificación de Discrepancias (Código vs. PostgreSQL real):</strong>
+        <ul>
+          <li><span class="pill pill-ok">0 Discrepancias Estructurales</span> Las 16 tablas de <code>EXPECTED_TABLES</code>, <code>backend/sql/init.sql</code> y <code>init.sql</code> coinciden al 100% con <code>information_schema.tables</code> de <code>ingenia_undc</code>.</li>
+          <li><span class="pill pill-blue">2 Claves Local-Only</span> <code>gedipi_undc_current_user_v1</code> (sesión del navegador) y <code>gedipi_sync_outbox</code> (cola resiliente offline) no requieren tabla propia en PostgreSQL.</li>
+          <li><span class="pill pill-warn">Detalle Cosmético en Logs</span> <code>backend/src/config/db.ts</code> imprime el texto heredado <code>"10 tablas"</code> y <code>verify-db.ts</code> dice <code>"12 tablas"</code>, aunque en ejecución real crean y validan las <strong>16 tablas</strong>.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- SECCIÓN 2: MATRIZ DE ROLES RBAC / RACI -->
+    <section>
+      <div class="sec-head">
+        <h2>2. Matriz Completa de Roles, Permisos y Guardias (RBAC / RACI)</h2>
+        <input id="filterRoles" class="filter-input no-print" type="text" placeholder="Filtrar rol, proceso, acción o candado..." oninput="filterTable('tblRoles', this.value)" />
+      </div>
+      <div class="table-wrap">
+        <table id="tblRoles">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Rol Exacto &amp; Portal</th>
+              <th>Procesos / Etapas</th>
+              <th>Vistas <code>canAccessView</code></th>
+              <th>Acciones Permitidas &amp; Sellos Anexo 9</th>
+              <th>Bloqueos y Candados Normativos</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1</strong></td>
+              <td><strong>Tesista</strong><br/><span class="pill pill-blue">Portal Estudiante</span></td>
+              <td>Proceso 1:<br/>Etapas 1, 2, 3 (subsanación), 4, 5, 7</td>
+              <td><code>dashboard</code>, <code>etapa-1</code>, <code>etapa-2</code>, <code>etapa-4..7</code>, <code>std-bandeja</code>, <code>formatos</code></td>
+              <td><code>E1_REGISTRAR_PROPUESTA</code>, <code>E1_ENVIAR_SOLICITUD_STD</code>, <code>E2_SUBIR_PROYECTO</code>, <code>E2_SOLICITAR_JURADO_STD</code>, <code>E3_SUBSANAR_PROYECTO</code>, <code>E4_SUBIR_INFORME_PARCIAL</code>, <code>E5_SUBIR_INFORME_FINAL</code>, <code>E5_SUBSANAR_INFORME_FINAL</code>, <code>E5_VALIDAR_TASAS_TUPA</code>, <code>E7_SOLICITAR_INCLUSION_REPOSITORIO</code>.<br/><strong>Anexo 9:</strong> Ninguno.</td>
+              <td><span class="pill pill-err">Bloqueado en etapa-3 y FINFO</span> Bloqueado por BOT (&ge;50%/98.5%), cupo asesor &gt;3, RD Asesor faltante, secuencia 90&rarr;180&rarr;270d, voucher TUPA repetido (HTTP 409) y los 6 sellos Anexo 9.</td>
+            </tr>
+            <tr>
+              <td><strong>2</strong></td>
+              <td><strong>Asesor / Coasesor</strong><br/><span class="pill pill-blue">Portal Docente</span></td>
+              <td>Proceso 1: Etapas 2, 4, 5<br/>+ Investigación Docente</td>
+              <td><code>dashboard</code>, <code>etapa-*</code>, <code>investigacion-docente</code>, <code>std-bandeja</code>, <code>formatos</code></td>
+              <td><code>E2_VBO_ASESOR</code>, <code>E4_EVALUAR_INFORME_PARCIAL</code>, <code>E5_VBO_ASESOR_INFORME_FINAL</code> + gestión de proyectos docentes propios.<br/><strong>Anexo 9:</strong> Ninguno.</td>
+              <td><span class="pill pill-err">Art. 42 RCU 068-2026</span> Prohibido integrar la terna de jurados de sus asesorados; bloqueado de FINFO, auditoría, reportes, firma de RD y Anexo 9.</td>
+            </tr>
+            <tr>
+              <td><strong>3</strong></td>
+              <td><strong>Jurado Evaluador</strong><br/><span class="pill pill-blue">Portal Docente</span></td>
+              <td>Proceso 1:<br/>Etapas 3, 5, 6</td>
+              <td><code>dashboard</code>, <code>etapa-*</code>, <code>std-bandeja</code>, <code>formatos</code></td>
+              <td><code>E3_EMITIR_DICTAMEN_JURADO</code>, <code>E5_DICTAMINAR_APTITUD_JURADO</code>, <code>E6_CALIFICAR_SUSTENTACION</code>, <code>E6_FIRMAR_HOJA_CONFORMIDAD</code>.<br/><strong>Anexo 9:</strong> Ninguno.</td>
+              <td>Requiere RD Jurados (E3), Anexo 2 &le; umbral (E5), RD Sustentación (E6) y Acta antes de Hoja Conformidad. Sujeto a plazo 15d hábiles (Art. 25).</td>
+            </tr>
+            <tr>
+              <td><strong>4</strong></td>
+              <td><strong>Unidad de Investigación</strong><br/><span class="pill pill-ok">Consola Admin (Transversal)</span></td>
+              <td>Proceso 1 (Etapas 1–7)<br/>Proceso 2 FINFO (Pasos 1,2,5,6,7,9)<br/>Auditoría &amp; Reportes</td>
+              <td><strong>Todas las vistas</strong> (<code>etapa-1..7</code>, <code>finfo-ceplan</code>, <code>finfo-siaf</code>, <code>investigacion-docente</code>, <code>tramites-especiales</code>, <code>reportes</code>, <code>auditoria</code>)</td>
+              <td><strong>P1:</strong> <code>E1_DERIVAR_STD</code>, <code>E1_INFORME_TECNICO_ASESOR</code>, pases <code>E1&rarr;E7</code>, <code>E2_VALIDAR_SIMILITUD_UI</code>, <code>E2_DERIVAR_COMITE</code>, <code>E5_EMITIR_CONSTANCIA_SIMILITUD_ANEXO2</code>, <code>E5_VALIDAR_TASAS_TUPA</code>, <code>E7_DERIVAR_BIBLIOTECA</code>, <code>E7_EMITIR_CONSTANCIA_FINAL</code> (CEIF).<br/><strong>P2:</strong> <code>FINFO_ELABORAR_PLAN</code>, <code>FINFO_DERIVAR_DECANATO</code>, <code>FINFO_NOTIFICAR_DGA</code>, <code>FINFO_ELABORAR_TDR</code>, <code>FINFO_REMITIR_DGA</code>, <code>FINFO_CONFORMIDAD_UI</code>.<br/><strong>Anexo 9:</strong> <code>oti_reniec</code>.</td>
+              <td>No puede firmar Resoluciones Decanales, votar como Jurado, aprobar CCP (OPP), emitir OCS ni ejecutar pagos SIAF. Bloqueada en pases de etapa y en <code>CEIF</code> si faltan constancia ALICIA o los 6/6 sellos Anexo 9.</td>
+            </tr>
+            <tr>
+              <td><strong>5</strong></td>
+              <td><strong>Decanato</strong><br/><span class="pill pill-ok">Consola Admin (Resolutivo)</span></td>
+              <td>Proceso 1 (E1, E2, E3, E5, E7)<br/>Proceso 2 FINFO (Pasos 4–5)<br/>Auditoría &amp; Reportes</td>
+              <td><code>etapa-1..7</code>, <code>finfo-ceplan</code>, <code>finfo-siaf</code>, <code>tramites-especiales</code>, <code>reportes</code>, <code>auditoria</code>, <code>std-bandeja</code></td>
+              <td><strong>P1:</strong> <code>E1_EMITIR_RD_ASESOR</code>, <code>E2_EMITIR_RD_JURADOS</code>, <code>E3_EMITIR_RD_APROBACION_PROYECTO</code>, <code>E5_EMITIR_RD_SUSTENTACION</code> (PIN + SHA-256).<br/><strong>P2:</strong> <code>FINFO_EMITIR_RD</code>, <code>FINFO_NOTIFICAR_DGA</code>.<br/><strong>Anexo 9:</strong> <code>escuela_laboratorio</code>.</td>
+              <td>Bloqueado sin Informe Técnico UI (E1), Acta Comité (E2), regla &ge;2/3 APROBADO y 0 OBSERVADO (E3), Aptitud APTO + TUPA (E5) o CCP OPP = APROBADO (FINFO). Bloqueado de <code>investigacion-docente</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>6</strong></td>
+              <td><strong>Comité de Investigación</strong><br/><span class="pill pill-ok">Consola Admin</span></td>
+              <td>Proceso 1 (Etapas 2 y 4)<br/>+ Proyectos Docentes &amp; Ética</td>
+              <td><code>etapa-1..7</code>, <code>investigacion-docente</code>, <code>std-bandeja</code>, <code>formatos</code></td>
+              <td><code>E2_PROPONER_TERNA_COMITE</code>, <code>E4_EVALUAR_INFORME_PARCIAL</code> + dictámenes éticos RCO 503.<br/><strong>Anexo 9:</strong> Ninguno.</td>
+              <td>Bloqueado por Art. 42 si incluye al Asesor/Coasesor en la terna; requiere V°B° Asesor y similitud conforme. Bloqueado de FINFO, auditoría, RD y Anexo 9.</td>
+            </tr>
+            <tr>
+              <td><strong>7</strong></td>
+              <td><strong>Mesa de Partes (STD)</strong><br/><span class="pill pill-ok">Consola Admin</span></td>
+              <td>Proceso 1 (E1, E2, E5, E7)<br/>+ Trámites Especiales &amp; FINFO P5</td>
+              <td><code>etapa-1..7</code>, <code>std-bandeja</code>, <code>tramites-especiales</code>, <code>formatos</code></td>
+              <td><code>E1_ENVIAR_SOLICITUD_STD</code>, <code>E1_DERIVAR_STD</code>, <code>E2_SOLICITAR_JURADO_STD</code>, <code>E2_DERIVAR_COMITE</code>, <code>E5_VALIDAR_TASAS_TUPA</code>, <code>FINFO_NOTIFICAR_DGA</code>.<br/><strong>Anexo 9:</strong> <code>oti_reniec</code>.</td>
+              <td>Bloqueada de <code>finfo-*</code>, <code>reportes</code>, <code>auditoria</code>, <code>investigacion-docente</code>, evaluaciones académicas y firma de RD.</td>
+            </tr>
+            <tr>
+              <td><strong>8</strong></td>
+              <td><strong>Biblioteca Central</strong><br/><span class="pill pill-ok">Consola Admin</span></td>
+              <td>Proceso 1: Etapa 7<br/>(ALICIA / RENATI)</td>
+              <td><code>etapa-1..7</code>, <code>std-bandeja</code>, <code>formatos</code></td>
+              <td><code>E7_PUBLICAR_REPOSITORIO_BIBLIOTECA</code>.<br/><strong>Anexo 9:</strong> <code>biblioteca_central</code>.</td>
+              <td>Requiere Etapa 7 + solicitud/derivación previa (y Hoja de Conformidad). Bloqueada de Etapas 1–6, FINFO y sellos Anexo 9 de otras áreas.</td>
+            </tr>
+            <tr>
+              <td><strong>9</strong></td>
+              <td><strong>OPP</strong><br/><span class="pill pill-warn">Consola Logística</span></td>
+              <td>Proceso 2 FINFO: Paso 3<br/>+ Anexo 9 Etapa 7</td>
+              <td><code>dashboard</code>, <code>finfo-ceplan</code>, <code>finfo-siaf</code>, <code>std-bandeja</code>, <code>formatos</code></td>
+              <td><code>FINFO_EVALUAR_OPP</code> (POI / CEPLAN / CCP).<br/><strong>Anexo 9:</strong> <code>contabilidad_subvenciones</code>.</td>
+              <td><span class="pill pill-err">ROLES_SOLO_LOGISTICA</span> Bloqueado de todas las vistas <code>etapa-*</code>, auditoría, RD, OCS y SIAF. Requiere Plan FINFO derivado por la UI.</td>
+            </tr>
+            <tr>
+              <td><strong>10</strong></td>
+              <td><strong>DGA</strong><br/><span class="pill pill-warn">Consola Logística</span></td>
+              <td>Proceso 2 FINFO: Pasos 5, 8, 10<br/>+ Anexo 9 Etapa 7</td>
+              <td><code>dashboard</code>, <code>finfo-ceplan</code>, <code>finfo-siaf</code>, <code>std-bandeja</code>, <code>formatos</code></td>
+              <td><code>FINFO_ORDEN_SERVICIO</code>, <code>FINFO_SIAF_PAGO</code>.<br/><strong>Anexo 9:</strong> <code>abastecimiento_patrimonio</code>.</td>
+              <td><span class="pill pill-err">ROLES_SOLO_LOGISTICA</span> Bloqueado de todas las vistas <code>etapa-*</code>, certificación OPP, RD Decanal y Conformidad Técnica UI.</td>
+            </tr>
+            <tr>
+              <td><strong>11</strong></td>
+              <td><strong>Oficina de Abastecimiento</strong><br/><span class="pill pill-warn">Consola Logística</span></td>
+              <td>Proceso 2 FINFO: Paso 8 (OCS)<br/>+ Anexo 9 Etapa 7</td>
+              <td><code>dashboard</code>, <code>finfo-ceplan</code>, <code>finfo-siaf</code>, <code>std-bandeja</code>, <code>formatos</code></td>
+              <td><code>FINFO_ORDEN_SERVICIO</code> (estudio de mercado y OCS).<br/><strong>Anexo 9:</strong> <code>abastecimiento_patrimonio</code>.</td>
+              <td><span class="pill pill-err">ROLES_SOLO_LOGISTICA</span> Bloqueado de todas las vistas <code>etapa-*</code> y de emitir OCS sin TDR en estado <code>VALIDADO_DGA</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>12</strong></td>
+              <td><strong>Contabilidad / Tesorería</strong><br/><span class="pill pill-warn">Consola Logística</span></td>
+              <td>Proceso 2 FINFO: Paso 10 (SIAF)<br/>+ P1 Etapa 5 TUPA + Anexo 9</td>
+              <td><code>dashboard</code>, <code>finfo-ceplan</code>, <code>finfo-siaf</code>, <code>std-bandeja</code>, <code>formatos</code></td>
+              <td><code>FINFO_SIAF_PAGO</code>, <code>E5_VALIDAR_TASAS_TUPA</code>.<br/><strong>Anexo 9:</strong> <code>tesoreria_tupa</code> y <code>contabilidad_subvenciones</code>.</td>
+              <td><span class="pill pill-err">ROLES_SOLO_LOGISTICA</span> Bloqueado de <code>etapa-*</code> y bloqueado en PostgreSQL para <code>DEVENGADO</code>/<code>GIRADO</code>/<code>PAGADO</code> sin <code>conformidad_unidad.emitida</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>Alias</strong></td>
+              <td><strong>OPP / DGA / Logística</strong><br/><span class="pill pill-warn">Alias Compuesto</span></td>
+              <td>Proceso 2 FINFO + Anexo 9</td>
+              <td>Igual a <code>ROLES_SOLO_LOGISTICA</code></td>
+              <td><code>FINFO_EVALUAR_OPP</code>, <code>FINFO_ORDEN_SERVICIO</code>, <code>FINFO_SIAF_PAGO</code>.<br/><strong>Anexo 9:</strong> <code>abastecimiento_patrimonio</code>, <code>tesoreria_tupa</code>, <code>contabilidad_subvenciones</code>.</td>
+              <td>Alias heredado de compatibilidad en <code>types/index.ts</code>; bloqueado de todas las vistas <code>etapa-*</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SECCIÓN 3: DIAGRAMA VISUAL ROLES <-> TABLAS -->
+    <section>
+      <div class="sec-head">
+        <h2>3. Diagrama de Relación Roles &harr; Tablas de PostgreSQL (<code>ingenia_undc</code>)</h2>
+      </div>
+      <div class="diagram-box">
+        <!-- Diagrama SVG vectorial embebido (funciona 100% offline y al imprimir PDF) -->
+        <svg viewBox="0 0 1180 540" width="100%" style="max-width:1180px;display:block;margin:0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif">
+          <defs>
+            <marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#1E3A8A" />
+            </marker>
+            <marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857" />
+            </marker>
+            <marker id="arrowAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309" />
+            </marker>
+          </defs>
+
+          <!-- Column Titles -->
+          <text x="150" y="24" text-anchor="middle" font-size="13" font-weight="800" fill="#0B2545">ROLES INSTITUCIONALES (12 ROLES)</text>
+          <text x="640" y="24" text-anchor="middle" font-size="13" font-weight="800" fill="#0B2545">TABLAS NUCLEO POSTGRESQL (ingenia_undc)</text>
+          <text x="1030" y="24" text-anchor="middle" font-size="13" font-weight="800" fill="#0B2545">CAPA FORENSE Y SOPORTE</text>
+
+          <!-- LEFT: ROLES -->
+          <rect x="20" y="42" width="260" height="48" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+          <text x="150" y="63" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A8A">1. Tesista (Portal Estudiante)</text>
+          <text x="150" y="80" text-anchor="middle" font-size="10" fill="#475569">E1, E2, E4, E5, E7 • PDFs y DJ IA</text>
+
+          <rect x="20" y="102" width="260" height="48" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+          <text x="150" y="123" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A8A">2-3. Asesor y Jurado Evaluador</text>
+          <text x="150" y="140" text-anchor="middle" font-size="10" fill="#475569">V°B° E2/E5 • Informes E4 • Dictámenes E3/E5/E6</text>
+
+          <rect x="20" y="162" width="260" height="48" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+          <text x="150" y="183" text-anchor="middle" font-size="12" font-weight="700" fill="#065F46">4-5. Comité Inv. y Mesa de Partes (STD)</text>
+          <text x="150" y="200" text-anchor="middle" font-size="10" fill="#475569">Ternas Art. 42 • Derivación STD • Anexo 9 OTI</text>
+
+          <rect x="20" y="222" width="260" height="58" rx="8" fill="#0B2545" stroke="#D97706" stroke-width="2"/>
+          <text x="150" y="246" text-anchor="middle" font-size="12" font-weight="800" fill="#FFFFFF">6. Unidad de Investigación</text>
+          <text x="150" y="264" text-anchor="middle" font-size="10" fill="#FDE68A">Transversal: P1 (E1–E7 + CEIF) y P2 FINFO</text>
+
+          <rect x="20" y="294" width="260" height="52" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.8"/>
+          <text x="150" y="316" text-anchor="middle" font-size="12" font-weight="700" fill="#92400E">7. Decanato (Firma PIN + SHA-256)</text>
+          <text x="150" y="334" text-anchor="middle" font-size="10" fill="#78350F">5 Resoluciones Decanales + Anexo 9 Lab.</text>
+
+          <rect x="20" y="358" width="260" height="48" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+          <text x="150" y="379" text-anchor="middle" font-size="12" font-weight="700" fill="#065F46">8. Biblioteca Central</text>
+          <text x="150" y="396" text-anchor="middle" font-size="10" fill="#475569">Etapa 7: ALICIA/RENATI + Anexo 9 Bib.</text>
+
+          <rect x="20" y="420" width="260" height="66" rx="8" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.5"/>
+          <text x="150" y="442" text-anchor="middle" font-size="12" font-weight="700" fill="#9F1239">9-12. Logística FINFO (4 Roles)</text>
+          <text x="150" y="458" text-anchor="middle" font-size="10" fill="#881337">OPP (CCP) • DGA • Abastecimiento (OCS)</text>
+          <text x="150" y="474" text-anchor="middle" font-size="10" fill="#881337">Contabilidad/Tesorería (SIAF + TUPA + Anexo 9)</text>
+
+          <!-- MIDDLE: CORE TABLES -->
+          <rect x="460" y="45" width="350" height="54" rx="10" fill="#FFFFFF" stroke="#0B2545" stroke-width="2"/>
+          <text x="635" y="68" text-anchor="middle" font-size="12" font-weight="800" fill="#0B2545">expedientes_titulacion (7 filas, 40 cols)</text>
+          <text x="635" y="86" text-anchor="middle" font-size="10" fill="#475569">Tabla Maestra P1 • JSONB datos_adicionales • 3 FKs CASCADE</text>
+
+          <rect x="460" y="114" width="350" height="50" rx="10" fill="#FFFFFF" stroke="#1E3A8A" stroke-width="1.5"/>
+          <text x="635" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A8A">informes_parciales (21) &amp; jurados_asignados (6)</text>
+          <text x="635" y="153" text-anchor="middle" font-size="10" fill="#475569">Hitos 90/180/270d • Ternas Art. 42 • Votos 2/3 y SLA 15d</text>
+
+          <rect x="460" y="179" width="350" height="50" rx="10" fill="#FFFFFF" stroke="#047857" stroke-width="1.5"/>
+          <text x="635" y="201" text-anchor="middle" font-size="12" font-weight="700" fill="#047857">sustentaciones_y_cierre (2)</text>
+          <text x="635" y="218" text-anchor="middle" font-size="10" fill="#475569">Aptitud • TUPA Único (409) • Acta • ALICIA • 6 Sellos Anexo 9</text>
+
+          <rect x="460" y="244" width="350" height="50" rx="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.5"/>
+          <text x="635" y="266" text-anchor="middle" font-size="12" font-weight="700" fill="#0369A1">tramites_std_notificaciones (64)</text>
+          <text x="635" y="283" text-anchor="middle" font-size="10" fill="#475569">Derivaciones STD, citaciones y alertas entre los 12 roles</text>
+
+          <rect x="460" y="309" width="350" height="54" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.8"/>
+          <text x="635" y="331" text-anchor="middle" font-size="12" font-weight="800" fill="#92400E">resoluciones_firmadas_decanato (3)</text>
+          <text x="635" y="349" text-anchor="middle" font-size="10" fill="#78350F">5 Resoluciones Decanales • Sello SHA-256 + QR-UNDC</text>
+
+          <rect x="460" y="382" width="350" height="62" rx="10" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.8"/>
+          <text x="635" y="406" text-anchor="middle" font-size="12" font-weight="800" fill="#9F1239">ferias_finfo_logistica (1)</text>
+          <text x="635" y="424" text-anchor="middle" font-size="10" fill="#881337">Proceso 2 (Pasos 1–10): Plan &rarr; CCP OPP &rarr; RD &rarr; TDR &rarr; OCS &rarr; SIAF</text>
+
+          <rect x="460" y="460" width="350" height="58" rx="10" fill="#F8FAFC" stroke="#64748B" stroke-width="1.4"/>
+          <text x="635" y="481" text-anchor="middle" font-size="11.5" font-weight="700" fill="#334155">Tablas Catálogo y Módulos Complementarios (7 tablas)</text>
+          <text x="635" y="497" text-anchor="middle" font-size="9.5" fill="#475569">usuarios (19) • solicitudes (6) • docentes (6) • repo_tesis (4)</text>
+          <text x="635" y="510" text-anchor="middle" font-size="9.5" fill="#475569">radar (3) • proyectos_docente (2) • tramites_esp (2) • excedencias (2)</text>
+
+          <!-- RIGHT: OTI AUDIT & VERIFICATION -->
+          <rect x="900" y="120" width="255" height="115" rx="12" fill="#0F172A" stroke="#10B981" stroke-width="2"/>
+          <text x="1027" y="148" text-anchor="middle" font-size="12.5" font-weight="800" fill="#34D399">bitacora_auditoria_oti</text>
+          <text x="1027" y="168" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">171 Registros Forenses</text>
+          <text x="1027" y="188" text-anchor="middle" font-size="10" fill="#CBD5E1">Escritura automática SHA-256</text>
+          <text x="1027" y="204" text-anchor="middle" font-size="10" fill="#CBD5E1">en PATCH /api/sync/:col/:id</text>
+          <text x="1027" y="220" text-anchor="middle" font-size="10" fill="#CBD5E1">y POST /api/files/upload</text>
+
+          <rect x="900" y="275" width="255" height="108" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="1.6"/>
+          <text x="1027" y="302" text-anchor="middle" font-size="12" font-weight="800" fill="#065F46">Portal Público y QR</text>
+          <text x="1027" y="322" text-anchor="middle" font-size="10" fill="#047857">GET /api/verificar-documento/:codigo</text>
+          <text x="1027" y="340" text-anchor="middle" font-size="10" fill="#047857">GET /api/public/portal</text>
+          <text x="1027" y="358" text-anchor="middle" font-size="10" fill="#047857">Valida RD, Actas, Anexo 2 y OTI</text>
+
+          <!-- ARROWS LEFT -> MIDDLE -->
+          <path d="M 280 66 L 456 66" stroke="#1E3A8A" stroke-width="1.8" fill="none" marker-end="url(#arrowBlue)"/>
+          <path d="M 280 126 L 456 135" stroke="#1E3A8A" stroke-width="1.8" fill="none" marker-end="url(#arrowBlue)"/>
+          <path d="M 280 186 L 456 265" stroke="#047857" stroke-width="1.6" fill="none" marker-end="url(#arrowGreen)"/>
+          <path d="M 280 248 L 456 80" stroke="#0B2545" stroke-width="2" fill="none" marker-end="url(#arrowBlue)"/>
+          <path d="M 280 258 L 456 405" stroke="#B45309" stroke-width="1.8" fill="none" marker-end="url(#arrowAmber)"/>
+          <path d="M 280 320 L 456 335" stroke="#B45309" stroke-width="2" fill="none" marker-end="url(#arrowAmber)"/>
+          <path d="M 280 382 L 456 210" stroke="#047857" stroke-width="1.8" fill="none" marker-end="url(#arrowGreen)"/>
+          <path d="M 280 452 L 456 422" stroke="#B45309" stroke-width="2" fill="none" marker-end="url(#arrowAmber)"/>
+
+          <!-- ARROWS MIDDLE -> RIGHT -->
+          <path d="M 810 72 L 896 155" stroke="#047857" stroke-width="1.5" stroke-dasharray="5,4" fill="none" marker-end="url(#arrowGreen)"/>
+          <path d="M 810 412 L 896 198" stroke="#047857" stroke-width="1.5" stroke-dasharray="5,4" fill="none" marker-end="url(#arrowGreen)"/>
+          <path d="M 810 336 L 896 325" stroke="#047857" stroke-width="1.8" fill="none" marker-end="url(#arrowGreen)"/>
+        </svg>
+
+        <details style="margin-top:16px;" class="no-print">
+          <summary style="cursor:pointer;font-weight:700;color:#1E3A8A;font-size:12px;">Ver código fuente Mermaid equivalente (<code>graph LR</code>)</summary>
+          <pre class="mermaid-code">graph LR
+  R_TES["Tesista"] -->|"R/W E1,E2,E5,E7 + PDFs"| T_EXP[("expedientes_titulacion")]
+  R_TES -->|"W Informes 90/180/270d"| T_INF[("informes_parciales")]
+  R_ASE["Asesor / Coasesor"] -->|"W V°B° E2/E5 y Conformidad E4"| T_INF
+  R_JUR["Jurado Evaluador"] -->|"W Dictamenes 2/3 E3"| T_JUR[("jurados_asignados")]
+  R_JUR -->|"W Aptitud E5, Acta y Hoja E6"| T_SUS[("sustentaciones_y_cierre")]
+  R_STD["Mesa de Partes STD"] -->|"R/W Derivaciones"| T_STD[("tramites_std_notificaciones")]
+  R_COM["Comite de Investigacion"] -->|"W Terna Art. 42"| T_JUR
+  R_UI["Unidad de Investigacion"] -->|"R/W E1-E7, CEIF, Anexo 9"| T_EXP
+  R_UI -->|"W FINFO Pasos 1,2,6,7,9"| T_FIN[("ferias_finfo_logistica")]
+  R_DEC["Decanato"] -->|"W 5 RD PIN+SHA256"| T_RES[("resoluciones_firmadas_decanato")]
+  R_BIB["Biblioteca Central"] -->|"W ALICIA/RENATI + Anexo 9"| T_SUS
+  R_LOG["OPP, DGA, Abastecimiento, Tesoreria"] -->|"W CCP, OCS, SIAF + 3 Sellos Anexo 9"| T_FIN
+  T_EXP -.->|"Auditoria SHA-256"| T_OTI[("bitacora_auditoria_oti")]</pre>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    Universidad Nacional de Cañete (UNDC) • Sistema INGENIA UNDC / GEDIPI • Reporte generado en modo Solo Lectura.
+  </footer>
+
+  <script>
+    function filterTable(tableId, query) {
+      var q = (query || '').toLowerCase().trim();
+      var rows = document.querySelectorAll('#' + tableId + ' tbody tr');
+      for (var i = 0; i < rows.length; i++) {
+        var text = rows[i].textContent.toLowerCase();
+        rows[i].style.display = !q || text.indexOf(q) !== -1 ? '' : 'none';
+      }
+    }
+  </script>
+</body>
+</html>

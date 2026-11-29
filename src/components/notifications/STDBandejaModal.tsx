@@ -15,15 +15,18 @@ import {
   Inbox,
   History,
   Globe,
-  Check
+  Check,
+  Eye
 } from 'lucide-react';
 import { TramiteSTDNotificacion, RolUsuario } from '../../types';
-import { dbService, matchesRol } from '../../services/db';
+import { dbService } from '../../services/db';
+import { isRealPdfUrl, downloadRealPdf, openRealPdfInNewTab, getPdfDisplayName } from '../../utils/pdfViewer';
 
 interface STDBandejaModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUserRole: RolUsuario;
+  currentUserId?: string;
 }
 
 type MainTab = 'RECIBIDOS' | 'ENVIADOS' | 'TODOS';
@@ -31,7 +34,8 @@ type MainTab = 'RECIBIDOS' | 'ENVIADOS' | 'TODOS';
 export const STDBandejaModal: React.FC<STDBandejaModalProps> = ({
   isOpen,
   onClose,
-  currentUserRole
+  currentUserRole,
+  currentUserId
 }) => {
   const [mainTab, setMainTab] = useState<MainTab>('RECIBIDOS');
   const [searchTerm, setSearchTerm] = useState('');
@@ -63,20 +67,16 @@ export const STDBandejaModal: React.FC<STDBandejaModalProps> = ({
   // RECIBIDOS: destino === currentUserRole && origen !== currentUserRole
   // ENVIADOS: origen === currentUserRole
   // TODOS: todos los registros institucionales
-  const notificacionesRecibidas = notificaciones.filter(
-    n => matchesRol(n.destinoRol || n.destino_rol, currentUserRole) && !matchesRol(n.origenRol || n.origen_rol, currentUserRole)
-  );
-
-  const notificacionesEnviadas = notificaciones.filter(
-    n => matchesRol(n.origenRol || n.origen_rol, currentUserRole)
-  );
+  const notificacionesRecibidas = dbService.getNotificacionesRecibidas(currentUserRole, currentUserId);
+  const notificacionesEnviadas = dbService.getNotificacionesEnviadas(currentUserRole, currentUserId);
+  const notificacionesVisibles = dbService.getNotificacionesVisiblesUsuario(currentUserRole, currentUserId);
 
   const baseList =
     mainTab === 'RECIBIDOS'
       ? notificacionesRecibidas
       : mainTab === 'ENVIADOS'
       ? notificacionesEnviadas
-      : notificaciones;
+      : notificacionesVisibles;
 
   const filtered = baseList.filter(n => {
     const matchSearch =
@@ -398,26 +398,49 @@ export const STDBandejaModal: React.FC<STDBandejaModalProps> = ({
                     Documentos Oficiales Adjuntos
                   </h5>
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between p-3 bg-blue-50/50 border border-blue-200 rounded-lg">
-                      <div className="flex items-center gap-2.5">
-                        <FileCheck className="w-5 h-5 text-undc-primary" />
-                        <div>
-                          <p className="text-xs font-bold text-slate-800">
-                            Expediente_{selectedNotif.codigo_std}_Visado_Digital.pdf
-                          </p>
-                          <p className="text-[10px] text-slate-500">
-                            Firma digital y código de verificación QR UNDC — 1.8 MB
-                          </p>
+                    {isRealPdfUrl(selectedNotif.documento_url) ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-blue-50/50 border border-blue-200 rounded-lg">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <FileCheck className="w-5 h-5 text-undc-primary shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-800 truncate">
+                              {selectedNotif.documento_nombre ||
+                                getPdfDisplayName(selectedNotif.documento_url, `Documento_${selectedNotif.codigo_std}.pdf`)}
+                            </p>
+                            <p className="text-[10px] text-slate-500">
+                              Documento PDF institucional almacenado en el servidor UNDC
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void openRealPdfInNewTab(selectedNotif.documento_url)}
+                            className="px-2.5 py-1 text-xs bg-white border border-undc-primary text-undc-primary rounded font-medium hover:bg-slate-100 flex items-center gap-1 transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Ver PDF
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void downloadRealPdf(
+                                selectedNotif.documento_url,
+                                selectedNotif.documento_nombre || `Documento_${selectedNotif.codigo_std}.pdf`
+                              )
+                            }
+                            className="px-2.5 py-1 text-xs bg-undc-primary text-white rounded font-medium hover:bg-undc-primaryDark flex items-center gap-1 transition-colors"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Descargar PDF
+                          </button>
                         </div>
                       </div>
-                      <button
-                        onClick={() => alert(`Descargando documento oficial para el trámite ${selectedNotif.codigo_std}`)}
-                        className="px-2.5 py-1 text-xs bg-undc-primary text-white rounded font-medium hover:bg-undc-primaryDark flex items-center gap-1 transition-colors"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        Descargar
-                      </button>
-                    </div>
+                    ) : (
+                      <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-500">
+                        Trámite registrado sin archivo PDF adjunto (Proveído STD: {selectedNotif.codigo_std}).
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

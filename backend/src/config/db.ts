@@ -191,7 +191,20 @@ export async function ensureDatabaseInitialized(): Promise<boolean> {
       if (sqlPath) {
         const sqlContent = fs.readFileSync(sqlPath, 'utf-8');
         await client.query(sqlContent);
-        console.log(`[PostgreSQL] Esquema relacional (10 tablas) verificado/aplicado en "${dbName}".`);
+        console.log(`[PostgreSQL] Esquema relacional base verificado/aplicado en "${dbName}".`);
+
+        const migrationsDir = path.join(path.dirname(sqlPath), 'migrations');
+        if (fs.existsSync(migrationsDir)) {
+          const migFiles = fs
+            .readdirSync(migrationsDir)
+            .filter(f => f.endsWith('.sql'))
+            .sort();
+          for (const mf of migFiles) {
+            const mfSql = fs.readFileSync(path.join(migrationsDir, mf), 'utf-8');
+            await client.query(mfSql);
+            console.log(`[PostgreSQL] Migración incremental "${mf}" aplicada en "${dbName}".`);
+          }
+        }
       } else {
         console.warn('[PostgreSQL] No se encontró init.sql en las rutas esperadas.');
       }

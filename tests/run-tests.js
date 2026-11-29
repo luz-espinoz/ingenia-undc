@@ -957,11 +957,18 @@ suite('14. Máquina de Estados, Candados de Flujo y Permisos Estrictos por Rol (
   // Loader ligero en memoria para ejecutar directamente el motor real de src/services/db.ts
   const rootDir = path.resolve(__dirname, '..');
   const store = {};
+  const sessionStore = {};
   global.localStorage = {
     getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
     setItem: (k, v) => { store[k] = String(v); },
     removeItem: (k) => { delete store[k]; },
     clear: () => { Object.keys(store).forEach(k => delete store[k]); }
+  };
+  global.sessionStorage = {
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(sessionStore, k) ? sessionStore[k] : null),
+    setItem: (k, v) => { sessionStore[k] = String(v); },
+    removeItem: (k) => { delete sessionStore[k]; },
+    clear: () => { Object.keys(sessionStore).forEach(k => delete sessionStore[k]); }
   };
   global.window = global.window || {
     addEventListener: () => {},
@@ -1103,19 +1110,28 @@ suite('14. Máquina de Estados, Candados de Flujo y Permisos Estrictos por Rol (
     }).permitido === false,
     'Tesista bloqueado en Etapa 2 (Subir Proyecto) sin Resolución Decanal de Asesor'
   );
+  const art42Res = validarPermisoYPrecondicion('E2_PROPONER_TERNA_COMITE', 'Comité de Investigación', {
+    ...baseExp,
+    etapa_actual: 2,
+    vbo_asesor_proyecto: { emitido: true },
+    fut_jurado_url: '/api/files/fut-test.pdf',
+    solicitud_jurado_fut_data: {
+      codigo_fut: 'FUT-TEST-01',
+      fecha_ingreso: '2026-03-01',
+      petitorio: 'Designación de jurado',
+      archivo_pdf_url: '/api/files/fut-test.pdf',
+      derivado_a_ui: true
+    },
+    similitud_validada_ui: true
+  }, {
+    actaData: {
+      presidente: { nombre: 'Dr. Carlos Mendoza', codigo_renacyt: 'P001' },
+      secretario: { nombre: 'Dra. Ana Torres' },
+      vocal: { nombre: 'Mg. Luis Vega' }
+    }
+  });
   assert(
-    validarPermisoYPrecondicion('E2_PROPONER_TERNA_COMITE', 'Comité de Ética / Investigación', {
-      ...baseExp,
-      etapa_actual: 2,
-      vbo_asesor_proyecto: { emitido: true },
-      similitud_validada_ui: true
-    }, {
-      actaData: {
-        presidente: { nombre: 'Dr. Carlos Mendoza', codigo_renacyt: 'P001' },
-        secretario: { nombre: 'Dra. Ana Torres' },
-        vocal: { nombre: 'Mg. Luis Vega' }
-      }
-    }).permitido === false,
+    art42Res.permitido === false && String(art42Res.motivo || '').includes('Art. 42'),
     'Art. 42 RCU 068-2026: Bloquea Comité si incluye al Asesor del expediente dentro de la terna'
   );
   assert(
@@ -1222,31 +1238,1463 @@ suite('14. Máquina de Estados, Candados de Flujo y Permisos Estrictos por Rol (
 
   // Paridad con backend compilado (dist/server.js)
   const serverCompiledPath = path.resolve(rootDir, 'backend', 'dist', 'server.js');
-  if (fs.existsSync(serverCompiledPath)) {
-    const serverMod = require(serverCompiledPath);
+  const serverMod = fs.existsSync(serverCompiledPath) ? require(serverCompiledPath) : null;
+  if (serverMod) {
     assert(
       typeof serverMod.validarPermisoYPrecondicion === 'function' &&
         serverMod.validarPermisoYPrecondicion('E1_EMITIR_RD_ASESOR', 'Tesista', baseExp).permitido === false,
       'Backend compilado (backend/dist/server.js) exporta y aplica validarPermisoYPrecondicion contra bypass'
     );
   }
+
+  // ============================================================================
+  // SUITE 15: Bloque P0 (RD Asesor Completo, FUT Etapa 2, Sin Datos Fantasma, Visores)
+  // ============================================================================
+  suite('15. Bloque P0 — RD Asesor (Derivación/Recepción), FUT Etapa 2, Eliminación Datos Fantasma y Visores PDF');
+
+  // 15.1 Bloqueo de RD Asesor si Informe Técnico es NO_PROCEDENTE
+  const expNoProc = {
+    ...baseExp,
+    subactividad_etapa1: 'INFORME_TECNICO_EMITIDO',
+    informe_tecnico_data: {
+      numero_informe: 'INF-NO-001',
+      fecha: '2026-04-01',
+      pronunciamiento: 'NO_PROCEDENTE'
+    }
+  };
+  assert(
+    validarPermisoYPrecondicion('E1_EMITIR_RD_ASESOR', 'Decanato', expNoProc).permitido === false &&
+      (!serverMod || serverMod.validarPermisoYPrecondicion('E1_EMITIR_RD_ASESOR', 'Decanato', expNoProc).permitido === false),
+    'P0 Proceso 1: Bloquea emisión de RD Asesor cuando Informe Técnico es NO_PROCEDENTE (FE + BE)'
+  );
+
+  // 15.2 Cadena obligatoria Decanato Emite (PDF) -> Deriva UI -> UI Recepciona -> UI Notifica Etapa 2
+  const expRdFirmadaSinDerivar = {
+    ...baseExp,
+    subactividad_etapa1: 'RESOLUCION_EMITIDA',
+    resolucion_asesor_nro: 'RD-N°-0999-2026-UNDC/FIA',
+    resolucion_asesor_data: {
+      numero_resolucion: 'RD-N°-0999-2026-UNDC/FIA',
+      fecha_emision: '2026-04-02',
+      archivo_pdf_url: '/api/files/RD-0999.pdf'
+    }
+  };
+  assert(
+    validarPermisoYPrecondicion('E1_DERIVAR_RD_UI', 'Decanato', expRdFirmadaSinDerivar).permitido === true &&
+      validarPermisoYPrecondicion('E1_RECEPCIONAR_RD_UI', 'Unidad de Investigación', expRdFirmadaSinDerivar).permitido === false &&
+      validarPermisoYPrecondicion('E1_NOTIFICAR_PASE_ETAPA2', 'Unidad de Investigación', expRdFirmadaSinDerivar).permitido === false,
+    'P0 Proceso 1: UI no puede recepcionar ni notificar a Tesista/Asesor antes de que Decanato derive la RD'
+  );
+
+  const expRdDerivada = {
+    ...expRdFirmadaSinDerivar,
+    subactividad_etapa1: 'RD_ASESOR_DERIVADA_UI',
+    resolucion_asesor_data: {
+      ...expRdFirmadaSinDerivar.resolucion_asesor_data,
+      derivado_a_ui_por: 'Dr. Fernando Morales',
+      fecha_derivacion_ui: '2026-04-02T10:00:00Z'
+    }
+  };
+  assert(
+    validarPermisoYPrecondicion('E1_RECEPCIONAR_RD_UI', 'Unidad de Investigación', expRdDerivada).permitido === true &&
+      validarPermisoYPrecondicion('E1_NOTIFICAR_PASE_ETAPA2', 'Unidad de Investigación', expRdDerivada).permitido === false &&
+      (!serverMod || serverMod.validarPermisoYPrecondicion('E1_NOTIFICAR_PASE_ETAPA2', 'Unidad de Investigación', expRdDerivada).permitido === false),
+    'P0 Proceso 1: UI habilitada para recepcionar RD derivada, pero bloqueada para pasar a Etapa 2 antes de recepcionar'
+  );
+
+  const expRdRecepcionada = {
+    ...expRdDerivada,
+    subactividad_etapa1: 'RD_ASESOR_RECEPCIONADA_UI',
+    resolucion_asesor_data: {
+      ...expRdDerivada.resolucion_asesor_data,
+      recepcionada_ui: true,
+      fecha_recepcion_ui: '2026-04-02T11:00:00Z'
+    }
+  };
+  assert(
+    validarPermisoYPrecondicion('E1_NOTIFICAR_PASE_ETAPA2', 'Unidad de Investigación', expRdRecepcionada).permitido === true &&
+      (!serverMod || serverMod.validarPermisoYPrecondicion('E1_NOTIFICAR_PASE_ETAPA2', 'Unidad de Investigación', expRdRecepcionada).permitido === true),
+    'P0 Proceso 1: Tras recepción UI, habilita notificación al Tesista/Asesor y pase a Etapa 2 (FE + BE)'
+  );
+
+  // 15.3 Candados estrictos Etapa 2 FUT vía Mesa de Partes (STD)
+  const expE2SoloVbo = {
+    ...baseExp,
+    etapa_actual: 2,
+    proyecto_url: '/api/files/anteproyecto.pdf',
+    vbo_asesor_proyecto: { emitido: true },
+    similitud_validada_ui: true
+  };
+  assert(
+    validarPermisoYPrecondicion('E2_SOLICITAR_JURADO_STD', 'Tesista', expE2SoloVbo).permitido === true &&
+      validarPermisoYPrecondicion('E2_DERIVAR_COMITE', 'Unidad de Investigación', expE2SoloVbo).permitido === false &&
+      validarPermisoYPrecondicion('E2_PROPONER_TERNA_COMITE', 'Comité de Investigación', expE2SoloVbo).permitido === false,
+    'P0 Proceso 4: Con solo V°B° (sin FUT en Mesa de Partes), Comité y UI quedan bloqueados'
+  );
+
+  const expE2FutIngresadoMP = {
+    ...expE2SoloVbo,
+    subactividad_etapa2: 'FUT_INGRESADO_STD',
+    fut_jurado_url: '/api/files/fut-e2.pdf',
+    solicitud_jurado_fut_data: {
+      codigo_fut: 'FUT-2026-001',
+      fecha_ingreso: '2026-04-03',
+      petitorio: 'Designación de jurado',
+      archivo_pdf_url: '/api/files/fut-e2.pdf',
+      derivado_a_ui: false
+    }
+  };
+  assert(
+    validarPermisoYPrecondicion('E2_RECEPCIONAR_DERIVAR_FUT_MP', 'Mesa de Partes (STD)', expE2FutIngresadoMP).permitido === true &&
+      validarPermisoYPrecondicion('E2_PROPONER_TERNA_COMITE', 'Comité de Investigación', expE2FutIngresadoMP).permitido === false &&
+      (!serverMod || serverMod.validarPermisoYPrecondicion('E2_PROPONER_TERNA_COMITE', 'Comité de Investigación', expE2FutIngresadoMP).permitido === false),
+    'P0 Proceso 4: FUT en Mesa de Partes habilita a STD para derivar y bloquea al Comité hasta la derivación'
+  );
+
+  const expE2FutDerivado = {
+    ...expE2FutIngresadoMP,
+    subactividad_etapa2: 'FUT_DERIVADO_UI',
+    solicitud_jurado_fut_data: {
+      ...expE2FutIngresadoMP.solicitud_jurado_fut_data,
+      derivado_a_ui: true
+    }
+  };
+  assert(
+    validarPermisoYPrecondicion('E2_DERIVAR_COMITE', 'Unidad de Investigación', expE2FutDerivado).permitido === true &&
+      validarPermisoYPrecondicion('E2_PROPONER_TERNA_COMITE', 'Comité de Investigación', expE2FutDerivado).permitido === true,
+    'P0 Proceso 4: FUT derivado por Mesa de Partes habilita derivación al Comité y propuesta de terna'
+  );
+
+  // 15.4 crearNuevoExpediente sin jurados fantasma ni RD de jurados inventada + IDs reales
+  const nuevoExp = dbService.crearNuevoExpediente({
+    tesista_id: 'u-tesista-test-p0',
+    tesista_nombre: 'Tesista Prueba P0',
+    tesista_dni: '70001122',
+    tesista_codigo: '202099999',
+    facultad: 'Facultad de Ingeniería',
+    escuela_profesional: 'Ingeniería de Sistemas',
+    titulo: 'Modelo P0 de Arquitectura Reactiva para Auditoría UNDC',
+    linea_investigacion: 'Sistemas de Información',
+    asesor_id: 'u-asesor-test-p0',
+    asesor_nombre: 'Dr. Asesor Real P0',
+    nivel_academico: 'PREGRADO',
+    modalidad_titulacion: 'Tesis de Pregrado'
+  });
+  assert(
+    nuevoExp.tesista_id === 'u-tesista-test-p0' &&
+      nuevoExp.asesor_id === 'u-asesor-test-p0' &&
+      !nuevoExp.resolucion_jurado_nro &&
+      !dbService.getJuradoByExpedienteId(nuevoExp.id),
+    'P0 Eliminación Datos Fantasma: Nuevo expediente en Etapa 1 tiene 0 jurados asignados y preserva IDs reales'
+  );
+
+  // 15.5 Notificaciones dirigidas por destinatario_usuario_id
+  dbService.agregarNotificacion({
+    expediente_id: nuevoExp.id,
+    codigo_std: nuevoExp.codigo_std,
+    origen_rol: 'Unidad de Investigación',
+    origen_nombre: 'Directora UI',
+    destino_rol: 'Tesista',
+    destinatario_usuario_id: 'u-tesista-test-p0',
+    tipo_documento: 'RESOLUCION',
+    canal: 'Ambos',
+    asunto: 'RD Exclusiva Tesista A',
+    mensaje: 'Solo para Tesista A',
+    leido: false,
+    prioridad: 'ALTA'
+  });
+  const notifsA = dbService.getNotificacionesRecibidas('Tesista', 'u-tesista-test-p0');
+  const notifsB = dbService.getNotificacionesRecibidas('Tesista', 'u-tesista-otro');
+  assert(
+    notifsA.some(n => n.asunto === 'RD Exclusiva Tesista A') &&
+      !notifsB.some(n => n.asunto === 'RD Exclusiva Tesista A'),
+    'P0 Notificaciones: destinatario_usuario_id aísla notificaciones privadas entre tesistas'
+  );
+
+  // 15.6 Validador isRealPdfUrl rechaza URLs ficticias heredadas (/docs/, /uploads/, vacías)
+  const pdfViewerMod = loadTsModule('utils/pdfViewer.ts');
+  assert(
+    pdfViewerMod.isRealPdfUrl('/api/files/RD-001.pdf') === true &&
+      pdfViewerMod.isRealPdfUrl('data:application/pdf;base64,JVBERi0=') === true &&
+      pdfViewerMod.isRealPdfUrl('https://repositorio.undc.edu.pe/tesis.pdf') === true &&
+      pdfViewerMod.isRealPdfUrl('/docs/resoluciones/fake.pdf') === false &&
+      pdfViewerMod.isRealPdfUrl('/uploads/no_subido.pdf') === false &&
+      pdfViewerMod.isRealPdfUrl('') === false &&
+      pdfViewerMod.isRealPdfUrl(undefined) === false,
+    'P0 Visores PDF: isRealPdfUrl acepta solo URLs reales de servidor/binario y rechaza rutas ficticias'
+  );
+
+  // ============================================================================
+  // SUITE 16: Bloque P1 (Catálogo Vivo Jurados, Aislamiento Docente y Checklist E1)
+  // ============================================================================
+  suite('16. Bloque P1 — Catálogo Vivo de Docentes, Aislamiento de Jurado/Asesor y Checklist Etapa 1 (documentos_expediente)');
+
+  // 16.1 Catálogo unificado con usuario_id canónico y docentes disponibles / no disponibles
+  const catalogoVivo = dbService.getCatalogoDocentes();
+  const docDisponible = catalogoVivo.find(d => d.id === 'doc-002');
+  const docNoDisponible = catalogoVivo.find(d => d.id === 'doc-007');
+  assert(
+    catalogoVivo.length >= 9 &&
+      docDisponible?.usuario_id === 'user-jurado-pres' &&
+      docDisponible?.disponible === true &&
+      docNoDisponible?.disponible === false &&
+      Boolean(docNoDisponible?.motivo_indisponibilidad),
+    'P1 Proceso 2: Catálogo docente unifica usuario_id canónico e identifica docentes DISPONIBLES y NO DISPONIBLES'
+  );
+
+  // 16.2 Bloqueo de docente NO DISPONIBLE, duplicados y Auxiliar como Presidente en terna
+  const expListoTerna = {
+    ...expE2FutDerivado,
+    asesor_id: 'user-asesor-1',
+    asesor_nombre: 'Dr. Víctor Raúl Sánchez Paredes'
+  };
+  const resNoDisp = validarPermisoYPrecondicion(
+    'E2_PROPONER_TERNA_COMITE',
+    'Comité de Investigación',
+    expListoTerna,
+    {
+      catalogoDocentes: catalogoVivo,
+      actaData: {
+        numero_acta: 'ACTA-P1-01',
+        fecha_sesion: '2026-04-10',
+        expediente_id: expListoTerna.id,
+        presidente: { id: 'doc-002', nombre: 'Dr. Roberto Carlos Flores Díaz', categoria: 'Principal', renacyt: true },
+        secretario: { id: 'doc-007', nombre: 'Mg. Luis Alberto Quispe Lévano', categoria: 'Auxiliar', renacyt: false },
+        vocal: { id: 'doc-004', nombre: 'Dr. Jorge Luis Carrión Prado', categoria: 'Principal', renacyt: true },
+        accesitario: { id: 'doc-005', nombre: 'Mg. Carmen Rosa Quispe Flores', categoria: 'Auxiliar', renacyt: false },
+        acuerdo: 'Test',
+        firma_presidente_comite: 'CI'
+      }
+    }
+  );
+  assert(
+    resNoDisp.permitido === false && String(resNoDisp.motivo || '').includes('NO DISPONIBLE'),
+    'P1 Proceso 2: Rechaza asignar en la terna a un docente marcado como NO DISPONIBLE en el catálogo'
+  );
+
+  const resDuplicado = validarPermisoYPrecondicion(
+    'E2_PROPONER_TERNA_COMITE',
+    'Comité de Investigación',
+    expListoTerna,
+    {
+      catalogoDocentes: catalogoVivo,
+      actaData: {
+        numero_acta: 'ACTA-P1-02',
+        fecha_sesion: '2026-04-10',
+        expediente_id: expListoTerna.id,
+        presidente: { id: 'doc-002', nombre: 'Dr. Roberto Carlos Flores Díaz', categoria: 'Principal', renacyt: true },
+        secretario: { id: 'doc-002', nombre: 'Dr. Roberto Carlos Flores Díaz', categoria: 'Principal', renacyt: true },
+        vocal: { id: 'doc-004', nombre: 'Dr. Jorge Luis Carrión Prado', categoria: 'Principal', renacyt: true },
+        accesitario: { id: 'doc-005', nombre: 'Mg. Carmen Rosa Quispe Flores', categoria: 'Auxiliar', renacyt: false },
+        acuerdo: 'Test',
+        firma_presidente_comite: 'CI'
+      }
+    }
+  );
+  const resAuxPresidente = validarPermisoYPrecondicion(
+    'E2_PROPONER_TERNA_COMITE',
+    'Comité de Investigación',
+    expListoTerna,
+    {
+      catalogoDocentes: catalogoVivo,
+      actaData: {
+        numero_acta: 'ACTA-P1-03',
+        fecha_sesion: '2026-04-10',
+        expediente_id: expListoTerna.id,
+        presidente: { id: 'doc-005', nombre: 'Mg. Carmen Rosa Quispe Flores', categoria: 'Auxiliar', renacyt: false },
+        secretario: { id: 'doc-003', nombre: 'Mg. Ana Belén Solano Vera', categoria: 'Asociado', renacyt: true },
+        vocal: { id: 'doc-004', nombre: 'Dr. Jorge Luis Carrión Prado', categoria: 'Principal', renacyt: true },
+        accesitario: { id: 'doc-008', nombre: 'Dr. Manuel Antonio Zegarra Cuya', categoria: 'Principal', renacyt: true },
+        acuerdo: 'Test',
+        firma_presidente_comite: 'CI'
+      }
+    }
+  );
+  assert(
+    resDuplicado.permitido === false && resAuxPresidente.permitido === false,
+    'P1 Proceso 2: Rechaza docentes duplicados entre cargos y categoría Auxiliar como Presidente de Jurado'
+  );
+
+  // 16.3 Flujo completo Terna -> RD Jurados (con Accesitario) -> Pase Etapa 3 (plazos 5d y 15d + aislamiento cargo)
+  const expJurP1 = dbService.crearNuevoExpediente({
+    tesista_id: 'user-tesista-1',
+    tesista_nombre: 'Bach. Carlos Alberto Mendoza Vega',
+    tesista_dni: '74125896',
+    tesista_codigo: '202010452',
+    facultad: 'Facultad de Ingeniería',
+    escuela_profesional: 'Ingeniería de Sistemas e Informática',
+    titulo: 'Arquitectura Reactiva P1 para Trazabilidad de Jurados y Requisitos UNDC',
+    linea_investigacion: 'Ingeniería de Software',
+    asesor_id: 'user-asesor-1',
+    asesor_nombre: 'Dr. Víctor Raúl Sánchez Paredes',
+    nivel_academico: 'PREGRADO',
+    modalidad_titulacion: 'Tesis de Pregrado'
+  });
+  dbService.updateExpediente({
+    ...expJurP1,
+    etapa_actual: 2,
+    proyecto_url: '/api/files/anteproyecto_p1.pdf',
+    vbo_asesor_proyecto: { emitido: true },
+    fut_jurado_url: '/api/files/fut_p1.pdf',
+    solicitud_jurado_fut_data: {
+      codigo_fut: 'FUT-P1-001',
+      fecha_ingreso: '2026-04-10',
+      petitorio: 'Designación de jurado',
+      archivo_pdf_url: '/api/files/fut_p1.pdf',
+      derivado_a_ui: true
+    },
+    similitud_validada_ui: true
+  });
+
+  const comiteUser = users.find(u => u.rol === 'Comité de Investigación');
+  const decanatoUser = users.find(u => u.rol === 'Decanato');
+  const unidadUser = users.find(u => u.rol === 'Unidad de Investigación');
+  const juradoPresUser = users.find(u => u.id === 'user-jurado-pres');
+  const juradoSecUser = users.find(u => u.id === 'user-jurado-sec');
+  const asesorUnoUser = users.find(u => u.id === 'user-asesor-1');
+
+  dbService.setCurrentUser(comiteUser);
+  dbService.proponerTernaComite(expJurP1.id, {
+    numero_acta: 'ACTA-CI-P1-900',
+    fecha_sesion: '2026-04-10',
+    expediente_id: expJurP1.id,
+    presidente: { id: 'doc-002', nombre: 'Dr. Roberto Carlos Flores Díaz', categoria: 'Principal', renacyt: true },
+    secretario: { id: 'doc-003', nombre: 'Mg. Ana Belén Solano Vera', categoria: 'Asociado', renacyt: true },
+    vocal: { id: 'doc-004', nombre: 'Dr. Jorge Luis Carrión Prado', categoria: 'Principal', renacyt: true },
+    accesitario: { id: 'doc-005', nombre: 'Mg. Carmen Rosa Quispe Flores', categoria: 'Auxiliar', renacyt: false },
+    acuerdo: 'Terna aprobada',
+    firma_presidente_comite: comiteUser.nombre
+  });
+
+  dbService.setCurrentUser(decanatoUser);
+  dbService.emitirResolucionJuradosDecanato(expJurP1.id, {
+    numero_resolucion: 'RD-N°-0901-2026-UNDC/FIA',
+    tipo: 'OFICIALIZACION_JURADO',
+    fecha_emision: '10/04/2026',
+    visto: 'Acta Comité',
+    considerando: ['Ley 30220'],
+    se_resuelve: ['Oficializar jurado'],
+    firma_decano: 'Decano FIA',
+    firma_secretario_academico: 'Sec. Académico',
+    qr_autenticacion: 'QR-P1-901',
+    archivo_pdf_url: '/api/files/RD-0901.pdf'
+  });
+
+  dbService.setCurrentUser(unidadUser);
+  dbService.recepcionarResolucionJuradoYPasarEtapa3(expJurP1.id);
+
+  const jurAsignadoP1 = dbService.getJuradoByExpedienteId(expJurP1.id);
+  assert(
+    jurAsignadoP1?.presidente_id === 'user-jurado-pres' &&
+      jurAsignadoP1?.secretario_id === 'user-jurado-sec' &&
+      jurAsignadoP1?.vocal_id === 'user-jurado-voc' &&
+      jurAsignadoP1?.accesitario_1_id === 'user-jurado-acc1' &&
+      Boolean(jurAsignadoP1?.fecha_limite_inhibicion_5_dias) &&
+      Boolean(jurAsignadoP1?.fecha_limite_15_dias),
+    'P1 Proceso 2: Terna + RD Jurados + Recepción UI registran usuario_id canónico, Accesitario 1 y plazos de 5 y 15 días hábiles'
+  );
+
+  // 16.4 Aislamiento estricto por identidad en Portal Docente y Dictamen Individual
+  const expActualizadoP1 = dbService.getExpedienteById(expJurP1.id);
+  assert(
+    dbService.esAsesorDelExpediente(asesorUnoUser, expActualizadoP1) === true &&
+      dbService.esAsesorDelExpediente(juradoPresUser, expActualizadoP1) === false &&
+      dbService.obtenerCargoJuradoUsuario(juradoPresUser, expActualizadoP1) === 'Presidente' &&
+      dbService.obtenerCargoJuradoUsuario(juradoSecUser, expActualizadoP1) === 'Secretario' &&
+      dbService.obtenerCargoJuradoUsuario(asesorUnoUser, expActualizadoP1) === null,
+    'P1 Aislamiento Docente: Resuelve cargo exacto (Presidente/Secretario/Asesor) sin mostrar expedientes ajenos'
+  );
+
+  dbService.setCurrentUser(juradoSecUser);
+  let impersonationBlocked = false;
+  try {
+    dbService.emitirDictamenIndividualJurado(expJurP1.id, 'Presidente', 'APROBADO', [], {
+      coherencia_titulo_problema: true,
+      metodologia_adecuada: true,
+      viabilidad_recursos: true,
+      referencias_actualizadas: true
+    });
+  } catch (_err) {
+    impersonationBlocked = true;
+  }
+  dbService.emitirDictamenIndividualJurado(expJurP1.id, 'Secretario', 'APROBADO', [], {
+    coherencia_titulo_problema: true,
+    metodologia_adecuada: true,
+    viabilidad_recursos: true,
+    referencias_actualizadas: true
+  });
+  assert(
+    impersonationBlocked === true &&
+      dbService.getJuradoByExpedienteId(expJurP1.id)?.dictamen_secretario === 'APROBADO' &&
+      dbService.getJuradoByExpedienteId(expJurP1.id)?.dictamen_presidente === 'PENDIENTE',
+    'P1 Aislamiento Jurado: Secretario está bloqueado para votar como Presidente y solo registra su propio cargo'
+  );
+
+  // 16.5 Checklist Etapa 1 (4 PDFs + Puente Mesa de Partes Virtual STD -> UI) + NO_PROCEDENTE devuelve a OBSERVADO
+  const expReqP1 = dbService.crearNuevoExpediente({
+    tesista_id: 'user-tesista-1',
+    tesista_nombre: 'Bach. Carlos Alberto Mendoza Vega',
+    tesista_dni: '74125896',
+    tesista_codigo: '202010452',
+    facultad: 'Facultad de Ingeniería',
+    escuela_profesional: 'Ingeniería de Sistemas e Informática',
+    titulo: 'Sistema P1 de Verificación Documental Etapa 1 con Formato F1',
+    linea_investigacion: 'Sistemas de Información',
+    asesor_id: 'user-asesor-1',
+    asesor_nombre: 'Dr. Víctor Raúl Sánchez Paredes',
+    nivel_academico: 'PREGRADO',
+    modalidad_titulacion: 'Tesis de Pregrado'
+  });
+  const docsInitE1 = dbService.ensureChecklistEtapa1(expReqP1.id);
+  assert(
+    expReqP1.codigo_std === '' &&
+      expReqP1.codigo_tramite_std_externo === null &&
+      expReqP1.estado_std_etapa1 === 'PENDIENTE_MESA_PARTES' &&
+      docsInitE1.length === 3 &&
+      docsInitE1.every(d => d.estado_verificacion === 'PENDIENTE_CARGA'),
+    'P1 Etapa 1 Reglas 1 y 3: Nuevo proyecto nace sin código STD inventado y con 3 requisitos oficiales en PENDIENTE_CARGA (0/3)'
+  );
+
+  const stdUser = users.find(u => u.rol === 'Mesa de Partes (STD)');
+  dbService.setCurrentUser(stdUser);
+  let derivarSinDocsBloqueado = false;
+  try {
+    dbService.derivarExpedienteSTD(expReqP1.id, 'Mesa de Partes (STD)', 'Unidad de Investigación', 'Intento sin PDFs ni STD');
+  } catch (_err) {
+    derivarSinDocsBloqueado = true;
+  }
+  assert(
+    derivarSinDocsBloqueado === true &&
+      (!serverMod ||
+        serverMod.validarPermisoYPrecondicion('E1_DERIVAR_STD', 'Mesa de Partes (STD)', dbService.getExpedienteById(expReqP1.id), {
+          documentos: dbService.getDocumentosPorExpediente(expReqP1.id)
+        }).permitido === false),
+    'P1 Proceso 3: Bloquea derivación de Mesa de Partes si faltan el N° STD real y los 3 PDFs en documentos_expediente (FE + BE)'
+  );
+
+  const tiposOblig = ['FUT_DESIGNACION_ASESOR', 'FORMATO_01_FIRMADO', 'BACHILLER_O_HISTORIAL'];
+  dbService.setCurrentUser(tesistaUser);
+  for (const t of tiposOblig) {
+    dbService.registrarDocumentoRequisitoEtapa1({
+      expedienteId: expReqP1.id,
+      tipoDocumento: t,
+      nombreArchivo: `${t}.pdf`,
+      archivoUrl: `/api/files/${t}.pdf`,
+      hashSha256: 'abc123def456'
+    });
+  }
+  dbService.vincularTramiteStdEtapa1Local(expReqP1.id, 'EXP-MPV-2026-00991');
+
+  // Mesa de Partes deriva formalmente a la Unidad de Investigación
+  dbService.setCurrentUser(stdUser);
+  dbService.derivarExpedienteSTD(expReqP1.id, 'Mesa de Partes (STD)', 'Unidad de Investigación', 'Cargo STD verificado');
+  assert(
+    dbService.getExpedienteById(expReqP1.id)?.estado_std_etapa1 === 'DERIVADO_A_UI' &&
+      dbService.getExpedienteById(expReqP1.id)?.subactividad_etapa1 === 'DERIVADO_UNIDAD',
+    'P1 Proceso 3: Con N° STD real y 3 PDFs cargados, Mesa de Partes deriva exitosamente a la Unidad de Investigación'
+  );
+
+  // Unidad de Investigación observa FORMATO_01_FIRMADO -> queda bloqueado hasta subsanar
+  dbService.setCurrentUser(unidadUser);
+  const docF1 = dbService.getDocumentosPorExpediente(expReqP1.id).find(d => d.tipo_documento === 'FORMATO_01_FIRMADO');
+  dbService.verificarDocumentoRequisitoEtapa1(docF1.id, 'OBSERVADO', 'Falta firma del coasesor en Formato 01');
+  assert(
+    dbService.getExpedienteById(expReqP1.id)?.estado_expediente === 'OBSERVADO' &&
+      dbService.getEstadoChecklistEtapa1(expReqP1.id).completoYVerificado === false,
+    'P1 Proceso 3: Observar Formato 01 firmado cambia expediente a OBSERVADO y bloquea aprobación UI'
+  );
+
+  // Tesista reemplaza Formato 01 firmado y Unidad de Investigación verifica los 3 documentos
+  dbService.setCurrentUser(tesistaUser);
+  dbService.registrarDocumentoRequisitoEtapa1({
+    expedienteId: expReqP1.id,
+    tipoDocumento: 'FORMATO_01_FIRMADO',
+    nombreArchivo: 'FORMATO_01_FIRMADO_Subsanado.pdf',
+    archivoUrl: '/api/files/FORMATO_01_FIRMADO_Subsanado.pdf',
+    hashSha256: 'ff0011223344'
+  });
+  dbService.setCurrentUser(unidadUser);
+  for (const d of dbService.getDocumentosPorExpediente(expReqP1.id)) {
+    dbService.verificarDocumentoRequisitoEtapa1(d.id, 'VERIFICADO');
+  }
+
+  // Informe Técnico NO_PROCEDENTE devuelve a OBSERVADO_UI en vez de pasar a PENDIENTE_RD_ASESOR
+  dbService.setCurrentUser(unidadUser);
+  dbService.emitirInformeTecnico(expReqP1.id, {
+    numero_informe: 'INF-NO-PROC-P1',
+    fecha_emision: '10/04/2026',
+    expediente_id: expReqP1.id,
+    pronunciamiento: 'NO_PROCEDENTE',
+    analisis_viabilidad: 'Línea no corresponde al asesor propuesto',
+    verificacion_renacyt: true,
+    linea_pertinencia: false,
+    resolucion_propuesta: 'Observado',
+    firma_directora: unidadUser.nombre
+  });
+  assert(
+    dbService.getExpedienteById(expReqP1.id)?.estado_expediente === 'OBSERVADO' &&
+      dbService.getExpedienteById(expReqP1.id)?.subactividad_etapa1 === 'OBSERVADO_UI',
+    'P1 Proceso 3: Informe Técnico NO_PROCEDENTE devuelve el expediente a OBSERVADO_UI (no avanza a Decanato)'
+  );
+
+  // 16.6 Solicitud de usuario vincula usuario_creado_id al aprobar y soporta OBSERVADO
+  const solTest = dbService.crearSolicitudUsuario({
+    tesista_nombre: 'Bach. Prueba Solicitud P1',
+    tesista_email: 'prueba.p1@undc.edu.pe',
+    tesista_dni: '79887766',
+    tesista_codigo: '202199887',
+    facultad: 'Facultad de Ingeniería',
+    escuela_profesional: 'Ingeniería de Sistemas e Informática',
+    observaciones: 'Solicitud P1'
+  });
+  dbService.setCurrentUser(unidadUser);
+  const obsSol = dbService.observarSolicitudUsuario(solTest.id, 'Adjuntar constancia legible');
+  const aprobSol = dbService.aprobarSolicitudUsuario(solTest.id);
+  const savedSol = dbService.getSolicitudesUsuario().find(s => s.id === solTest.id);
+  assert(
+    obsSol?.estado === 'OBSERVADO' &&
+      Boolean(aprobSol?.user?.id) &&
+      savedSol?.usuario_creado_id === aprobSol?.user?.id,
+    'P1 Proceso 3: Solicitud de cuenta GEDIPI soporta estado OBSERVADO y persiste usuario_creado_id al aprobarse'
+  );
+
+  // ============================================================================
+  // SUITE 17: Bloque P2 (Aislamiento Individual Buzón/Notificaciones, Proxy /api y Limpieza /docs/*)
+  // ============================================================================
+  suite('17. Bloque P2 — Aislamiento Individual de Notificaciones/Webmail, Proxy /api y Limpieza /docs/*');
+
+  // 17.1 Aislamiento individual en recibidas, enviadas y visibles (Tesista 1 vs Tesista 2 y Jurados)
+  const recTesista1 = dbService.getNotificacionesRecibidas('Tesista', 'user-tesista-1');
+  const recTesista2 = dbService.getNotificacionesRecibidas('Tesista', 'user-tesista-2');
+  const envTesista1 = dbService.getNotificacionesEnviadas('Tesista', 'user-tesista-1');
+  const envTesista2 = dbService.getNotificacionesEnviadas('Tesista', 'user-tesista-2');
+  const recJurPres = dbService.getNotificacionesRecibidas('Jurado Evaluador', 'user-jurado-pres');
+  const recJurNoAsig = dbService.getNotificacionesRecibidas('Jurado Evaluador', 'user-jurado-voc2');
+
+  assert(
+    recTesista1.some(n => n.id === 'std-notif-002b') &&
+      !recTesista1.some(n => n.id === 'std-notif-005d') &&
+      recTesista2.some(n => n.id === 'std-notif-005d') &&
+      !recTesista2.some(n => n.id === 'std-notif-002b'),
+    'P2 Notificaciones: Aislamiento individual estricto de bandeja recibida entre Tesista 1 y Tesista 2'
+  );
+
+  assert(
+    envTesista1.some(n => n.id === 'std-notif-001a') &&
+      !envTesista1.some(n => n.id === 'std-notif-005e') &&
+      envTesista2.some(n => n.id === 'std-notif-005e') &&
+      !envTesista2.some(n => n.id === 'std-notif-001a'),
+    'P2 Notificaciones: Aislamiento individual estricto de bandeja enviada entre Tesista 1 y Tesista 2'
+  );
+
+  assert(
+    recJurPres.some(n => n.id === 'std-notif-003') &&
+      !recJurNoAsig.some(n => n.id === 'std-notif-003'),
+    'P2 Notificaciones: Jurado no asignado al expediente no recibe cédulas ni citaciones de otros jurados'
+  );
+
+  // 17.2 Auto-inferencia de destinatario_usuario_id y aislamiento de marcarTodasLeidas
+  dbService.setCurrentUser(unidadUser);
+  dbService.agregarNotificacion({
+    expediente_id: 'exp-undc-2026-002',
+    codigo_std: 'STD-2026-00389',
+    origen_rol: 'Unidad de Investigación',
+    origen_nombre: unidadUser.nombre,
+    destino_rol: 'Tesista',
+    tipo_documento: 'NOTIFICACION',
+    canal: 'Ambos',
+    asunto: 'Aviso exclusivo Tesista 2 P2',
+    mensaje: 'Prueba de inferencia automática de destinatario_usuario_id desde expediente_id',
+    leido: false,
+    prioridad: 'ALTA'
+  });
+
+  const unreadT2Before = dbService.getContadorNoLeidas('Tesista', 'user-tesista-2');
+  dbService.marcarTodasLeidas('Tesista', 'user-tesista-1');
+  const unreadT1After = dbService.getContadorNoLeidas('Tesista', 'user-tesista-1');
+  const unreadT2After = dbService.getContadorNoLeidas('Tesista', 'user-tesista-2');
+
+  assert(
+    unreadT1After === 0 &&
+      unreadT2Before > 0 &&
+      unreadT2After === unreadT2Before &&
+      !dbService.getNotificacionesRecibidas('Tesista', 'user-tesista-1').some(n => n.asunto === 'Aviso exclusivo Tesista 2 P2'),
+    'P2 Notificaciones: Auto-infiere destinatario_usuario_id y marcarTodasLeidas no altera correos de otros tesistas',
+    `unreadT1After=${unreadT1After} unreadT2Before=${unreadT2Before} unreadT2After=${unreadT2After}`
+  );
+
+  // 17.3 Resolución de URL de API con Proxy Vite (/api) y configuración vite.config.ts
+  const resolveApi = dbMod.resolveBackendApiUrl;
+  const defaultNodeApi = resolveApi();
+  const prevWin = globalThis.window;
+  globalThis.window = { location: { hostname: 'localhost', port: '3000' } };
+  const viteDevApi = resolveApi();
+  globalThis.window = { location: { hostname: '127.0.0.1', port: '5173' } };
+  const viteAltApi = resolveApi();
+  if (prevWin === undefined) delete globalThis.window;
+  else globalThis.window = prevWin;
+
+  const viteConfigSrc = fs.readFileSync(path.resolve(rootDir, 'vite.config.ts'), 'utf-8');
+  assert(
+    defaultNodeApi === 'http://localhost:4000/api' &&
+      viteDevApi === '/api' &&
+      viteAltApi === '/api' &&
+      viteConfigSrc.includes("'/api'") &&
+      viteConfigSrc.includes('http://localhost:4000'),
+    'P2 Proxy/CORS: Vite configura proxy /api -> localhost:4000 y dbService resuelve /api en mismo origen'
+  );
+
+  // 17.4 Retiro de PdfUploadPreview.tsx, eliminación de mocks en BuzonCorreoModal y 0 rutas /docs/*
+  const orphanPdfPreviewPath = path.resolve(rootDir, 'src', 'components', 'common', 'PdfUploadPreview.tsx');
+  const buzonSrc = fs.readFileSync(
+    path.resolve(rootDir, 'src', 'components', 'notifications', 'BuzonCorreoModal.tsx'),
+    'utf-8'
+  );
+  const samplePdfDataUrl = pdfViewerMod.buildMinimalInstitutionalPdfDataUrl('Prueba P2 UNDC');
+  const decodedPdf = Buffer.from(samplePdfDataUrl.split(',')[1], 'base64').toString('latin1');
+  const stateJsonForDocsCheck = JSON.stringify({
+    exps: dbService.getExpedientes(),
+    infs: dbService.getInformes(),
+    susts: dbService.getSustentaciones(),
+    notifs: dbService.getNotificaciones(),
+    ferias: dbService.getFeriasFinfo()
+  });
+
+  assert(
+    !fs.existsSync(orphanPdfPreviewPath) &&
+      !buzonSrc.includes('email-001') &&
+      !buzonSrc.includes('Agronomía') &&
+      buzonSrc.includes('getNotificacionesRecibidas') &&
+      !stateJsonForDocsCheck.includes('"/docs/') &&
+      decodedPdf.startsWith('%PDF-1.4') &&
+      decodedPdf.trimEnd().endsWith('%%EOF'),
+    'P2 Limpieza Integral: Retirado PdfUploadPreview.tsx, BuzonCorreoModal 100% conectado a dbService y 0 rutas /docs/*'
+  );
+}
+
+// ============================================================================
+// SUITE 18: BLOQUE GEDIPI FINAL (HTTP + PostgreSQL `ingenia_undc`)
+// ============================================================================
+async function runSuite18BackendIntegration() {
+  suite('18. Validación Integral HTTP + PostgreSQL (Anti-Duplicidad 409, Cascada, Formato N° 01 y Candado Anteproyecto 409)');
+
+  const { createRequire } = await import('module');
+  const { fileURLToPath } = await import('url');
+  const require = createRequire(import.meta.url);
+  const __filename18 = fileURLToPath(import.meta.url);
+  const fs = require('fs');
+  const path = require('path');
+  const http = require('http');
+  const __dirname18 = path.dirname(__filename18);
+  const backendRoot = path.resolve(__dirname18, '..', 'backend', 'dist');
+
+  if (!fs.existsSync(path.join(backendRoot, 'server.js'))) {
+    assert(false, 'Backend compilado (backend/dist/server.js) disponible para Suite 18', 'Ejecute npm --prefix backend run build');
+    return;
+  }
+
+  const { pool, ensureDatabaseInitialized, getDbStatus } = require(path.join(backendRoot, 'config', 'db.js'));
+  const { seedInitialData } = require(path.join(backendRoot, 'seed.js'));
+  const { app, signAuthToken } = require(path.join(backendRoot, 'server.js'));
+
+  await ensureDatabaseInitialized();
+  if (!getDbStatus()) {
+    assert(false, 'Conexión activa a PostgreSQL ingenia_undc para Suite 18', 'Requiere PostgreSQL accesible en localhost:5432');
+    return;
+  }
+  await seedInitialData(pool);
+
+  const server = http.createServer(app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const baseUrl = `http://127.0.0.1:${port}/api`;
+
+  let createdExpId = null;
+  let createdSolUsuarioId = null;
+  let createdUsuarioNuevoId = null;
+  let createdSolStd = null;
+  const extraLeakIds = [];
+  const createdFiles = [];
+
+  try {
+    // Login Tesista 1
+    const loginRes = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'carlos.mendoza@undc.edu.pe', password: '123456' })
+    });
+    const loginData = await loginRes.json();
+    const token = loginData.token;
+    assert(loginRes.status === 200 && Boolean(token), 'Suite 18.0a Login JWT Tesista exitoso en PostgreSQL');
+
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    };
+
+    // Catálogos reales
+    const catRes = await fetch(`${baseUrl}/catalogos`);
+    const catData = await catRes.json();
+    assert(
+      catRes.status === 200 &&
+        Array.isArray(catData.areas_investigacion) &&
+        catData.areas_investigacion.length >= 4 &&
+        Array.isArray(catData.sublineas_investigacion) &&
+        catData.sublineas_investigacion.length >= 20,
+      'Suite 18.0b GET /api/catalogos retorna taxonomía jerárquica completa desde PostgreSQL'
+    );
+
+    // 18.1 Bloqueo HTTP 409 contra tesis histórica (cambiando stopwords académicas)
+    const dupHistTitulo =
+      'Implementación de aplicación web inteligente para detección temprana de plagas foliares en cultivos de uva con redes neuronales convolucionales';
+    const valHistRes = await fetch(`${baseUrl}/expedientes/validar-duplicidad`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        titulo: dupHistTitulo,
+        objetivo_general: 'Detectar plagas foliares en cultivos de uva utilizando redes neuronales convolucionales'
+      })
+    });
+    const valHistData = await valHistRes.json();
+    const createDupHistRes = await fetch(`${baseUrl}/expedientes`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        titulo: dupHistTitulo,
+        resumen: 'Resumen de prueba contra tesis histórica.',
+        objetivo_general: 'Detectar plagas foliares en cultivos de uva mediante visión artificial.',
+        objetivos_especificos: '1. Capturar imágenes. 2. Entrenar modelo CNN.',
+        duracion_meses: 12,
+        escuela_id: 'ep-sistemas',
+        area_id: 'ar-2',
+        linea_id: 'lin-1',
+        sublinea_id: 'sub-11',
+        tipo_diseno_id: 'td-tecnologica',
+        tipo_investigacion_id: 'ti-aplicada'
+      })
+    });
+    if (createDupHistRes.status === 201) {
+      const leakData = await createDupHistRes.json().catch(() => ({}));
+      if (leakData.id) createdFiles.push(leakData.formato_f1_filename || '');
+      if (leakData.id) await pool.query('DELETE FROM expedientes_titulacion WHERE id = $1', [leakData.id]).catch(() => {});
+    }
+    assert(
+      valHistData.bloqueado === true && valHistData.porcentaje_maximo >= 50 && createDupHistRes.status === 409,
+      'Suite 18.1 Bloqueo HTTP 409 en POST /api/expedientes ante título duplicado (>=50%) contra repositorio histórico',
+      `valSim=${valHistData.porcentaje_maximo} status=${createDupHistRes.status}`
+    );
+
+    // 18.2 Validación estricta de cascada Área -> Línea -> Sublínea
+    const uniqueSuffix = `ZirconioCañete${Date.now()}`;
+    const badCascadeRes = await fetch(`${baseUrl}/expedientes`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        titulo: `Sistema cuántico de telemetría hidrogeológica ${uniqueSuffix} en acuíferos costeros`,
+        resumen: 'Investigación hidrológica inédita para prueba de cascada.',
+        objetivo_general: `Modelar sensores piezoeléctricos ${uniqueSuffix} en reservorios costeros.`,
+        objetivos_especificos: '1. Calibrar sensores. 2. Validar series temporales.',
+        duracion_meses: 12,
+        escuela_id: 'ep-sistemas',
+        area_id: 'ar-1', // NO corresponde a lin-1 (ar-2)
+        linea_id: 'lin-1',
+        sublinea_id: 'sub-11',
+        tipo_diseno_id: 'td-tecnologica',
+        tipo_investigacion_id: 'ti-aplicada'
+      })
+    });
+    assert(
+      badCascadeRes.status === 400,
+      'Suite 18.2 Validación estricta de cascada Área -> Línea -> Sublínea rechaza inconsistencia con HTTP 400',
+      `status=${badCascadeRes.status}`
+    );
+
+    // 18.3 Registro exitoso <PREFIJO>-<AÑO>-<CORRELATIVO> + generación real PDF Formato N° 01 + 7 fases
+    const novelTitulo = `Arquitectura IoT hidroquímica ${uniqueSuffix} para monitoreo en tiempo real de reservorios agrícolas altoandinos`;
+    const createOkRes = await fetch(`${baseUrl}/expedientes`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        titulo: novelTitulo,
+        resumen: 'Investigación tecnológica inédita orientada a telemetría hidroquímica distribuida.',
+        objetivo_general: `Diseñar arquitectura IoT ${uniqueSuffix} para medición continua de pH y conductividad en reservorios altoandinos.`,
+        objetivos_especificos: '1. Diseñar nodo LoRaWAN. 2. Validar transmisión telemétrica.',
+        duracion_meses: 10,
+        escuela_id: 'ep-sistemas',
+        nivel_academico: 'PREGRADO',
+        modalidad: 'Trabajo de Investigación (Bachiller)',
+        submodalidad: 'BACHILLER',
+        tipo_proyecto: 'Trabajo de Investigación (Bachiller)',
+        tipo_proyecto_id: 'tp-bachiller',
+        area_id: 'ar-2',
+        linea_id: 'lin-3',
+        sublinea_id: 'sub-31',
+        tipo_diseno_id: 'td-tecnologica',
+        tipo_investigacion_id: 'ti-tecnologica',
+        tipo_financiamiento_id: 'tf-auto'
+      })
+    });
+    const createOkData = await createOkRes.json();
+    createdExpId = createOkData.id;
+    if (createOkData.formato_f1_filename) {
+      createdFiles.push(createOkData.formato_f1_filename);
+    }
+    if (createOkData.fut_designacion_filename) {
+      createdFiles.push(createOkData.fut_designacion_filename);
+    }
+
+    let pdfHeaderValid = false;
+    let pdfHasModalidad = false;
+    if (createOkData.formato_f1_url) {
+      const f1FileName = decodeURIComponent(createOkData.formato_f1_url.split('/api/files/')[1] || '');
+      const pdfRes = await fetch(`${baseUrl}/files/${encodeURIComponent(f1FileName)}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+      const pdfTxt = pdfBuf.toString('latin1');
+      pdfHeaderValid = pdfRes.status === 200 && pdfTxt.startsWith('%PDF-1.4') && pdfTxt.includes(createOkData.codigo);
+      pdfHasModalidad = pdfTxt.includes('PREGRADO') && pdfTxt.includes('BACHILLER');
+    }
+
+    let futAsesorValid = false;
+    if (createOkData.fut_designacion_url) {
+      const futFileName = decodeURIComponent(createOkData.fut_designacion_url.split('/api/files/')[1] || '');
+      const futRes = await fetch(`${baseUrl}/files/${encodeURIComponent(futFileName)}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const futBuf = Buffer.from(await futRes.arrayBuffer());
+      const futTxt = futBuf.toString('latin1');
+      futAsesorValid =
+        futRes.status === 200 &&
+        futFileName.includes(`FUT_Designacion_Asesor_${createOkData.codigo}`) &&
+        !futFileName.includes('FUT_Jurado') &&
+        futTxt.startsWith('%PDF-1.4') &&
+        futTxt.includes('SOLICITO DESIGNACI') &&
+        futTxt.includes('ASESOR Y COASESOR DE PROYECTO') &&
+        futTxt.includes('Carlos Alberto Mendoza Vega');
+    }
+
+    const docsDbInit = await pool.query(
+      'SELECT tipo_documento, archivo_url, estado_verificacion FROM documentos_expediente WHERE expediente_id = $1 ORDER BY tipo_documento ASC',
+      [createdExpId]
+    );
+    const expected3Codes = ['BACHILLER_O_HISTORIAL', 'FORMATO_01_FIRMADO', 'FUT_DESIGNACION_ASESOR'];
+    const docsDbCodes = docsDbInit.rows.map(r => r.tipo_documento);
+    const all3PendienteCarga =
+      docsDbCodes.length === 3 &&
+      JSON.stringify(docsDbCodes) === JSON.stringify(expected3Codes) &&
+      docsDbInit.rows.every(r => r.estado_verificacion === 'PENDIENTE_CARGA' && !r.archivo_url);
+
+    const listRes = await fetch(`${baseUrl}/expedientes?solo_mios=true`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const listData = await listRes.json();
+    const rowInList = (listData.proyectos || []).find(p => p.id === createdExpId);
+
+    const detRes = await fetch(`${baseUrl}/expedientes/${encodeURIComponent(createdExpId)}`);
+    const detData = await detRes.json();
+
+    assert(
+      createOkRes.status === 201 &&
+        /^IS-\d{4}-\d{4}$/.test(createOkData.codigo || '') &&
+        createOkData.codigo_std === '' &&
+        createOkData.codigo_tramite_std_externo === null &&
+        createOkData.estado_std_etapa1 === 'PENDIENTE_MESA_PARTES' &&
+        pdfHeaderValid &&
+        pdfHasModalidad &&
+        futAsesorValid &&
+        all3PendienteCarga &&
+        rowInList?.nivel_academico === 'PREGRADO' &&
+        rowInList?.modalidad === 'Trabajo de Investigación (Bachiller)' &&
+        detRes.status === 200 &&
+        detData.proyecto?.nivel_academico === 'PREGRADO' &&
+        detData.proyecto?.modalidad === 'Trabajo de Investigación (Bachiller)' &&
+        Array.isArray(detData.fases) &&
+        detData.fases.length === 7 &&
+        detData.fases[0].codigo_fase === 'VERIFICAR_REQUISITOS' &&
+        detData.fases[0].estado_fase === 'EN_PROCESO',
+      'Suite 18.3 Registro exitoso sin STD falso (NULL/PENDIENTE_MESA_PARTES), genera FUT_Designacion_Asesor + Formato 01 y 3 filas PENDIENTE_CARGA',
+      `status=${createOkRes.status} codigo=${createOkData.codigo} std=${createOkData.codigo_tramite_std_externo} futOk=${futAsesorValid} docs3=${all3PendienteCarga}`
+    );
+
+    // 18.3b Flujo Estricto Etapa 1 con Mesa de Partes Virtual Interna:
+    // Tesista (3 PDFs -> STD-2026-XXXXX + Cargo) -> MP observa -> Tesista subsana (mismo STD) -> MP deriva a UI -> UI aprueba Fase 1
+    const mpToken = signAuthToken({
+      id: 'user-std-1',
+      email: 'mesadepartes@undc.edu.pe',
+      rol: 'Mesa de Partes (STD)'
+    });
+    const mpHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${mpToken}` };
+
+    const uiToken = signAuthToken({
+      id: 'user-unidad-1',
+      email: 'unidad.investigacion@undc.edu.pe',
+      rol: 'Unidad de Investigación'
+    });
+    const uiHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${uiToken}` };
+
+    const samplePdfB64 = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'latin1').toString('base64');
+
+    // Intento prematuro de ingresar trámite sin los 3 PDFs -> 400
+    const prematureMpRes = await fetch(`${baseUrl}/mesa-partes/ingresar`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        expediente_id: createdExpId,
+        tipo_tramite: 'FUT_DESIGNACION_ASESOR',
+        dni_remitente: '71234567',
+        asunto: 'SOLICITO DESIGNACIÓN DE ASESOR Y COASESOR DE PROYECTO DE INVESTIGACIÓN - Carlos Alberto Mendoza Vega',
+        archivos: []
+      })
+    });
+
+    // Tesista ingresa trámite completo con los 3 PDFs en Módulo Interno de Mesa de Partes Virtual
+    const mpIngresoRes = await fetch(`${baseUrl}/mesa-partes/ingresar`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        expediente_id: createdExpId,
+        tipo_tramite: 'FUT_DESIGNACION_ASESOR',
+        dni_remitente: '71234567',
+        asunto: 'SOLICITO DESIGNACIÓN DE ASESOR Y COASESOR DE PROYECTO DE INVESTIGACIÓN - Carlos Alberto Mendoza Vega',
+        archivos: ['FUT_DESIGNACION_ASESOR', 'FORMATO_01_FIRMADO', 'BACHILLER_O_HISTORIAL'].map(reqCode => ({
+          tipo_documento: reqCode,
+          nombre_archivo: `${reqCode}_${uniqueSuffix}.pdf`,
+          contentBase64: samplePdfB64
+        }))
+      })
+    });
+    const mpIngresoJson = await mpIngresoRes.json();
+    const tramiteE1Id = mpIngresoJson.tramite?.id;
+    const codigoStdE1 = mpIngresoJson.codigo_std || '';
+    if (mpIngresoJson.cargo_filename) createdFiles.push(mpIngresoJson.cargo_filename);
+    for (const a of mpIngresoJson.tramite?.archivos_json || []) {
+      const fn = decodeURIComponent(String(a.archivo_url || '').split('/api/files/')[1] || '');
+      if (fn) createdFiles.push(fn);
+    }
+
+    // Verificar Cargo PDF emitido
+    let cargoPdfOk = false;
+    if (mpIngresoJson.cargo_pdf_url) {
+      const cargoFile = decodeURIComponent(mpIngresoJson.cargo_pdf_url.split('/api/files/')[1] || '');
+      const cRes = await fetch(`${baseUrl}/files/${encodeURIComponent(cargoFile)}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const cTxt = Buffer.from(await cRes.arrayBuffer()).toString('latin1');
+      cargoPdfOk = cRes.status === 200 && cTxt.startsWith('%PDF-1.4') && cTxt.includes(codigoStdE1);
+    }
+
+    // Unidad de Investigación intenta aprobar Fase 1 ANTES de que Mesa de Partes derive -> rechazado con 409
+    const uiBeforeMpRes = await fetch(`${baseUrl}/expedientes/${encodeURIComponent(createdExpId)}/fases/VERIFICAR_REQUISITOS/aprobar`, {
+      method: 'POST',
+      headers: uiHeaders,
+      body: JSON.stringify({})
+    });
+
+    // Mesa de Partes observa el trámite -> estado OBSERVADO y turno regresa a Tesista
+    const mpObsRes = await fetch(`${baseUrl}/mesa-partes/${encodeURIComponent(tramiteE1Id)}/observar`, {
+      method: 'POST',
+      headers: mpHeaders,
+      body: JSON.stringify({ motivo_observacion: 'Falta firma del coasesor en el Formato N° 01.' })
+    });
+    const mpObsJson = await mpObsRes.json();
+
+    // Tesista subsana el trámite -> mantiene exactamente el MISMO codigo_std
+    const tesistaSubsRes = await fetch(`${baseUrl}/mesa-partes/${encodeURIComponent(tramiteE1Id)}/subsanar`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        archivos: [
+          {
+            tipo_documento: 'FORMATO_01_FIRMADO',
+            nombre_archivo: `FORMATO_01_FIRMADO_Subsanado_${uniqueSuffix}.pdf`,
+            contentBase64: samplePdfB64
+          }
+        ]
+      })
+    });
+    const tesistaSubsJson = await tesistaSubsRes.json();
+    for (const a of tesistaSubsJson.archivos_json || []) {
+      const fn = decodeURIComponent(String(a.archivo_url || '').split('/api/files/')[1] || '');
+      if (fn && !createdFiles.includes(fn)) createdFiles.push(fn);
+    }
+
+    // Mesa de Partes deriva formalmente a la Unidad de Investigación
+    const mpDerivarRes = await fetch(`${baseUrl}/mesa-partes/${encodeURIComponent(tramiteE1Id)}/derivar-ui`, {
+      method: 'POST',
+      headers: mpHeaders,
+      body: JSON.stringify({ proveido: 'Subsanación conforme. Se deriva expediente STD a la Unidad de Investigación.' })
+    });
+    const mpDerivarJson = await mpDerivarRes.json();
+
+    // Unidad de Investigación aprueba Fase 1 (verifica automáticamente los 3 PDFs derivados)
+    const uiApproveOkRes = await fetch(`${baseUrl}/expedientes/${encodeURIComponent(createdExpId)}/fases/VERIFICAR_REQUISITOS/aprobar`, {
+      method: 'POST',
+      headers: uiHeaders,
+      body: JSON.stringify({})
+    });
+    const uiApproveOkJson = await uiApproveOkRes.json();
+
+    assert(
+      prematureMpRes.status === 400 &&
+        mpIngresoRes.status === 201 &&
+        /^STD-\d{4}-\d{5}$/.test(codigoStdE1) &&
+        cargoPdfOk &&
+        mpIngresoJson.turno_rol === 'Mesa de Partes (STD)' &&
+        uiBeforeMpRes.status === 409 &&
+        mpObsRes.status === 200 &&
+        mpObsJson.estado_std === 'OBSERVADO' &&
+        mpObsJson.turno_rol === 'Tesista' &&
+        tesistaSubsRes.status === 200 &&
+        tesistaSubsJson.codigo_std === codigoStdE1 &&
+        tesistaSubsJson.estado_std === 'SUBSANADO' &&
+        mpDerivarRes.status === 200 &&
+        mpDerivarJson.estado_std === 'DERIVADO_A_UI' &&
+        mpDerivarJson.turno_rol === 'Unidad de Investigación' &&
+        uiApproveOkRes.status === 200 &&
+        uiApproveOkJson.siguiente_fase === 'PRESENTACION_ANTEPROYECTO',
+      'Suite 18.3b Flujo Etapa 1 + Mesa de Partes Virtual Interna: STD generado + Cargo PDF + Observar/Subsanar (mismo STD) + Derivar UI + Aprobar Fase 1',
+      `premMp=${prematureMpRes.status} ing=${mpIngresoRes.status} std=${codigoStdE1} cargo=${cargoPdfOk} obs=${mpObsRes.status} sub=${tesistaSubsRes.status} der=${mpDerivarRes.status} uiOk=${uiApproveOkRes.status}`
+    );
+
+    // 18.4 Bloqueo HTTP 409 contra el expediente ACTIVO recién registrado
+    const activeDupRes = await fetch(`${baseUrl}/expedientes`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        titulo: `Propuesta de sistema IoT hidroquímica ${uniqueSuffix} mediante monitoreo en tiempo real en reservorios agrícolas altoandinos`,
+        resumen: 'Parafraseo con cambio de palabras de enlace.',
+        objetivo_general: `Implementar arquitectura IoT ${uniqueSuffix} para medición continua de pH y conductividad en reservorios altoandinos.`,
+        objetivos_especificos: '1. Diseñar nodo LoRaWAN. 2. Validar transmisión telemétrica.',
+        duracion_meses: 12,
+        escuela_id: 'ep-sistemas',
+        area_id: 'ar-2',
+        linea_id: 'lin-3',
+        sublinea_id: 'sub-31',
+        tipo_diseno_id: 'td-tecnologica',
+        tipo_investigacion_id: 'ti-tecnologica'
+      })
+    });
+    const activeDupData = await activeDupRes.json();
+    if (activeDupData.id) extraLeakIds.push(activeDupData.id);
+    assert(
+      activeDupRes.status === 409 &&
+        activeDupData.bloqueado === true &&
+        activeDupData.duplicidad?.coincidencias?.some(c => c.origen === 'EXPEDIENTE_ACTIVO' && c.similitud >= 50),
+      'Suite 18.4 Bloqueo HTTP 409 en POST /api/expedientes contra expediente activo recién registrado',
+      `status=${activeDupRes.status} sim=${activeDupData.duplicidad?.porcentaje_maximo}`
+    );
+
+    // 18.5 Candado físico HTTP 409 en POST /api/files/upload tras enviar anteproyecto
+    const validPdfB64 = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'latin1').toString('base64');
+    const upInitRes = await fetch(`${baseUrl}/files/upload`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        filename: `Anteproyecto_Inicial_${uniqueSuffix}.pdf`,
+        contentBase64: validPdfB64,
+        expedienteId: createdExpId,
+        tipoDocumento: 'ANTEPROYECTO',
+        categoria: 'ANTEPROYECTO',
+        mimeType: 'application/pdf'
+      })
+    });
+    const upInitData = await upInitRes.json();
+    if (upInitData.filename) createdFiles.push(upInitData.filename);
+
+    await pool.query(
+      `INSERT INTO documentos_expediente (id, expediente_id, tipo_documento, nombre_archivo, archivo_url, obligatorio, estado_verificacion, datos_adicionales)
+       VALUES ($1, $2, 'ANTEPROYECTO', $3, $4, TRUE, 'PRESENTADO', $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        `doc-${createdExpId}-ANTEPROYECTO`,
+        createdExpId,
+        upInitData.filename || 'anteproyecto.pdf',
+        upInitData.url || '/api/files/test.pdf',
+        JSON.stringify({ id: `doc-${createdExpId}-ANTEPROYECTO` })
+      ]
+    );
+
+    const enviarRes = await fetch(`${baseUrl}/expedientes/${encodeURIComponent(createdExpId)}/anteproyecto/enviar`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({})
+    });
+    const enviarData = await enviarRes.json();
+
+    const blockedUploadRes = await fetch(`${baseUrl}/files/upload`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        filename: `Anteproyecto_Modificado_${uniqueSuffix}.pdf`,
+        contentBase64: validPdfB64,
+        expedienteId: createdExpId,
+        tipoDocumento: 'ANTEPROYECTO',
+        categoria: 'ANTEPROYECTO',
+        mimeType: 'application/pdf'
+      })
+    });
+    const blockedUploadData = await blockedUploadRes.json();
+
+    assert(
+      upInitRes.status === 200 &&
+        enviarRes.status === 200 &&
+        enviarData.archivo_bloqueado === true &&
+        blockedUploadRes.status === 409 &&
+        blockedUploadData.locked === true,
+      'Suite 18.5 Candado físico HTTP 409 en POST /api/files/upload bloquea modificación tras enviar anteproyecto',
+      `up=${upInitRes.status} env=${enviarRes.status} blocked=${blockedUploadRes.status}`
+    );
+
+    // 18.6 Cadena Oficial de Elección de Jurado (Tesista FUT -> Mesa de Partes -> UI -> Comité de Investigación -> Decanato)
+    const comiteToken = signAuthToken({
+      id: 'user-comite-1',
+      email: 'comite@undc.edu.pe',
+      rol: 'Comité de Investigación'
+    });
+    const comiteHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${comiteToken}` };
+
+    const decanoToken = signAuthToken({
+      id: 'user-decano-1',
+      email: 'decanato@undc.edu.pe',
+      rol: 'Decanato'
+    });
+    const decanoHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${decanoToken}` };
+
+    // A. Tesista presenta FUT_DESIGNACION_JURADO en Mesa de Partes Virtual Interna
+    const futJurIngRes = await fetch(`${baseUrl}/mesa-partes/ingresar`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        expediente_id: createdExpId,
+        tipo_tramite: 'FUT_DESIGNACION_JURADO',
+        dni_remitente: '71234567',
+        asunto: `SOLICITO DESIGNACIÓN DE JURADO EVALUADOR DE PROYECTO DE TESIS (${createOkData.codigo}) - Carlos Alberto Mendoza Vega`,
+        archivos: [
+          {
+            tipo_documento: 'FUT_DESIGNACION_JURADO',
+            nombre_archivo: `FUT_Jurado_${uniqueSuffix}.pdf`,
+            contentBase64: validPdfB64
+          }
+        ]
+      })
+    });
+    const futJurIngJson = await futJurIngRes.json();
+    const futJurTramiteId = futJurIngJson.tramite?.id;
+    if (futJurIngJson.cargo_filename) createdFiles.push(futJurIngJson.cargo_filename);
+    for (const a of futJurIngJson.tramite?.archivos_json || []) {
+      const fn = decodeURIComponent(String(a.archivo_url || '').split('/api/files/')[1] || '');
+      if (fn) createdFiles.push(fn);
+    }
+
+    // B. Candados prematuros: Decanato no puede emitir RD ni Comité elegir terna todavía (HTTP 409)
+    const decBeforeAllRes = await fetch(`${baseUrl}/expedientes/${encodeURIComponent(createdExpId)}/jurado/emitir-rd`, {
+      method: 'POST',
+      headers: decanoHeaders,
+      body: JSON.stringify({})
+    });
+    const comBeforeUiRes = await fetch(`${baseUrl}/expedientes/${encodeURIComponent(createdExpId)}/jurado/elegir-comite`, {
+      method: 'POST',
+      headers: comiteHeaders,
+      body: JSON.stringify({ presidente_id: 'doc-002', secretario_id: 'doc-003', vocal_id: 'doc-004' })
+    });
+
+    // C. Mesa de Partes deriva FUT de Jurado a UI -> UI eleva al Comité de Investigación
+    const mpDerJurRes = await fetch(`${baseUrl}/mesa-partes/${encodeURIComponent(futJurTramiteId)}/derivar-ui`, {
+      method: 'POST',
+      headers: mpHeaders,
+      body: JSON.stringify({ proveido: 'FUT de Designación de Jurados conforme. Pase a UI.' })
+    });
+    const mpDerJurJson = await mpDerJurRes.json();
+
+    const uiElevarComRes = await fetch(`${baseUrl}/expedientes/${encodeURIComponent(createdExpId)}/jurado/elevar-comite`, {
+      method: 'POST',
+      headers: uiHeaders,
+      body: JSON.stringify({ proveido: 'Se eleva al Comité de Investigación para conformación de terna.' })
+    });
+    const uiElevarComJson = await uiElevarComRes.json();
+
+    // D. Decanato intenta emitir RD ANTES de que Comité elija terna -> rechazado con HTTP 409
+    const decBeforeComRes = await fetch(`${baseUrl}/expedientes/${encodeURIComponent(createdExpId)}/jurado/emitir-rd`, {
+      method: 'POST',
+      headers: decanoHeaders,
+      body: JSON.stringify({})
+    });
+
+    // E. Comité intenta designar al Asesor del proyecto como jurado -> rechazado con HTTP 409
+    const comAdvisorBlockRes = await fetch(`${baseUrl}/expedientes/${encodeURIComponent(createdExpId)}/jurado/elegir-comite`, {
+      method: 'POST',
+      headers: comiteHeaders,
+      body: JSON.stringify({
+        presidente_id: 'doc-001',
+        secretario_id: 'doc-003',
+        vocal_id: 'doc-004'
+      })
+    });
+
+    // F. Comité elige terna válida de 3 jurados disponibles + accesitario (consultando /api/docentes) -> EN_DECANATO_RD
+    const docCatRes = await fetch(`${baseUrl}/docentes`);
+    const docCatJson = await docCatRes.json();
+    const candidatosValidos = (docCatJson.docentes || []).filter(
+      d =>
+        d.id !== 'doc-001' &&
+        d.usuario_id !== 'user-asesor-1' &&
+        d.disponible !== false &&
+        Number(d.jurados_activos ?? 0) < Number(d.tope_jurados ?? 5)
+    );
+    const pickPres = candidatosValidos.find(d => d.categoria !== 'Auxiliar') || candidatosValidos[0] || { id: 'doc-002' };
+    const restantes = candidatosValidos.filter(d => d.id !== pickPres.id);
+    const pickSec = restantes[0] || { id: 'doc-003' };
+    const pickVoc = restantes[1] || { id: 'doc-004' };
+    const pickAcc = restantes[2] || { id: 'doc-005' };
+
+    const comOkRes = await fetch(`${baseUrl}/expedientes/${encodeURIComponent(createdExpId)}/jurado/elegir-comite`, {
+      method: 'POST',
+      headers: comiteHeaders,
+      body: JSON.stringify({
+        presidente_id: pickPres.id,
+        secretario_id: pickSec.id,
+        vocal_id: pickVoc.id,
+        accesitario_1_id: pickAcc.id,
+        acta_criterio_comite: 'Terna seleccionada por especialidad en sistemas y disponibilidad de carga (Art. 42).'
+      })
+    });
+    const comOkJson = await comOkRes.json();
+
+    // G. Decanato emite y firma oficialmente la RD de Jurados -> JURADO_DESIGNADO + PDF real
+    const decRdOkRes = await fetch(`${baseUrl}/expedientes/${encodeURIComponent(createdExpId)}/jurado/emitir-rd`, {
+      method: 'POST',
+      headers: decanoHeaders,
+      body: JSON.stringify({ firmante: 'Dr. Fernando Morales Bustamante' })
+    });
+    const decRdOkJson = await decRdOkRes.json();
+    if (decRdOkJson.filename) createdFiles.push(decRdOkJson.filename);
+
+    let rdJurPdfValid = false;
+    if (decRdOkJson.archivo_pdf_url) {
+      const rdFile = decodeURIComponent(decRdOkJson.archivo_pdf_url.split('/api/files/')[1] || '');
+      const rdRes = await fetch(`${baseUrl}/files/${encodeURIComponent(rdFile)}`, {
+        headers: { Authorization: `Bearer ${decanoToken}` }
+      });
+      const rdTxt = Buffer.from(await rdRes.arrayBuffer()).toString('latin1');
+      rdJurPdfValid = rdRes.status === 200 && rdTxt.startsWith('%PDF-1.4');
+    }
+
+    assert(
+      futJurIngRes.status === 201 &&
+        futJurIngJson.turno_rol === 'Mesa de Partes (STD)' &&
+        decBeforeAllRes.status === 409 &&
+        comBeforeUiRes.status === 409 &&
+        mpDerJurRes.status === 200 &&
+        mpDerJurJson.turno_rol === 'Unidad de Investigación' &&
+        uiElevarComRes.status === 200 &&
+        uiElevarComJson.estado_eleccion_jurado === 'EN_COMITE_INVESTIGACION' &&
+        decBeforeComRes.status === 409 &&
+        comAdvisorBlockRes.status === 409 &&
+        comOkRes.status === 200 &&
+        comOkJson.estado_eleccion_jurado === 'EN_DECANATO_RD' &&
+        comOkJson.turno_rol === 'Decanato' &&
+        decRdOkRes.status === 200 &&
+        decRdOkJson.estado_eleccion_jurado === 'JURADO_DESIGNADO' &&
+        decRdOkJson.turno_rol === 'Jurado Evaluador' &&
+        rdJurPdfValid,
+      'Suite 18.6 Cadena Oficial de Jurados: FUT MP -> UI -> Comité (bloquea asesor + Decanato 409 previo) -> Decanato RD Jurado PDF',
+      `futJur=${futJurIngRes.status} decPre=${decBeforeAllRes.status} comPre=${comBeforeUiRes.status} der=${mpDerJurRes.status} elev=${uiElevarComRes.status} decPreCom=${decBeforeComRes.status} advBlk=${comAdvisorBlockRes.status} comOk=${comOkRes.status} decOk=${decRdOkRes.status} pdf=${rdJurPdfValid}`
+    );
+
+    // 18.7 Flujo Completo de Solicitud de Usuario vía Mesa de Partes (STD) -> Unidad de Investigación -> Login por username
+    // Incluye verificación explícita de aceptación de Gmail personal (sin restricción a @undc.edu.pe)
+    const testSolDni = `79${String(Date.now()).slice(-6)}`;
+    const testSolEmail = `maria.barrientos.${Date.now()}@gmail.com`;
+
+    // A. Solicitante externo envía solicitud con PDF obligatorio (genera STD y Cargo PDF público)
+    const solCreateRes = await fetch(`${baseUrl}/auth/solicitar-cuenta`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        dni_codigo: testSolDni,
+        nombres: 'María Fernanda',
+        apellido_paterno: 'Barrientos',
+        apellido_materno: 'Flores',
+        email_institucional: testSolEmail,
+        celular: '987654321',
+        escuela_profesional: 'Ingeniería de Sistemas',
+        sustento_pdf_base64: samplePdfB64,
+        sustento_nombre: `Sustento_Barrientos_${uniqueSuffix}.pdf`
+      })
+    });
+    const solCreateJson = await solCreateRes.json();
+    createdSolUsuarioId = solCreateJson.id || null;
+    createdSolStd = solCreateJson.codigo_std || null;
+    if (solCreateJson.cargo_pdf_url) {
+      const fnCargo = decodeURIComponent(solCreateJson.cargo_pdf_url.split('/api/files/')[1] || '');
+      if (fnCargo) createdFiles.push(fnCargo);
+    }
+    if (createdSolUsuarioId) {
+      const dbSolRow = await pool.query('SELECT sustento_pdf_url FROM solicitudes_usuario_gedipi WHERE id = $1', [createdSolUsuarioId]);
+      const sustUrl = dbSolRow.rows[0]?.sustento_pdf_url || '';
+      const fnSust = decodeURIComponent(String(sustUrl).split('/api/files/')[1] || '');
+      if (fnSust) createdFiles.push(fnSust);
+    }
+
+    // Verificar descarga pública sin token del Cargo_Solicitud_Usuario_<STD>.pdf y consulta de estado pública
+    let publicCargoOk = false;
+    if (solCreateJson.cargo_pdf_url) {
+      const fnCargo = decodeURIComponent(solCreateJson.cargo_pdf_url.split('/api/files/')[1] || '');
+      const pubCargoRes = await fetch(`${baseUrl}/files/${encodeURIComponent(fnCargo)}`);
+      const pubCargoTxt = Buffer.from(await pubCargoRes.arrayBuffer()).toString('latin1');
+      publicCargoOk = pubCargoRes.status === 200 && pubCargoTxt.startsWith('%PDF-1.4') && pubCargoTxt.includes(createdSolStd);
+    }
+    const pubEstadoRes = await fetch(
+      `${baseUrl}/auth/estado-solicitud?dni=${encodeURIComponent(testSolDni)}&email=${encodeURIComponent(testSolEmail)}`
+    );
+    const pubEstadoJson = await pubEstadoRes.json();
+
+    // B. Bloqueos de seguridad antes de derivación:
+    //    - Mesa de Partes intentando aprobar-y-crear recibe HTTP 403
+    //    - Unidad de Investigación intentando aprobar-y-crear antes de derivación recibe HTTP 409
+    const mpApproveForbiddenRes = await fetch(
+      `${baseUrl}/solicitudes-usuario/${encodeURIComponent(createdSolUsuarioId)}/aprobar-y-crear`,
+      { method: 'POST', headers: mpHeaders, body: JSON.stringify({}) }
+    );
+    const uiApproveBeforeDeriveRes = await fetch(
+      `${baseUrl}/solicitudes-usuario/${encodeURIComponent(createdSolUsuarioId)}/aprobar-y-crear`,
+      { method: 'POST', headers: uiHeaders, body: JSON.stringify({}) }
+    );
+
+    // C. Mesa de Partes (STD) deriva la solicitud a Unidad de Investigación
+    const mpDerivarSolRes = await fetch(
+      `${baseUrl}/solicitudes-usuario/${encodeURIComponent(createdSolUsuarioId)}/derivar-ui`,
+      {
+        method: 'POST',
+        headers: mpHeaders,
+        body: JSON.stringify({ proveido: 'Sustento conforme, se deriva a Unidad de Investigación.' })
+      }
+    );
+    const mpDerivarSolJson = await mpDerivarSolRes.json();
+
+    // D. Unidad de Investigación aprueba y crea usuario institucional en transacción
+    const uiApproveSolRes = await fetch(
+      `${baseUrl}/solicitudes-usuario/${encodeURIComponent(createdSolUsuarioId)}/aprobar-y-crear`,
+      { method: 'POST', headers: uiHeaders, body: JSON.stringify({}) }
+    );
+    const uiApproveSolJson = await uiApproveSolRes.json();
+    createdUsuarioNuevoId = uiApproveSolJson.usuario_creado_id || null;
+    const generatedUsername = uiApproveSolJson.credenciales?.username || '';
+    const generatedTempPass = uiApproveSolJson.credenciales?.password_temporal || '';
+
+    // E. Nuevo usuario inicia sesión con su username (case-insensitive) + contraseña temporal (y rechaza clave inválida)
+    const badPassLoginRes = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: generatedUsername, password: 'ClaveIncorrecta999!' })
+    });
+    const newUserLoginRes = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: generatedUsername.toLowerCase(), password: generatedTempPass })
+    });
+    const newUserLoginJson = await newUserLoginRes.json();
+
+    assert(
+      solCreateRes.status === 201 &&
+        /^STD-\d{4}-\d{5}$/.test(String(createdSolStd || '')) &&
+        publicCargoOk &&
+        pubEstadoJson.encontrada === true &&
+        mpApproveForbiddenRes.status === 403 &&
+        uiApproveBeforeDeriveRes.status === 409 &&
+        mpDerivarSolRes.status === 200 &&
+        mpDerivarSolJson.estado_flujo === 'DERIVADO_A_UI' &&
+        uiApproveSolRes.status === 200 &&
+        generatedUsername.startsWith('MBARRIENTOSF') &&
+        badPassLoginRes.status === 401 &&
+        newUserLoginRes.status === 200 &&
+        Boolean(newUserLoginJson.token) &&
+        newUserLoginJson.user?.username === generatedUsername &&
+        newUserLoginJson.user?.debe_cambiar_password === true,
+      'Suite 18.7 Solicitud de Usuario (STD + Cargo PDF) -> Bloqueo 403/409 previo -> Mesa de Partes deriva a UI -> UI aprueba y crea usuario -> Login exitoso con username y clave temporal',
+      `sol=${solCreateRes.status} std=${createdSolStd} cargo=${publicCargoOk} mp403=${mpApproveForbiddenRes.status} ui409=${uiApproveBeforeDeriveRes.status} der=${mpDerivarSolRes.status} apr=${uiApproveSolRes.status} user=${generatedUsername} badPass=${badPassLoginRes.status} login=${newUserLoginRes.status}`
+    );
+  } finally {
+    if (createdSolUsuarioId) {
+      await pool.query('DELETE FROM bitacora_auditoria_oti WHERE registro_id = $1', [createdSolUsuarioId]).catch(() => {});
+      await pool.query('DELETE FROM solicitudes_usuario_gedipi WHERE id = $1', [createdSolUsuarioId]).catch(() => {});
+    }
+    if (createdSolStd) {
+      await pool.query('DELETE FROM tramites_std_notificaciones WHERE codigo_tramite_std = $1', [createdSolStd]).catch(() => {});
+    }
+    if (createdUsuarioNuevoId) {
+      await pool.query('DELETE FROM bitacora_auditoria_oti WHERE registro_id = $1 OR usuario_id = $1', [createdUsuarioNuevoId]).catch(() => {});
+      await pool.query('DELETE FROM usuarios WHERE id = $1', [createdUsuarioNuevoId]).catch(() => {});
+    }
+    if (createdSolStd) {
+      await pool.query(
+        `UPDATE secuencias_std_interno
+         SET ultimo_correlativo = GREATEST(0, ultimo_correlativo - 1)
+         WHERE anio = $1`,
+        [new Date().getFullYear()]
+      ).catch(() => {});
+    }
+    const cleanupTargets = [createdExpId, ...(typeof extraLeakIds !== 'undefined' ? extraLeakIds : [])].filter(Boolean);
+    for (const delId of cleanupTargets) {
+      await pool.query('DELETE FROM bitacora_auditoria_oti WHERE registro_id = $1', [delId]).catch(() => {});
+      await pool.query('DELETE FROM tramites_mesa_partes WHERE expediente_id = $1', [delId]).catch(() => {});
+      await pool.query('DELETE FROM jurados_asignados WHERE expediente_id = $1', [delId]).catch(() => {});
+      await pool.query('DELETE FROM tramites_std_notificaciones WHERE expediente_id = $1', [delId]).catch(() => {});
+      await pool.query('DELETE FROM documentos_expediente WHERE expediente_id = $1', [delId]).catch(() => {});
+      await pool.query('DELETE FROM informes_parciales WHERE expediente_id = $1', [delId]).catch(() => {});
+      await pool.query('DELETE FROM historial_fases_expediente WHERE expediente_id = $1', [delId]).catch(() => {});
+      await pool.query('DELETE FROM proyecto_fases WHERE proyecto_id = $1', [delId]).catch(() => {});
+      await pool.query('DELETE FROM proyecto_autores WHERE proyecto_id = $1', [delId]).catch(() => {});
+      await pool.query('DELETE FROM proyecto_asesores WHERE proyecto_id = $1', [delId]).catch(() => {});
+      await pool.query('DELETE FROM proyectos WHERE id = $1', [delId]).catch(() => {});
+      await pool.query('DELETE FROM expedientes_titulacion WHERE id = $1', [delId]).catch(() => {});
+    }
+    if (createdExpId) {
+      await pool.query(
+        `UPDATE secuencias_codigo_expediente
+         SET ultimo_correlativo = GREATEST(0, ultimo_correlativo - 1)
+         WHERE escuela_prefijo = 'IS' AND anio = $1`,
+        [new Date().getFullYear()]
+      ).catch(() => {});
+      await pool.query(
+        `UPDATE secuencias_std_interno
+         SET ultimo_correlativo = GREATEST(0, ultimo_correlativo - 2)
+         WHERE anio = $1`,
+        [new Date().getFullYear()]
+      ).catch(() => {});
+    }
+    const uploadsDir = path.resolve(__dirname18, '..', 'backend', 'uploads');
+    for (const f of createdFiles) {
+      const fp = path.join(uploadsDir, path.basename(f));
+      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    }
+    await new Promise(resolve => server.close(resolve));
+    await pool.end().catch(() => {});
+  }
 }
 
 // ============================================================================
 // RESUMEN CONSOLIDADO FINAL
 // ============================================================================
-console.log('\n============================================================');
-console.log(`${ANSI.bold}RESULTADOS DE LA SUITE DE PRUEBAS AUTOMATIZADAS (GEDIPI - UNDC):${ANSI.reset}`);
-console.log(`  Total de pruebas ejecutadas: ${ANSI.bold}${totalTests}${ANSI.reset}`);
-console.log(`  Pruebas superadas (PASS):    ${ANSI.green}${ANSI.bold}${passedTests}${ANSI.reset}`);
-console.log(`  Pruebas fallidas (FAIL):     ${failedTests > 0 ? ANSI.red : ANSI.green}${ANSI.bold}${failedTests}${ANSI.reset}`);
+(async () => {
+  await runSuite18BackendIntegration().catch(err => {
+    assert(false, 'Ejecución Suite 18 Backend + PostgreSQL', err?.message || String(err));
+  });
 
-if (failedTests === 0) {
-  console.log(`\n${ANSI.green}${ANSI.bold}✓ TODAS LAS PRUEBAS COMPLETADAS SATISFACTORIAMENTE (100% ÉXITO).${ANSI.reset}`);
-  console.log(`${ANSI.cyan}La plataforma cumple estrictamente todas las reglas regulatorias y de negocio.${ANSI.reset}\n`);
-  process.exit(0);
-} else {
-  console.error(`\n${ANSI.red}${ANSI.bold}✗ ALGUNAS PRUEBAS FALLARON. REVISE LOS DETALLES ARRIBA.${ANSI.reset}\n`);
-  process.exit(1);
-}
+  console.log('\n============================================================');
+  console.log(`${ANSI.bold}RESULTADOS DE LA SUITE DE PRUEBAS AUTOMATIZADAS (GEDIPI - UNDC):${ANSI.reset}`);
+  console.log(`  Total de pruebas ejecutadas: ${ANSI.bold}${totalTests}${ANSI.reset}`);
+  console.log(`  Pruebas superadas (PASS):    ${ANSI.green}${ANSI.bold}${passedTests}${ANSI.reset}`);
+  console.log(`  Pruebas fallidas (FAIL):     ${failedTests > 0 ? ANSI.red : ANSI.green}${ANSI.bold}${failedTests}${ANSI.reset}`);
+
+  if (failedTests === 0) {
+    console.log(`\n${ANSI.green}${ANSI.bold}✓ TODAS LAS PRUEBAS COMPLETADAS SATISFACTORIAMENTE (100% ÉXITO).${ANSI.reset}`);
+    console.log(`${ANSI.cyan}La plataforma cumple estrictamente todas las reglas regulatorias y de negocio.${ANSI.reset}\n`);
+    process.exit(0);
+  } else {
+    console.error(`\n${ANSI.red}${ANSI.bold}✗ ALGUNAS PRUEBAS FALLARON. REVISE LOS DETALLES ARRIBA.${ANSI.reset}\n`);
+    process.exit(1);
+  }
+})();
 

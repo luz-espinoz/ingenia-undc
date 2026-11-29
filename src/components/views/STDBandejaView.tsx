@@ -27,8 +27,9 @@ import {
   Globe
 } from 'lucide-react';
 import { TramiteSTDNotificacion, RolUsuario, Usuario } from '../../types';
-import { dbService, matchesRol } from '../../services/db';
+import { dbService } from '../../services/db';
 import { DocumentViewerModal, TipoDocumentoOficial } from '../common/DocumentViewerModal';
+import { isRealPdfUrl, downloadRealPdf, getPdfDisplayName } from '../../utils/pdfViewer';
 
 interface STDBandejaViewProps {
   currentUser: Usuario;
@@ -59,6 +60,8 @@ export const STDBandejaView: React.FC<STDBandejaViewProps> = ({
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerTipo, setViewerTipo] = useState<TipoDocumentoOficial>('INFORME_TECNICO');
   const [viewerData, setViewerData] = useState<any>(null);
+  const [viewerPdfUrl, setViewerPdfUrl] = useState<string | null>(null);
+  const [viewerPdfNombre, setViewerPdfNombre] = useState<string | undefined>(undefined);
 
   // Modal para Hoja de Ruta STD
   const [hojaRutaNotif, setHojaRutaNotif] = useState<TramiteSTDNotificacion | null>(null);
@@ -68,36 +71,33 @@ export const STDBandejaView: React.FC<STDBandejaViewProps> = ({
 
   useEffect(() => {
     const update = () => {
-      const all = dbService.getNotificaciones();
-      setNotificaciones(all);
-      if (!selectedNotif && all.length > 0) {
-        setSelectedNotif(all[0]);
-      }
+      const visibles = dbService.getNotificacionesVisiblesUsuario(currentUser.rol, currentUser.id);
+      setNotificaciones(visibles);
+      setSelectedNotif(prev => {
+        if (prev && visibles.some(n => n.id === prev.id)) return prev;
+        return visibles[0] || null;
+      });
     };
     update();
     const unsub = dbService.subscribe(update);
     return () => unsub();
-  }, []);
+  }, [currentUser.id, currentUser.rol]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  const recibidas = notificaciones.filter(
-    n => matchesRol(n.destinoRol || n.destino_rol, currentUser.rol) && !matchesRol(n.origenRol || n.origen_rol, currentUser.rol)
-  );
-
-  const enviadas = notificaciones.filter(
-    n => matchesRol(n.origenRol || n.origen_rol, currentUser.rol)
-  );
+  const recibidas = dbService.getNotificacionesRecibidas(currentUser.rol, currentUser.id);
+  const enviadas = dbService.getNotificacionesEnviadas(currentUser.rol, currentUser.id);
+  const visibles = dbService.getNotificacionesVisiblesUsuario(currentUser.rol, currentUser.id);
 
   const baseNotifs =
     tabFlujo === 'RECIBIDOS'
       ? recibidas
       : tabFlujo === 'ENVIADOS'
       ? enviadas
-      : notificaciones;
+      : visibles;
 
   // Filtrado por categoría institucional
   const filteredNotifs = baseNotifs.filter(n => {
@@ -157,54 +157,25 @@ export const STDBandejaView: React.FC<STDBandejaViewProps> = ({
   };
 
   const handleOpenDocViewer = (notif: TramiteSTDNotificacion) => {
+    if (!isRealPdfUrl(notif.documento_url)) return;
     let tipo: TipoDocumentoOficial = 'INFORME_TECNICO';
-    let data: any = {
-      codigo_std: notif.codigo_std,
-      asunto: notif.asunto,
-      mensaje: notif.mensaje,
-      origen: notif.origen_nombre,
-      destino: notif.destino_rol,
-      fecha: notif.fecha
-    };
-
     if (notif.tipo_documento === 'RESOLUCION') {
-      if (notif.asunto.includes('FINFO')) {
-        tipo = 'RESOLUCION_FINFO';
-        data.numero_resolucion = 'RD-N°-0440-2026-UNDC/D';
-      } else if (notif.asunto.includes('Sustentación')) {
-        tipo = 'RESOLUCION_SUSTENTACION';
-        data.numero_resolucion = 'RD-N°-0512-2026-UNDC/FIA';
-      } else if (notif.asunto.includes('Jurado')) {
-        tipo = 'RESOLUCION_JURADOS';
-        data.numero_resolucion = 'RD-N°-0384-2026-UNDC/FIA';
-      } else {
-        tipo = 'RESOLUCION_ASESOR';
-        data.numero_resolucion = 'RD-N°-0142-2026-UNDC/FIA';
-      }
+      if (notif.asunto.includes('FINFO')) tipo = 'RESOLUCION_FINFO';
+      else if (notif.asunto.includes('Sustentación')) tipo = 'RESOLUCION_SUSTENTACION';
+      else if (notif.asunto.includes('Jurado')) tipo = 'RESOLUCION_JURADOS';
+      else tipo = 'RESOLUCION_ASESOR';
     } else if (notif.tipo_documento === 'FUT') {
       tipo = 'FUT';
     } else if (notif.tipo_documento === 'CONSTANCIA') {
-      if (notif.asunto.includes('SIAF') || notif.asunto.includes('Liquidación')) {
-        tipo = 'EXPEDIENTE_SIAF';
-      } else {
-        tipo = 'CONSTANCIA_REPOSITORIO';
-      }
-    } else if (notif.tipo_documento === 'SOLICITUD') {
-      if (notif.asunto.includes('TDR')) {
-        tipo = 'TDR_LOGISTICO';
-      } else {
-        tipo = 'FORMATO_A1';
-      }
-    } else if (notif.tipo_documento === 'OFICIO') {
-      if (notif.asunto.includes('Orden de Servicio')) {
-        tipo = 'ORDEN_SERVICIO_FINFO';
-      } else {
-        tipo = 'PLAN_TRABAJO_FINFO';
-      }
+      tipo = 'CONSTANCIA_REPOSITORIO';
     }
 
     setViewerTipo(tipo);
-    setViewerData(data);
+    setViewerData({});
+    setViewerPdfUrl(notif.documento_url || null);
+    setViewerPdfNombre(
+      notif.documento_nombre || getPdfDisplayName(notif.documento_url, `Documento_${notif.codigo_std}.pdf`)
+    );
     setViewerOpen(true);
   };
 
@@ -490,16 +461,18 @@ export const STDBandejaView: React.FC<STDBandejaViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleOpenDocViewer(notif);
-                        }}
-                        className="px-2.5 py-1 bg-undc-primary hover:bg-undc-primaryDark text-white font-bold rounded-lg text-[10px] flex items-center gap-1 shadow-sm transition-colors"
-                      >
-                        <Eye className="w-3 h-3" />
-                        <span>Ver Doc</span>
-                      </button>
+                      {isRealPdfUrl(notif.documento_url) && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenDocViewer(notif);
+                          }}
+                          className="px-2.5 py-1 bg-undc-primary hover:bg-undc-primaryDark text-white font-bold rounded-lg text-[10px] flex items-center gap-1 shadow-sm transition-colors"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>Ver PDF</span>
+                        </button>
+                      )}
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -569,13 +542,33 @@ export const STDBandejaView: React.FC<STDBandejaViewProps> = ({
                 </div>
 
                 <div className="pt-2 flex flex-col gap-2">
-                  <button
-                    onClick={() => handleOpenDocViewer(selectedNotif)}
-                    className="w-full py-2 bg-undc-primary hover:bg-undc-primaryDark text-white font-bold rounded-xl text-xs shadow flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-undc-accent" />
-                    <span>Visualizar Documento Oficial</span>
-                  </button>
+                  {isRealPdfUrl(selectedNotif.documento_url) ? (
+                    <>
+                      <button
+                        onClick={() => handleOpenDocViewer(selectedNotif)}
+                        className="w-full py-2 bg-undc-primary hover:bg-undc-primaryDark text-white font-bold rounded-xl text-xs shadow flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-undc-accent" />
+                        <span>Ver PDF Adjunto</span>
+                      </button>
+                      <button
+                        onClick={() =>
+                          void downloadRealPdf(
+                            selectedNotif.documento_url,
+                            selectedNotif.documento_nombre || `Documento_${selectedNotif.codigo_std}.pdf`
+                          )
+                        }
+                        className="w-full py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5 text-undc-primary" />
+                        <span>Descargar PDF Original</span>
+                      </button>
+                    </>
+                  ) : (
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-500 text-center">
+                      Proveído electrónico sin archivo PDF binario adjunto.
+                    </div>
+                  )}
 
                   <button
                     onClick={() => setHojaRutaNotif(selectedNotif)}
@@ -802,6 +795,8 @@ export const STDBandejaView: React.FC<STDBandejaViewProps> = ({
           onClose={() => setViewerOpen(false)}
           tipo={viewerTipo}
           data={viewerData}
+          pdfUrl={viewerPdfUrl}
+          pdfNombre={viewerPdfNombre}
         />
       )}
     </div>

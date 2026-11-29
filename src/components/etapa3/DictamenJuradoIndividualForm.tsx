@@ -9,12 +9,15 @@ import {
   UserCheck,
   Award,
   Plus,
-  Trash2
+  Trash2,
+  Download,
+  FileText
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
 import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
 import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
+import { isRealPdfUrl, downloadRealPdf, openRealPdfInNewTab, getPdfDisplayName } from '../../utils/pdfViewer';
 
 interface DictamenJuradoIndividualFormProps {
   expediente: ExpedienteTitulacion;
@@ -29,8 +32,20 @@ export const DictamenJuradoIndividualForm: React.FC<DictamenJuradoIndividualForm
   onRefresh,
   onAdvance
 }) => {
-  // Selector de rol de jurado evaluador para simulación interactiva
-  const [cargoActivo, setCargoActivo] = useState<'Presidente' | 'Secretario' | 'Vocal'>('Presidente');
+  const cargoAsignadoUsuario =
+    currentUser.rol === 'Jurado Evaluador'
+      ? dbService.obtenerCargoJuradoUsuario(currentUser, expediente)
+      : null;
+
+  const [cargoActivo, setCargoActivo] = useState<'Presidente' | 'Secretario' | 'Vocal'>(
+    cargoAsignadoUsuario && cargoAsignadoUsuario !== 'Accesitario' ? cargoAsignadoUsuario : 'Presidente'
+  );
+
+  React.useEffect(() => {
+    if (cargoAsignadoUsuario && cargoAsignadoUsuario !== 'Accesitario') {
+      setCargoActivo(cargoAsignadoUsuario);
+    }
+  }, [cargoAsignadoUsuario, expediente.id]);
 
   const dictamenes = expediente.dictamenes_detallados;
   const dictamenActual =
@@ -166,6 +181,53 @@ export const DictamenJuradoIndividualForm: React.FC<DictamenJuradoIndividualForm
       </div>
 
       <div className="p-6 space-y-6">
+        {/* Documento del Proyecto sujeto a Dictamen */}
+        {(() => {
+          const docUrl = expediente.proyecto_subsanado_url || expediente.proyecto_url;
+          const docNombre =
+            expediente.proyecto_subsanado_nombre ||
+            expediente.proyecto_nombre ||
+            getPdfDisplayName(docUrl, `Anteproyecto_${expediente.codigo_std}.pdf`);
+          return (
+            <div className="border border-blue-200 bg-blue-50/50 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="p-2 bg-undc-primary text-white rounded-lg shrink-0">
+                  <FileText className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-800 truncate">
+                    {expediente.proyecto_subsanado_url ? 'Anteproyecto Subsanado (PDF): ' : 'Anteproyecto (PDF): '}
+                    {isRealPdfUrl(docUrl) ? docNombre : 'Sin archivo PDF adjunto en el servidor'}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    Revise el documento original completo antes de emitir su dictamen individual.
+                  </p>
+                </div>
+              </div>
+              {isRealPdfUrl(docUrl) && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void openRealPdfInNewTab(docUrl)}
+                    className="px-3 py-1.5 bg-white border border-undc-primary text-undc-primary hover:bg-undc-primary hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Ver PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void downloadRealPdf(docUrl, docNombre)}
+                    className="px-3 py-1.5 bg-undc-primary hover:bg-undc-secondary text-white rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Descargar PDF</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* Selector de Jurado Evaluador (Tabs Presidente, Secretario, Vocal) */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {(['Presidente', 'Secretario', 'Vocal'] as const).map(cargo => {
@@ -179,11 +241,17 @@ export const DictamenJuradoIndividualForm: React.FC<DictamenJuradoIndividualForm
 
             const estado = dic?.sentido || 'PENDIENTE';
 
+            const esOtroJuradoBloqueado =
+              currentUser.rol === 'Jurado Evaluador' &&
+              cargoAsignadoUsuario !== cargo;
+
             return (
               <button
                 key={cargo}
                 type="button"
+                disabled={esOtroJuradoBloqueado}
                 onClick={() => {
+                  if (esOtroJuradoBloqueado) return;
                   setCargoActivo(cargo);
                   setSentido(dic?.sentido !== 'PENDIENTE' ? dic?.sentido || 'APROBADO' : 'APROBADO');
                   setObservacionesList(dic?.observaciones || []);
@@ -192,6 +260,8 @@ export const DictamenJuradoIndividualForm: React.FC<DictamenJuradoIndividualForm
                 className={`p-4 rounded-xl border text-left transition-all relative ${
                   isSelected
                     ? 'border-undc-primary bg-blue-50/70 shadow-sm ring-2 ring-undc-primary/20'
+                    : esOtroJuradoBloqueado
+                    ? 'border-slate-200 bg-slate-100/70 opacity-60 cursor-not-allowed'
                     : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100'
                 }`}
               >

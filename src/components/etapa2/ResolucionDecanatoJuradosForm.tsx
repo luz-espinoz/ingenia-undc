@@ -54,37 +54,58 @@ export const ResolucionDecanatoJuradosForm: React.FC<ResolucionDecanatoJuradosFo
     accesitario: { id: 'doc-005', nombre: 'Mg. Carmen Rosa Quispe Flores', categoria: 'Asociado', renacyt: false }
   };
 
-  const handleEmitirResolucion = (e: React.FormEvent) => {
+  const handleEmitirResolucion = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
 
-    const resolucionData: ResolucionDecanalData = {
-      numero_resolucion: numeroResolucion,
-      tipo: 'OFICIALIZACION_JURADO',
-      fecha_emision: new Date().toLocaleDateString('es-PE', { day: '2-digit', month: 'long', year: 'numeric' }),
-      visto: visto,
-      considerando: [
-        'Que, mediante Ley N° 29488 se crea la Universidad Nacional de Cañete, como institución de educación superior autónoma;',
-        'Que, el Reglamento General de Grados y Títulos establece que el Jurado Evaluador estará conformado por tres docentes ordinarios;',
-        'Que, el Comité de Investigación ha propuesto la terna reglamentaria sin incompatibilidades.'
-      ],
-      se_resuelve: [
-        `OFICIALIZAR la conformación del Jurado Evaluador para el proyecto de tesis presentado por ${expediente.tesista_nombre}: Presidente: ${terna.presidente.nombre}, Secretario: ${terna.secretario.nombre}, Vocal: ${terna.vocal.nombre}.`,
-        'DISPONER que el Jurado Evaluador emita su respectivo Dictamen en el plazo perentorio de quince (15) días hábiles.'
-      ],
-      firma_decano: 'Dr. Fernando Morales Bustamante (Decano)',
-      firma_secretario_academico: 'Dr. Andrés Mendoza Chumpitaz (Secretario Académico)',
-      qr_autenticacion: 'QR-UNDC-VERIFICADO-RD-JURADOS'
-    };
+    const considerando = [
+      'Que, mediante Ley N° 29488 se crea la Universidad Nacional de Cañete, como institución de educación superior autónoma;',
+      'Que, el Reglamento General de Grados y Títulos establece que el Jurado Evaluador estará conformado por tres docentes ordinarios;',
+      'Que, el Comité de Investigación ha propuesto la terna reglamentaria sin incompatibilidades.'
+    ];
+    const seResuelve = [
+      `OFICIALIZAR la conformación del Jurado Evaluador para el proyecto de tesis presentado por ${expediente.tesista_nombre}: Presidente: ${terna.presidente.nombre}, Secretario: ${terna.secretario.nombre}, Vocal: ${terna.vocal.nombre} (Accesitario: ${terna.accesitario?.nombre || 'Mg. Carmen Rosa Quispe Flores'}).`,
+      'DISPONER que el Jurado Evaluador emita su respectivo Dictamen en el plazo perentorio de quince (15) días hábiles.'
+    ];
 
-    setTimeout(() => {
+    try {
+      const pdfGen = await dbService.generarPdfResolucionBackend({
+        stepId: 'paso-d2',
+        expedienteId: expediente.id,
+        numero_resolucion: numeroResolucion,
+        codigoStd: expediente.codigo_std,
+        tesistaNombre: expediente.tesista_nombre,
+        tesistaTitulo: expediente.titulo,
+        docentesAsignados: `Pres: ${terna.presidente.nombre} | Sec: ${terna.secretario.nombre} | Voc: ${terna.vocal.nombre}`,
+        tituloResolucion: 'OFICIALIZACIÓN DE JURADO EVALUADOR DE PROYECTO DE TESIS',
+        visto,
+        considerando,
+        se_resuelve: seResuelve
+      });
+
+      const resolucionData: ResolucionDecanalData = {
+        numero_resolucion: numeroResolucion,
+        tipo: 'OFICIALIZACION_JURADO',
+        fecha_emision: new Date().toLocaleDateString('es-PE', { day: '2-digit', month: 'long', year: 'numeric' }),
+        visto: visto,
+        considerando,
+        se_resuelve: seResuelve,
+        firma_decano: 'Dr. Fernando Morales Bustamante (Decano)',
+        firma_secretario_academico: 'Dr. Andrés Mendoza Chumpitaz (Secretario Académico)',
+        qr_autenticacion: 'QR-UNDC-VERIFICADO-RD-JURADOS',
+        archivo_pdf_url: pdfGen.ok ? pdfGen.url : undefined,
+        archivo_pdf_nombre: pdfGen.ok ? pdfGen.filename : undefined,
+        hash_pdf_sha256: pdfGen.ok ? pdfGen.hashSha256 : undefined
+      };
+
       dbService.emitirResolucionJuradosDecanato(expediente.id, resolucionData);
-      setIsSubmitting(false);
       setMensajeExito(
-        `¡Resolución ${numeroResolucion} emitida y firmada digitalmente con éxito!`
+        `¡Resolución ${numeroResolucion} emitida y firmada digitalmente con PDF oficial generado!`
       );
       onRefresh();
-    }, 700);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (

@@ -8,11 +8,13 @@ import {
   ShieldCheck,
   Send,
   Eye,
-  ArrowRight
+  ArrowRight,
+  Download
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
 import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
+import { isRealPdfUrl, downloadRealPdf, openRealPdfInNewTab } from '../../utils/pdfViewer';
 
 interface SubsanacionObservacionesPanelProps {
   expediente: ExpedienteTitulacion;
@@ -28,10 +30,10 @@ export const SubsanacionObservacionesPanel: React.FC<SubsanacionObservacionesPan
   onAdvance
 }) => {
   const [nombreArchivoSubsanado, setNombreArchivoSubsanado] = useState(
-    expediente.proyecto_subsanado_url
-      ? expediente.proyecto_subsanado_url.split('/').pop() || ''
-      : 'Proyecto_Tesis_Subsanado_Final.pdf'
+    expediente.proyecto_subsanado_nombre ||
+      (expediente.proyecto_subsanado_url ? expediente.proyecto_subsanado_url.split('/').pop() || '' : '')
   );
+  const [archivoSubsanadoFile, setArchivoSubsanadoFile] = useState<File | null>(null);
 
   const [matrizAbsolucion, setMatrizAbsolucion] = useState(
     'Se han corregido y absuelto la totalidad de las observaciones formuladas por el Jurado Evaluador: 1. Se amplió el tamaño de la muestra en predios de Quilmaná. 2. Se actualizaron 12 referencias bibliográficas a normas APA 7ma edición con DOIs recientes. 3. Se adjuntó el cronograma detallado de la fase experimental de 90 días.'
@@ -69,31 +71,48 @@ export const SubsanacionObservacionesPanel: React.FC<SubsanacionObservacionesPan
   const permisoSubsanar = validarPermisoYPrecondicion('E3_SUBSANAR_PROYECTO', currentUser.rol, expediente);
   const yaSubsanado = Boolean(expediente.proyecto_subsanado_url);
 
-  const handleSubsanar = (e: React.FormEvent) => {
+  const handleSubsanar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!permisoSubsanar.permitido) {
       alert(permisoSubsanar.motivo);
       return;
     }
+    if (!archivoSubsanadoFile) {
+      alert('Debe seleccionar el archivo PDF subsanado real (.pdf) antes de enviar.');
+      return;
+    }
     setIsSubmitting(true);
 
-    setTimeout(() => {
-      try {
-        dbService.subsanarObservacionesProyecto(
-          expediente.id,
-          nombreArchivoSubsanado,
-          matrizAbsolucion
-        );
-        setMensajeExito(
-          '¡Subsanación y Matriz de Absolución registradas con éxito! Los jurados evaluadores han otorgado su conformidad.'
-        );
-        onRefresh();
-      } catch (err: any) {
-        alert(err.message);
-      } finally {
-        setIsSubmitting(false);
+    try {
+      const up = await dbService.subirArchivoRealServidor({
+        file: archivoSubsanadoFile,
+        filename: archivoSubsanadoFile.name,
+        expedienteId: expediente.id,
+        categoria: 'PROYECTO_SUBSANADO_ETAPA3',
+        skipExpedienteUpdate: true
+      });
+      if (!up.ok || !up.url) {
+        alert(up.error || 'No se pudo cargar el archivo PDF subsanado en el servidor.');
+        return;
       }
-    }, 700);
+
+      dbService.subsanarObservacionesProyecto(
+        expediente.id,
+        up.originalName || archivoSubsanadoFile.name,
+        matrizAbsolucion,
+        up.url,
+        up.hashSha256
+      );
+      setMensajeExito(
+        '¡Subsanación y Matriz de Absolución registradas con éxito! Los jurados evaluadores han otorgado su conformidad.'
+      );
+      setArchivoSubsanadoFile(null);
+      onRefresh();
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -191,27 +210,61 @@ export const SubsanacionObservacionesPanel: React.FC<SubsanacionObservacionesPan
                 <FileText className="w-6 h-6" />
               </div>
               <div>
-                <span className="text-xs font-bold text-slate-900 block">{nombreArchivoSubsanado}</span>
+                <span className="text-xs font-bold text-slate-900 block">
+                  {nombreArchivoSubsanado || 'Seleccione el PDF del Anteproyecto subsanado (.pdf)'}
+                </span>
                 <span className="text-[11px] text-slate-500">
-                  PDF del Proyecto de Tesis con observaciones integradas (4.1 MB)
+                  {archivoSubsanadoFile
+                    ? `Archivo seleccionado: ${(archivoSubsanadoFile.size / 1024).toFixed(1)} KB`
+                    : yaSubsanado
+                    ? 'Documento PDF subsanado registrado en el servidor'
+                    : 'PDF obligatorio del Proyecto de Tesis con observaciones integradas'}
                 </span>
               </div>
             </div>
 
-            {!yaSubsanado && (
-              <label className="cursor-pointer px-4 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-xl shadow-sm transition-all text-center">
-                <input
-                  type="file"
-                  accept=".pdf"
-                  className="hidden"
-                  onChange={e => {
-                    const f = e.target.files?.[0];
-                    if (f) setNombreArchivoSubsanado(f.name);
-                  }}
-                />
-                Reemplazar Archivo PDF
-              </label>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {isRealPdfUrl(expediente.proyecto_subsanado_url) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void openRealPdfInNewTab(expediente.proyecto_subsanado_url)}
+                    className="px-3 py-1.5 bg-[#0b5394] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Ver PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void downloadRealPdf(
+                        expediente.proyecto_subsanado_url,
+                        expediente.proyecto_subsanado_nombre || nombreArchivoSubsanado || `Proyecto_Subsanado_${expediente.codigo_std}.pdf`
+                      )
+                    }
+                    className="px-3 py-1.5 bg-emerald-600 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Descargar</span>
+                  </button>
+                </>
+              )}
+              {!yaSubsanado && (
+                <label className="cursor-pointer px-4 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-xl shadow-sm transition-all text-center">
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    className="hidden"
+                    onChange={e => {
+                      const f = e.target.files?.[0] || null;
+                      setArchivoSubsanadoFile(f);
+                      if (f) setNombreArchivoSubsanado(f.name);
+                    }}
+                  />
+                  {archivoSubsanadoFile ? 'Cambiar Archivo PDF' : 'Seleccionar Archivo PDF'}
+                </label>
+              )}
+            </div>
           </div>
 
           {mensajeExito && (

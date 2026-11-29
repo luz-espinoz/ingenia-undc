@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS tramites_std_notificaciones (
     mensaje TEXT,
     remitente_rol VARCHAR(80),
     destinatario_rol VARCHAR(80),
+    destinatario_usuario_id VARCHAR(64),
     estado_entrega VARCHAR(40),
     tipo_evento VARCHAR(50),
     leido BOOLEAN DEFAULT FALSE,
@@ -175,18 +176,28 @@ CREATE TABLE IF NOT EXISTS ferias_finfo_logistica (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- 9. TABLA: resoluciones_firmadas_decanato (5 Resoluciones Decanales Oficiales con Firma Digital)
+-- 9. TABLA: resoluciones_firmadas_decanato (Resoluciones Decanales Oficiales por Expediente con PDF Real y Firma Digital)
 CREATE TABLE IF NOT EXISTS resoluciones_firmadas_decanato (
-    paso_id VARCHAR(40) PRIMARY KEY,
+    id VARCHAR(120) PRIMARY KEY,
+    paso_id VARCHAR(40) NOT NULL,
+    expediente_id VARCHAR(64),
     numero_resolucion VARCHAR(80) NOT NULL,
     codigo_expediente VARCHAR(50),
     firmante VARCHAR(150),
     hash_digital VARCHAR(120),
+    archivo_pdf_url TEXT,
+    hash_pdf_sha256 VARCHAR(128),
+    recepcionado_ui BOOLEAN DEFAULT FALSE,
+    fecha_recepcion_ui TIMESTAMPTZ,
+    usuario_receptor_ui VARCHAR(150),
+    proveido_recepcion_ui TEXT,
+    codigo_cargo_std VARCHAR(60),
     fecha_hora_emision TIMESTAMPTZ DEFAULT NOW(),
     datos_adicionales JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 
 CREATE INDEX IF NOT EXISTS idx_resoluciones_nro ON resoluciones_firmadas_decanato(numero_resolucion);
+CREATE INDEX IF NOT EXISTS idx_resoluciones_paso ON resoluciones_firmadas_decanato(paso_id);
 
 -- 10. TABLA: bitacora_auditoria_oti (Trazabilidad Criptográfica SHA-256)
 CREATE TABLE IF NOT EXISTS bitacora_auditoria_oti (
@@ -304,3 +315,326 @@ CREATE TABLE IF NOT EXISTS excedencias_similitud_anexo1 (
     datos_adicionales JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- ============================================================================
+-- MIGRACIONES IDEMPOTENTES P0 (Resoluciones por Expediente + Destinatario STD)
+-- ============================================================================
+ALTER TABLE tramites_std_notificaciones ADD COLUMN IF NOT EXISTS destinatario_usuario_id VARCHAR(64);
+CREATE INDEX IF NOT EXISTS idx_std_destinatario_usuario ON tramites_std_notificaciones(destinatario_usuario_id);
+
+ALTER TABLE resoluciones_firmadas_decanato ADD COLUMN IF NOT EXISTS id VARCHAR(120);
+ALTER TABLE resoluciones_firmadas_decanato ADD COLUMN IF NOT EXISTS expediente_id VARCHAR(64);
+ALTER TABLE resoluciones_firmadas_decanato ADD COLUMN IF NOT EXISTS archivo_pdf_url TEXT;
+ALTER TABLE resoluciones_firmadas_decanato ADD COLUMN IF NOT EXISTS hash_pdf_sha256 VARCHAR(128);
+ALTER TABLE resoluciones_firmadas_decanato ADD COLUMN IF NOT EXISTS recepcionado_ui BOOLEAN DEFAULT FALSE;
+ALTER TABLE resoluciones_firmadas_decanato ADD COLUMN IF NOT EXISTS fecha_recepcion_ui TIMESTAMPTZ;
+ALTER TABLE resoluciones_firmadas_decanato ADD COLUMN IF NOT EXISTS usuario_receptor_ui VARCHAR(150);
+ALTER TABLE resoluciones_firmadas_decanato ADD COLUMN IF NOT EXISTS proveido_recepcion_ui TEXT;
+ALTER TABLE resoluciones_firmadas_decanato ADD COLUMN IF NOT EXISTS codigo_cargo_std VARCHAR(60);
+
+UPDATE resoluciones_firmadas_decanato r
+SET expediente_id = COALESCE(
+    NULLIF(r.datos_adicionales->>'expedienteId', ''),
+    (SELECT e.id FROM expedientes_titulacion e WHERE e.codigo_expediente = r.codigo_expediente LIMIT 1)
+)
+WHERE r.expediente_id IS NULL;
+
+UPDATE resoluciones_firmadas_decanato
+SET id = COALESCE(NULLIF(TRIM(expediente_id), ''), NULLIF(TRIM(codigo_expediente), ''), 'GEN') || '__' || paso_id
+WHERE id IS NULL;
+
+DO $$
+DECLARE
+  pk_cols TEXT[];
+BEGIN
+  SELECT array_agg(a.attname ORDER BY a.attnum)
+  INTO pk_cols
+  FROM pg_constraint c
+  JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+  WHERE c.conrelid = 'resoluciones_firmadas_decanato'::regclass
+    AND c.contype = 'p';
+
+  IF pk_cols IS NULL OR pk_cols <> ARRAY['id']::text[] THEN
+    ALTER TABLE resoluciones_firmadas_decanato DROP CONSTRAINT IF EXISTS resoluciones_firmadas_decanato_pkey;
+    ALTER TABLE resoluciones_firmadas_decanato ALTER COLUMN id SET NOT NULL;
+    ALTER TABLE resoluciones_firmadas_decanato ADD CONSTRAINT resoluciones_firmadas_decanato_pkey PRIMARY KEY (id);
+  END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_resoluciones_exp_paso
+  ON resoluciones_firmadas_decanato(expediente_id, paso_id)
+  WHERE expediente_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_resoluciones_paso ON resoluciones_firmadas_decanato(paso_id);
+
+-- ============================================================================
+-- 17. TABLA: documentos_expediente + MIGRACIONES IDEMPOTENTES P1
+--     (Catálogo Vivo de Docentes, Disponibilidad y Verificación Documental E1)
+-- ============================================================================
+ALTER TABLE catalogo_docentes_undc ADD COLUMN IF NOT EXISTS usuario_id VARCHAR(64) REFERENCES usuarios(id) ON DELETE SET NULL;
+ALTER TABLE catalogo_docentes_undc ADD COLUMN IF NOT EXISTS disponible BOOLEAN DEFAULT TRUE;
+ALTER TABLE catalogo_docentes_undc ADD COLUMN IF NOT EXISTS motivo_indisponibilidad VARCHAR(180);
+ALTER TABLE catalogo_docentes_undc ADD COLUMN IF NOT EXISTS tope_asesorias INT DEFAULT 3;
+ALTER TABLE catalogo_docentes_undc ADD COLUMN IF NOT EXISTS tope_jurados INT DEFAULT 5;
+ALTER TABLE catalogo_docentes_undc ADD COLUMN IF NOT EXISTS escuela VARCHAR(180);
+ALTER TABLE catalogo_docentes_undc ADD COLUMN IF NOT EXISTS lineas_especialidad JSONB DEFAULT '[]'::jsonb;
+CREATE INDEX IF NOT EXISTS idx_docentes_usuario_id ON catalogo_docentes_undc(usuario_id);
+CREATE INDEX IF NOT EXISTS idx_docentes_disponible ON catalogo_docentes_undc(disponible);
+
+ALTER TABLE jurados_asignados ADD COLUMN IF NOT EXISTS accesitario_1_id VARCHAR(64);
+ALTER TABLE jurados_asignados ADD COLUMN IF NOT EXISTS accesitario_2_id VARCHAR(64);
+
+CREATE TABLE IF NOT EXISTS documentos_expediente (
+    id VARCHAR(80) PRIMARY KEY,
+    expediente_id VARCHAR(64) REFERENCES expedientes_titulacion(id) ON DELETE CASCADE,
+    solicitud_id VARCHAR(64) REFERENCES solicitudes_usuario_gedipi(id) ON DELETE SET NULL,
+    tipo_documento VARCHAR(60) NOT NULL,
+    nombre_archivo VARCHAR(255),
+    archivo_url TEXT,
+    hash_sha256 VARCHAR(128),
+    tamano_bytes BIGINT,
+    obligatorio BOOLEAN DEFAULT TRUE,
+    estado_verificacion VARCHAR(30) DEFAULT 'PENDIENTE',
+    verificado_por VARCHAR(150),
+    fecha_verificacion TIMESTAMPTZ,
+    observacion TEXT,
+    datos_adicionales JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- =========================================================================
+-- BLOQUE 1: CATÁLOGOS JERÁRQUICOS GEDIPI, EXTENSIÓN RETROCOMPATIBLE Y 7 FASES
+-- =========================================================================
+
+CREATE TABLE IF NOT EXISTS catalogo_escuelas (
+    id VARCHAR(64) PRIMARY KEY,
+    prefijo VARCHAR(10) UNIQUE NOT NULL,
+    facultad VARCHAR(150) NOT NULL,
+    nombre VARCHAR(180) UNIQUE NOT NULL,
+    nivel VARCHAR(40) NOT NULL DEFAULT 'PREGRADO',
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS catalogo_areas_investigacion (
+    id VARCHAR(64) PRIMARY KEY,
+    codigo VARCHAR(20) UNIQUE NOT NULL,
+    nombre VARCHAR(180) NOT NULL,
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS catalogo_lineas_investigacion (
+    id VARCHAR(64) PRIMARY KEY,
+    area_id VARCHAR(64) NOT NULL REFERENCES catalogo_areas_investigacion(id) ON DELETE CASCADE,
+    codigo VARCHAR(20) NOT NULL,
+    nombre VARCHAR(200) NOT NULL,
+    escuela_prefijo VARCHAR(16),
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (area_id, codigo)
+);
+
+CREATE INDEX IF NOT EXISTS idx_cat_lineas_area_id ON catalogo_lineas_investigacion(area_id);
+
+CREATE TABLE IF NOT EXISTS catalogo_sublineas_investigacion (
+    id VARCHAR(64) PRIMARY KEY,
+    linea_id VARCHAR(64) NOT NULL REFERENCES catalogo_lineas_investigacion(id) ON DELETE CASCADE,
+    codigo VARCHAR(20) NOT NULL,
+    nombre VARCHAR(200) NOT NULL,
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (linea_id, codigo)
+);
+
+CREATE INDEX IF NOT EXISTS idx_cat_sublineas_linea_id ON catalogo_sublineas_investigacion(linea_id);
+
+CREATE TABLE IF NOT EXISTS catalogo_tipos_diseno (
+    id VARCHAR(64) PRIMARY KEY,
+    codigo VARCHAR(30) UNIQUE,
+    nombre VARCHAR(150) UNIQUE NOT NULL,
+    descripcion_ayuda TEXT NOT NULL,
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS catalogo_tipos_investigacion (
+    id VARCHAR(64) PRIMARY KEY,
+    codigo VARCHAR(30) UNIQUE,
+    nombre VARCHAR(150) UNIQUE NOT NULL,
+    descripcion_ayuda TEXT NOT NULL,
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS catalogo_tipos_financiamiento (
+    id VARCHAR(64) PRIMARY KEY,
+    codigo VARCHAR(30) UNIQUE,
+    nombre VARCHAR(120) UNIQUE NOT NULL,
+    requiere_monto BOOLEAN NOT NULL DEFAULT FALSE,
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS secuencias_codigo_expediente (
+    escuela_prefijo VARCHAR(10) NOT NULL,
+    anio INT NOT NULL,
+    ultimo_correlativo INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (escuela_prefijo, anio)
+);
+
+-- Extensión retrocompatible de tablas base existentes
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS apellido_paterno VARCHAR(120);
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS apellido_materno VARCHAR(120);
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS nombres VARCHAR(150);
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS celular VARCHAR(30);
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS escuela_profesional_id VARCHAR(64);
+
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS resumen TEXT;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS objetivo_general TEXT;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS objetivos_especificos TEXT;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS duracion_meses INT;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS codigo_publicacion VARCHAR(80);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS escuela_id VARCHAR(64);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS area_id VARCHAR(64);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS linea_id VARCHAR(64);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS sublinea_id VARCHAR(64);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS tipo_proyecto VARCHAR(60) DEFAULT 'Tesis';
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS tipo_diseno_id VARCHAR(64);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS tipo_investigacion_id VARCHAR(64);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS tipo_financiamiento_id VARCHAR(64);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS monto_financiamiento NUMERIC(12,2);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS similitud_porcentaje NUMERIC(5,2);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS duplicidad_validada_en TIMESTAMPTZ;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS duplicidad_resumen_json JSONB;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS formato_f1_url TEXT;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS fut_designacion_url TEXT;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS codigo_tramite_std_externo VARCHAR(80);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS fecha_ingreso_std_externo TIMESTAMPTZ;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS estado_std_etapa1 VARCHAR(40) DEFAULT 'PENDIENTE_MESA_PARTES';
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS activo BOOLEAN DEFAULT TRUE;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS fecha_inicio TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS codigo_proyecto_institucional VARCHAR(40);
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS proyecto_id VARCHAR(64);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_exp_codigo_tramite_std_externo_uniq
+    ON expedientes_titulacion (LOWER(codigo_tramite_std_externo))
+    WHERE codigo_tramite_std_externo IS NOT NULL AND codigo_tramite_std_externo <> '';
+
+ALTER TABLE sustentaciones_y_cierre ADD COLUMN IF NOT EXISTS archivo_final_url TEXT;
+ALTER TABLE sustentaciones_y_cierre ADD COLUMN IF NOT EXISTS tramite_expuesto BOOLEAN DEFAULT FALSE;
+ALTER TABLE sustentaciones_y_cierre ADD COLUMN IF NOT EXISTS fecha_exposicion TIMESTAMPTZ;
+
+-- Nueva tabla historial_fases_expediente (7 fases unificadas con SLA y candado físico)
+CREATE TABLE IF NOT EXISTS historial_fases_expediente (
+    id VARCHAR(64) PRIMARY KEY,
+    expediente_id VARCHAR(64) NOT NULL REFERENCES expedientes_titulacion(id) ON DELETE CASCADE,
+    codigo_fase VARCHAR(60) NOT NULL,
+    orden INT NOT NULL,
+    nombre_fase VARCHAR(180) NOT NULL,
+    descripcion_institucional TEXT NOT NULL,
+    advertencia_critica TEXT,
+    plazo_dias_habiles INT,
+    fecha_inicio TIMESTAMPTZ DEFAULT NOW(),
+    fecha_limite TIMESTAMPTZ,
+    fecha_cierre TIMESTAMPTZ,
+    estado_fase VARCHAR(30) NOT NULL DEFAULT 'EN_PROCESO' CHECK (estado_fase IN ('PENDIENTE', 'EN_PROCESO', 'OBSERVADO', 'APROBADO')),
+    archivo_bloqueado BOOLEAN NOT NULL DEFAULT FALSE,
+    fecha_bloqueo TIMESTAMPTZ,
+    detalles_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    UNIQUE (expediente_id, codigo_fase)
+);
+
+CREATE INDEX IF NOT EXISTS idx_historial_fases_exp ON historial_fases_expediente(expediente_id, orden);
+CREATE INDEX IF NOT EXISTS idx_historial_fases_lock ON historial_fases_expediente(expediente_id, codigo_fase, archivo_bloqueado);
+
+-- =============================================================================
+-- MIGRACIÓN INCREMENTAL V5: MESA DE PARTES VIRTUAL INTERNA, TURNO ÚNICO Y
+-- CADENA OFICIAL DE ELECCIÓN DE JURADO CON COMITÉ DE INVESTIGACIÓN (IDEMPOTENTE)
+-- =============================================================================
+
+-- 1. Secuencia transaccional oficial de Mesa de Partes Interna (STD-2026-00001)
+CREATE TABLE IF NOT EXISTS secuencias_std_interno (
+    anio INT PRIMARY KEY,
+    ultimo_correlativo INT NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2. Tabla relacional de Trámites de Mesa de Partes Virtual Interna (1 expediente -> N trámites STD)
+CREATE TABLE IF NOT EXISTS tramites_mesa_partes (
+    id VARCHAR(64) PRIMARY KEY,
+    codigo_std VARCHAR(40) UNIQUE NOT NULL,
+    expediente_id VARCHAR(64) NOT NULL REFERENCES expedientes_titulacion(id) ON DELETE CASCADE,
+    remitente_usuario_id VARCHAR(64) NOT NULL REFERENCES usuarios(id),
+    tipo_persona VARCHAR(30) DEFAULT 'PERSONA_NATURAL',
+    dni_remitente VARCHAR(20) NOT NULL,
+    tipo_tramite VARCHAR(60) NOT NULL,
+    asunto TEXT NOT NULL,
+    estado_std VARCHAR(40) DEFAULT 'INGRESADO',
+    motivo_observacion TEXT,
+    cargo_pdf_url TEXT,
+    cargo_hash_sha256 VARCHAR(128),
+    archivos_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    fecha_ingreso TIMESTAMPTZ DEFAULT NOW(),
+    fecha_derivacion TIMESTAMPTZ,
+    atendido_por_usuario_id VARCHAR(64),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tramites_mp_expediente ON tramites_mesa_partes(expediente_id);
+CREATE INDEX IF NOT EXISTS idx_tramites_mp_estado ON tramites_mesa_partes(estado_std);
+CREATE INDEX IF NOT EXISTS idx_tramites_mp_tipo ON tramites_mesa_partes(tipo_tramite);
+
+-- 3. Extensión retrocompatible en expedientes_titulacion y jurados_asignados
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS turno_rol VARCHAR(80) DEFAULT 'Tesista';
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS turno_descripcion TEXT;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS fut_designacion_url TEXT;
+ALTER TABLE expedientes_titulacion ADD COLUMN IF NOT EXISTS estado_eleccion_jurado VARCHAR(40) DEFAULT 'NO_INICIADO';
+
+ALTER TABLE jurados_asignados ADD COLUMN IF NOT EXISTS elegido_por_comite_usuario_id VARCHAR(64);
+ALTER TABLE jurados_asignados ADD COLUMN IF NOT EXISTS fecha_eleccion_comite TIMESTAMPTZ;
+ALTER TABLE jurados_asignados ADD COLUMN IF NOT EXISTS acta_criterio_comite TEXT;
+ALTER TABLE jurados_asignados ADD COLUMN IF NOT EXISTS enviado_a_decanato_en TIMESTAMPTZ;
+
+
+CREATE INDEX IF NOT EXISTS idx_doc_exp_expediente ON documentos_expediente(expediente_id);
+CREATE INDEX IF NOT EXISTS idx_doc_exp_solicitud ON documentos_expediente(solicitud_id);
+CREATE INDEX IF NOT EXISTS idx_doc_exp_estado ON documentos_expediente(estado_verificacion);
+
+-- =============================================================================
+-- MIGRACIÓN INCREMENTAL V6: ACCESO CON GOOGLE + SOLICITUD DE USUARIO VÍA MESA DE PARTES -> UI
+-- =============================================================================
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS username VARCHAR(60) UNIQUE;
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS google_sub VARCHAR(120) UNIQUE;
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS debe_cambiar_password BOOLEAN DEFAULT FALSE;
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS activo BOOLEAN DEFAULT TRUE;
+
+ALTER TABLE solicitudes_usuario_gedipi ALTER COLUMN escuela_profesional TYPE VARCHAR(180);
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS codigo_std VARCHAR(40) UNIQUE;
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS celular VARCHAR(30);
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS google_sub VARCHAR(120);
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS google_verificado BOOLEAN DEFAULT FALSE;
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS sustento_pdf_url TEXT;
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS cargo_pdf_url TEXT;
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS estado_flujo VARCHAR(40) DEFAULT 'EN_MESA_PARTES';
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS motivo_observacion TEXT;
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS derivado_por_usuario_id VARCHAR(64);
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS fecha_derivacion TIMESTAMPTZ;
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS aprobado_por_usuario_id VARCHAR(64);
+ALTER TABLE solicitudes_usuario_gedipi ADD COLUMN IF NOT EXISTS fecha_aprobacion TIMESTAMPTZ;
+
+UPDATE solicitudes_usuario_gedipi
+SET estado_flujo = CASE
+  WHEN estado = 'APROBADO' THEN 'APROBADO'
+  WHEN estado = 'RECHAZADO' THEN 'RECHAZADO'
+  WHEN estado = 'OBSERVADO' THEN 'OBSERVADO_STD'
+  ELSE COALESCE(NULLIF(estado_flujo, ''), 'EN_MESA_PARTES')
+END
+WHERE estado_flujo IS NULL
+   OR (estado IN ('APROBADO', 'RECHAZADO', 'OBSERVADO') AND estado_flujo = 'EN_MESA_PARTES');
+
+CREATE INDEX IF NOT EXISTS idx_usuarios_username_lower ON usuarios (LOWER(username));
+CREATE INDEX IF NOT EXISTS idx_usuarios_google_sub ON usuarios (google_sub);
+CREATE INDEX IF NOT EXISTS idx_sol_usuario_estado_flujo ON solicitudes_usuario_gedipi (estado_flujo);
+CREATE INDEX IF NOT EXISTS idx_sol_usuario_email_lower ON solicitudes_usuario_gedipi (LOWER(email_institucional));
+

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   ArrowLeft,
   FileText,
@@ -10,113 +10,361 @@ import {
   Users,
   UserCheck,
   Calendar,
-  ChevronDown,
-  ChevronUp,
-  ShieldCheck
+  ShieldCheck,
+  Eye,
+  Loader2,
+  AlertTriangle,
+  Lock,
+  Mail,
+  Phone,
+  X,
+  Send
 } from 'lucide-react';
 import {
   ExpedienteTitulacion,
   Usuario,
   TipoDocumentoOficial,
+  TipoTramiteMesaPartes,
   SelloDependenciaAnexo9
 } from '../../types';
 import {
   dbService,
   validarPermisoYPrecondicion,
-  ANEXO9_DEPENDENCIA_ROLES
+  ANEXO9_DEPENDENCIA_ROLES,
+  matchesRol,
+  obtenerEstadoTurnoExpediente
 } from '../../services/db';
+import {
+  proyectosApi,
+  ProyectoExpedienteDetalle,
+  ProyectoFaseItem,
+  AutorDetalleItem,
+  AsesorDetalleItem
+} from '../../services/proyectosApi';
 import { TurnoEstadoBanner, CandadoAccionAlert } from '../common/TurnoEstadoBanner';
 import { Stepper } from '../layout/Stepper';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { TooltipAyuda } from '../common/TooltipAyuda';
 import { emitAppToast } from '../common/ToastContainer';
+import { isRealPdfUrl, downloadRealPdf, getPdfDisplayName } from '../../utils/pdfViewer';
+import { ChecklistRequisitosEtapa1Panel } from '../etapa1/ChecklistRequisitosEtapa1Panel';
 
 interface ExpedienteSeguimientoViewProps {
   expediente: ExpedienteTitulacion;
   currentUser: Usuario;
   onBack?: () => void;
   onRefresh?: () => void;
+  onOpenMesaPartes?: (
+    expedienteId: string,
+    tipoTramite?: TipoTramiteMesaPartes,
+    tramiteId?: string
+  ) => void;
 }
+
+const ESTADO_FASE_BADGE: Record<string, string> = {
+  APROBADO: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300',
+  EN_PROCESO: 'bg-blue-100 text-[#0b5394] border-blue-200 dark:bg-blue-950/50 dark:text-sky-300',
+  OBSERVADO: 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300',
+  PENDIENTE: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400'
+};
 
 export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps> = ({
   expediente,
   currentUser,
   onBack,
-  onRefresh
+  onRefresh,
+  onOpenMesaPartes
 }) => {
-  const [expandedPhase, setExpandedPhase] = useState<number | null>(Math.min(9, Math.max(1, expediente.etapa_actual)));
+  const [detalle, setDetalle] = useState<ProyectoExpedienteDetalle | null>(null);
+  const [loadingDetalle, setLoadingDetalle] = useState(true);
+  const [activeFaseDrawer, setActiveFaseDrawer] = useState<ProyectoFaseItem | null>(null);
+  const [personaDetalleModal, setPersonaDetalleModal] = useState<{
+    tipo: 'AUTOR' | 'ASESOR';
+    data: AutorDetalleItem | AsesorDetalleItem;
+  } | null>(null);
+
   const [docModal, setDocModal] = useState<{
     isOpen: boolean;
     tipo: TipoDocumentoOficial;
     data: any;
+    pdfUrl?: string | null;
+    pdfNombre?: string;
   }>({ isOpen: false, tipo: 'FORMATO_A1', data: null });
 
-  const [archivoFormato01, setArchivoFormato01] = useState('Formato_01_Firmado_UNDC.pdf');
+  // Estados de subida / transición en modal de fase
+  const [faseUploadFile, setFaseUploadFile] = useState<File | null>(null);
+  const [faseTipoDoc, setFaseTipoDoc] = useState('ANTEPROYECTO_PDF');
+  const [busyFaseAction, setBusyFaseAction] = useState(false);
+  const [observacionInput, setObservacionInput] = useState('');
+  const [showObsBox, setShowObsBox] = useState(false);
+
+  // Estados heredados para etapas posteriores
   const [archivoAutorizacionRepo, setArchivoAutorizacionRepo] = useState('Autorizacion_Repositorio_Firmada.pdf');
   const [orcidInput, setOrcidInput] = useState(expediente.solicitud_repositorio_data?.orcid || '0000-0002-1825-0097');
   const [descargoSubsanacion, setDescargoSubsanacion] = useState(
     'Se han levantado integralmente las observaciones metodológicas y de redacción indicadas por el Jurado Evaluador.'
   );
+  const [subsanacionFile, setSubsanacionFile] = useState<File | null>(null);
+  const [isUploadingSubsanacion, setIsUploadingSubsanacion] = useState(false);
+  const [showFutForm, setShowFutForm] = useState(false);
+  const [futPdfFile, setFutPdfFile] = useState<File | null>(null);
+  const [futPetitorio, setFutPetitorio] = useState(
+    'Solicito la conformación y designación oficial de Jurado Evaluador para mi Anteproyecto de Tesis, contando con V°B° de asesor.'
+  );
+  const [isSendingFut, setIsSendingFut] = useState(false);
+
+  const loadDetalle = useCallback(async () => {
+    setLoadingDetalle(true);
+    try {
+      const res = await proyectosApi.fetchProyectoExpediente(expediente.id);
+      if (res?.ok) {
+        setDetalle(res);
+        setActiveFaseDrawer(prev => {
+          if (!prev) return null;
+          return res.fases.find(f => f.codigo_fase === prev.codigo_fase) || null;
+        });
+      }
+    } catch {
+      // Fallback limpio cuando el servidor no responde
+    } finally {
+      setLoadingDetalle(false);
+    }
+  }, [expediente.id]);
+
+  useEffect(() => {
+    void loadDetalle();
+  }, [loadDetalle]);
 
   const jurado = dbService.getJuradoByExpedienteId(expediente.id);
   const informes = dbService.getInformesByExpediente(expediente.id);
   const sust = dbService.getSustentacionByExpediente(expediente.id);
 
-  const isTesista = currentUser.rol === 'Tesista';
+  const isTesista = matchesRol('Tesista', currentUser.rol);
 
-  const permSubirFormatoStd = validarPermisoYPrecondicion('E1_ENVIAR_SOLICITUD_STD', currentUser.rol, expediente);
-  const permSubsanarProy = validarPermisoYPrecondicion('E3_SUBSANAR_PROYECTO', currentUser.rol, expediente, { jurado });
-  const permSolicitarRepo = validarPermisoYPrecondicion('E7_SOLICITAR_INCLUSION_REPOSITORIO', currentUser.rol, expediente, { sust });
+  const expConDetalle: ExpedienteTitulacion = {
+    ...expediente,
+    ...(detalle?.ficha_tecnica
+      ? {
+          turno_rol: detalle.ficha_tecnica.turno_rol || expediente.turno_rol,
+          turno_descripcion: detalle.ficha_tecnica.turno_descripcion || expediente.turno_descripcion,
+          estado_eleccion_jurado:
+            detalle.ficha_tecnica.estado_eleccion_jurado || expediente.estado_eleccion_jurado,
+          estado_std_etapa1:
+            (detalle.ficha_tecnica.estado_std_etapa1 as any) || expediente.estado_std_etapa1,
+          cargo_std_etapa1_url:
+            detalle.ficha_tecnica.cargo_std_etapa1_url || expediente.cargo_std_etapa1_url
+        }
+      : {})
+  };
+  const turnoActual = obtenerEstadoTurnoExpediente(expConDetalle, currentUser.rol, {
+    jurado,
+    informes,
+    sust
+  });
+  const tramitesMpExp =
+    detalle?.tramites_mesa_partes && detalle.tramites_mesa_partes.length > 0
+      ? detalle.tramites_mesa_partes
+      : dbService.getTramitesMesaPartesPorExpediente(expediente.id);
+  const tramiteObservadoMp = tramitesMpExp.find(t => t.estado_std === 'OBSERVADO') || null;
 
-  const openDoc = (tipo: TipoDocumentoOficial, data: any) => {
-    setDocModal({ isOpen: true, tipo, data });
+  const permSubsanarProy = validarPermisoYPrecondicion('E3_SUBSANAR_PROYECTO', currentUser.rol, expConDetalle, { jurado });
+  const permSolicitarRepo = validarPermisoYPrecondicion('E7_SOLICITAR_INCLUSION_REPOSITORIO', currentUser.rol, expConDetalle, { sust });
+
+  const openDoc = (tipo: TipoDocumentoOficial, data: any, pdfUrl?: string | null, pdfNombre?: string) => {
+    setDocModal({ isOpen: true, tipo, data, pdfUrl, pdfNombre });
   };
 
-  const handleUploadFormato01 = () => {
+  const handleUploadFasePdf = async (fase: ProyectoFaseItem) => {
+    if (!faseUploadFile) {
+      emitAppToast({ title: 'Archivo requerido', message: 'Seleccione un documento PDF válido.', variant: 'warning' });
+      return;
+    }
+    setBusyFaseAction(true);
     try {
-      dbService.actualizarSubactividadEtapa1(
-        expediente.id,
-        'PENDIENTE_DERIVACION_STD',
-        'Formato N° 01 firmado y requisitos adjuntos dentro del plazo de 15 días.'
-      );
-      dbService.agregarNotificacion({
-        expediente_id: expediente.id,
-        codigo_std: expediente.codigo_std,
-        origen_rol: 'Tesista',
-        origen_nombre: expediente.tesista_nombre,
-        destino_rol: 'Mesa de Partes (STD)',
-        tipo_documento: 'SOLICITUD',
-        canal: 'STD',
-        asunto: `Ingreso de Formato N° 01 — ${expediente.codigo_std}`,
-        mensaje: `Se adjunta documento ${archivoFormato01} dentro del plazo de 15 días.`,
-        leido: false,
-        prioridad: 'ALTA'
+      await proyectosApi.subirDocumentoFase(expediente.id, fase.codigo_fase, {
+        file: faseUploadFile,
+        tipo_documento: fase.codigo_fase === 'PRESENTACION_ANTEPROYECTO' ? 'ANTEPROYECTO_PDF' : faseTipoDoc
       });
+      setFaseUploadFile(null);
       emitAppToast({
-        title: 'Formato N° 01 Remitido',
-        message: 'Documento adjuntado y derivado a Mesa de Partes (STD) UNDC.',
+        title: 'Documento guardado',
+        message: 'El archivo PDF fue adjuntado correctamente a la fase.',
         variant: 'success'
       });
+      await loadDetalle();
       onRefresh?.();
     } catch (err: any) {
-      emitAppToast({ title: 'Acción bloqueada', message: err.message, variant: 'warning' });
+      emitAppToast({ title: 'Subida bloqueada', message: err?.message || 'Error al subir el PDF.', variant: 'warning' });
+    } finally {
+      setBusyFaseAction(false);
     }
   };
 
-  const handleSubsanarAnteproyecto = () => {
+  const handleConfirmarEnvioFase = async (fase: ProyectoFaseItem) => {
+    setBusyFaseAction(true);
     try {
+      if (fase.codigo_fase === 'PRESENTACION_ANTEPROYECTO') {
+        const res = await proyectosApi.confirmarEnvioAnteproyecto(expediente.id);
+        emitAppToast({
+          title: 'Anteproyecto Enviado e Inmutable',
+          message: res.mensaje,
+          variant: 'success'
+        });
+      } else {
+        await proyectosApi.avanzarFase(expediente.id, fase.codigo_fase, 'APROBAR');
+      }
+      await loadDetalle();
+      onRefresh?.();
+    } catch (err: any) {
+      emitAppToast({ title: 'Validación', message: err?.message || 'No se pudo confirmar el envío.', variant: 'warning' });
+    } finally {
+      setBusyFaseAction(false);
+    }
+  };
+
+  const handleAvanzarFase = async (fase: ProyectoFaseItem, accion: 'APROBAR' | 'OBSERVAR') => {
+    if (accion === 'OBSERVAR' && !observacionInput.trim()) {
+      emitAppToast({ title: 'Observación requerida', message: 'Indique el motivo de la observación.', variant: 'warning' });
+      return;
+    }
+    setBusyFaseAction(true);
+    try {
+      const res = await proyectosApi.avanzarFase(expediente.id, fase.codigo_fase, accion, observacionInput.trim());
+      setObservacionInput('');
+      setShowObsBox(false);
+      emitAppToast({
+        title: accion === 'APROBAR' ? 'Fase Aprobada' : 'Fase Observada',
+        message:
+          accion === 'APROBAR'
+            ? `Transición registrada hacia ${res.siguiente_fase || res.estado_actual}.`
+            : 'Se registró la observación para subsanación.',
+        variant: accion === 'APROBAR' ? 'success' : 'info'
+      });
+      await loadDetalle();
+      onRefresh?.();
+    } catch (err: any) {
+      emitAppToast({ title: 'Permiso o precondición', message: err?.message || 'Acción rechazada.', variant: 'warning' });
+    } finally {
+      setBusyFaseAction(false);
+    }
+  };
+
+  const handleSubsanarAnteproyecto = async () => {
+    if (!subsanacionFile) return;
+    setIsUploadingSubsanacion(true);
+    try {
+      const up = await dbService.subirArchivoRealServidor({
+        file: subsanacionFile,
+        filename: subsanacionFile.name,
+        expedienteId: expediente.id,
+        categoria: 'PROYECTO_SUBSANADO_ETAPA3',
+        skipExpedienteUpdate: true
+      });
+      if (!up.ok || !up.url) {
+        emitAppToast({ title: 'Error al subir archivo', message: up.error || 'Error', variant: 'warning' });
+        return;
+      }
       dbService.subsanarObservacionesProyecto(
         expediente.id,
-        `Proyecto_Subsanado_${expediente.codigo_std}.pdf`,
-        descargoSubsanacion
+        up.originalName || subsanacionFile.name,
+        descargoSubsanacion,
+        up.url,
+        up.hashSha256
       );
-      emitAppToast({
-        title: 'Subsanación Registrada',
-        message: 'Anteproyecto corregido y matriz de absolución enviados al Jurado Evaluador.',
-        variant: 'success'
-      });
+      setSubsanacionFile(null);
+      emitAppToast({ title: 'Subsanación Registrada', message: 'Anteproyecto corregido enviado al Jurado.', variant: 'success' });
+      await loadDetalle();
       onRefresh?.();
     } catch (err: any) {
       emitAppToast({ title: 'Acción bloqueada', message: err.message, variant: 'warning' });
+    } finally {
+      setIsUploadingSubsanacion(false);
+    }
+  };
+
+  const handlePresentarFutFase2 = async () => {
+    if (isSendingFut || !futPetitorio.trim()) return;
+    setIsSendingFut(true);
+    try {
+      let futUrl = '';
+      let futFilename = '';
+      let futHash = '';
+
+      if (futPdfFile) {
+        const up = await dbService.subirArchivoRealServidor({
+          file: futPdfFile,
+          filename: futPdfFile.name,
+          expedienteId: expediente.id,
+          categoria: 'FUT_SOLICITUD_JURADOS',
+          skipExpedienteUpdate: true
+        });
+        if (!up.ok || !up.url) {
+          emitAppToast({ title: 'Error al subir FUT', message: up.error || 'Error', variant: 'warning' });
+          return;
+        }
+        futUrl = up.url;
+        futFilename = up.originalName || futPdfFile.name;
+        futHash = up.hashSha256 || '';
+      } else {
+        const gen = await dbService.generarPdfFutBackend({
+          expedienteId: expediente.id,
+          codigoStd: expediente.codigo_std,
+          tesistaNombre: expediente.tesista_nombre,
+          tesistaCodigo: expediente.formato_a1_data?.tesista_codigo || currentUser.codigo_universitario,
+          tesistaDni: currentUser.dni,
+          escuela: expediente.escuela_profesional,
+          titulo: expediente.titulo,
+          asesorNombre: expediente.asesor_nombre,
+          petitorio: futPetitorio
+        });
+        if (!gen.ok || !gen.url) {
+          emitAppToast({ title: 'Error generando FUT', message: gen.error || 'Error', variant: 'warning' });
+          return;
+        }
+        futUrl = gen.url;
+        futFilename = gen.filename;
+        futHash = gen.hashSha256 || '';
+      }
+
+      let mpStd = `FUT-${expediente.codigo_std || expediente.codigo_proyecto_institucional || expediente.id}`;
+      try {
+        const mpRes = await proyectosApi.ingresarMesaPartes({
+          expediente_id: expediente.id,
+          tipo_tramite: 'FUT_DESIGNACION_JURADO',
+          dni_remitente: currentUser.dni || '00000000',
+          remitente_nombre: currentUser.nombre,
+          asunto: futPetitorio,
+          archivos: [
+            {
+              tipo_documento: 'FUT_DESIGNACION_JURADO',
+              nombre_archivo: futFilename || `FUT_Jurado_${expediente.codigo_proyecto_institucional || expediente.id}.pdf`,
+              archivo_url: futUrl
+            }
+          ]
+        });
+        if (mpRes?.codigo_std) mpStd = mpRes.codigo_std;
+      } catch {
+        // Fallback local si backend no responde
+      }
+      try {
+        dbService.solicitarJuradoMesaPartesSTD(expediente.id, futPetitorio, {
+          url: futUrl,
+          filename: futFilename,
+          hashSha256: futHash,
+          codigoFut: mpStd
+        });
+      } catch {
+        // Sincronizado con PostgreSQL
+      }
+      setShowFutForm(false);
+      setFutPdfFile(null);
+      emitAppToast({ title: 'FUT Ingresado en Mesa de Partes (STD)', message: 'Solicitud registrada.', variant: 'success' });
+      await loadDetalle();
+      onRefresh?.();
+    } catch (err: any) {
+      emitAppToast({ title: 'Candado Reglamentario', message: err?.message || 'Error', variant: 'warning' });
+    } finally {
+      setIsSendingFut(false);
     }
   };
 
@@ -128,484 +376,302 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
         tipo_publicacion_repositorio: 'ACCESO_ABIERTO',
         licencia: 'CC BY-NC-ND 4.0',
         orcid: orcidInput.trim() || '0000-0002-1825-0097',
-        resumen_es: expediente.resumen || 'Tesis de investigación científica aprobada UNDC.',
+        resumen_es: expediente.resumen || 'Tesis científica aprobada UNDC.',
         abstract_en: 'Approved scientific research thesis UNDC.',
         palabras_clave: ['Investigación', 'Ingeniería', 'UNDC'],
         canal: 'Mesa de Partes',
         fecha_solicitud: new Date().toISOString().substring(0, 10)
       });
-      emitAppToast({
-        title: 'Autorización Enviada',
-        message: 'Autorización del Repositorio Institucional cargada y notificada a la Unidad de Investigación.',
-        variant: 'success'
-      });
-      onRefresh?.();
+      emitAppToast({ title: 'Autorización Enviada', message: 'Notificada a Unidad de Investigación.', variant: 'success' });
+      await_refresh();
     } catch (err: any) {
       emitAppToast({ title: 'Acción bloqueada', message: err.message, variant: 'warning' });
     }
   };
 
-  const faseCumplida = (faseNum: number) => {
-    const et = expediente.etapa_actual;
-    switch (faseNum) {
-      case 1:
-        return Boolean(expediente.resolucion_asesor_nro || expediente.resolucion_asesor_data || et >= 2);
-      case 2:
-        return Boolean(expediente.proyecto_url && expediente.vbo_asesor_proyecto?.emitido);
-      case 3:
-        return Boolean(expediente.resolucion_jurado_nro || jurado?.resolucion_jurado || et >= 3);
-      case 4:
-        return Boolean(expediente.resolucion_aprobacion_proyecto || et >= 4);
-      case 5:
-        return informes.filter(i => i.conformidad_asesor === 'APROBADO').length >= 3 || et >= 5;
-      case 6:
-        return Boolean(expediente.informe_final_url && sust?.aptitud_jurado === 'APTO');
-      case 7:
-        return Boolean(expediente.resolucion_sustentacion_nro || sust?.fecha_hora_defensa || et >= 6);
-      case 8:
-        return Boolean(sust?.acta_sustentacion_data || sust?.nota_acta || expediente.acta_sustentacion_data || et >= 7);
-      case 9:
-        return Boolean((expediente.estado_expediente as string) === 'CONCLUIDO' || expediente.constancia_repositorio_data);
+  const await_refresh = () => {
+    void loadDetalle();
+    onRefresh?.();
+  };
+
+  const ficha = detalle?.ficha_tecnica;
+  const tramite = detalle?.datos_tramite;
+  const autores: AutorDetalleItem[] = detalle?.autores || [
+    {
+      id: 'fallback-a1',
+      orden: 1,
+      rol_autor: 'AUTOR_PRINCIPAL',
+      apellido_paterno: '-',
+      apellido_materno: '-',
+      nombres: expediente.tesista_nombre,
+      escuela_nombre: expediente.escuela_profesional
+    }
+  ];
+  const asesores: AsesorDetalleItem[] = detalle?.asesores || [
+    {
+      id: 'fallback-as1',
+      rol_asesor: 'ASESOR',
+      estado_designacion: expediente.resolucion_asesor_nro ? 'DESIGNADO_RD' : 'PROPUESTO',
+      resolucion_nro: expediente.resolucion_asesor_nro,
+      apellido_paterno: '-',
+      apellido_materno: '-',
+      nombres: expediente.asesor_nombre
+    }
+  ];
+  const fases: ProyectoFaseItem[] = detalle?.fases || [];
+
+  const canUploadInFase = (fase: ProyectoFaseItem): boolean => {
+    if (fase.archivo_bloqueado) return false;
+    if (!['EN_PROCESO', 'OBSERVADO'].includes(fase.estado_fase)) return false;
+    if (!turnoActual.esTurnoUsuario && !matchesRol('SISTEMA', currentUser.rol)) return false;
+    return isTesista || matchesRol('Unidad de Investigación', currentUser.rol) || matchesRol('Mesa de Partes (STD)', currentUser.rol);
+  };
+
+  const canApproveFase = (fase: ProyectoFaseItem): { allowed: boolean; label: string } => {
+    if (!['EN_PROCESO', 'OBSERVADO'].includes(fase.estado_fase)) return { allowed: false, label: '' };
+    if (!turnoActual.esTurnoUsuario && !matchesRol('SISTEMA', currentUser.rol)) {
+      return { allowed: false, label: '' };
+    }
+    const r = currentUser.rol;
+    switch (fase.codigo_fase) {
+      case 'VERIFICAR_REQUISITOS':
+        return {
+          allowed: matchesRol('Unidad de Investigación', r),
+          label: 'Aprobar Requisitos y Habilitar Anteproyecto'
+        };
+      case 'PRESENTACION_ANTEPROYECTO':
+        return {
+          allowed: matchesRol('Asesor / Coasesor', r) || matchesRol('Unidad de Investigación', r),
+          label: 'Otorgar V°B° y Pasar a Asignar y Evaluar Jurado'
+        };
+      case 'ASIGNAR_Y_EVALUAR_JURADO':
+        return {
+          allowed:
+            (matchesRol('Jurado Evaluador', r) ||
+              matchesRol('Decanato', r) ||
+              matchesRol('Unidad de Investigación', r)) &&
+            (!expConDetalle.estado_eleccion_jurado ||
+              expConDetalle.estado_eleccion_jurado === 'NO_INICIADO' ||
+              expConDetalle.estado_eleccion_jurado === 'JURADO_DESIGNADO'),
+          label: 'Aprobar Anteproyecto por Jurado y Pasar a Informes'
+        };
+      case 'INFORMES_PARCIALES':
+        return {
+          allowed: matchesRol('Asesor / Coasesor', r) || matchesRol('Unidad de Investigación', r),
+          label: 'Aprobar Informes Parciales y Habilitar Informe Final'
+        };
+      case 'INFORME_FINAL':
+        return {
+          allowed: matchesRol('Jurado Evaluador', r) || matchesRol('Decanato', r) || matchesRol('Unidad de Investigación', r),
+          label: 'Aprobar Aptitud y Pasar a Sustentación'
+        };
+      case 'SUSTENTACION':
+        return {
+          allowed: matchesRol('Jurado Evaluador', r) || matchesRol('Unidad de Investigación', r),
+          label: 'Registrar Defensa Pública y Pasar a Repositorio'
+        };
+      case 'CIERRE_REPOSITORIO':
+        return {
+          allowed: matchesRol('Biblioteca Central', r) || matchesRol('Unidad de Investigación', r),
+          label: 'Concluir Trámite de Titulación'
+        };
       default:
-        return false;
+        return { allowed: false, label: '' };
     }
   };
 
-  const obsPresidente =
-    expediente.dictamenes_detallados?.presidente?.observaciones ||
-    (jurado?.dictamen_presidente && jurado.dictamen_presidente !== 'PENDIENTE'
-      ? `Dictamen ${jurado.dictamen_presidente}${jurado.presidente_nombre ? ` — ${jurado.presidente_nombre}` : ''}`
-      : 'Sin observaciones registradas aún por el Jurado Presidente.');
-  const obsSecretario =
-    expediente.dictamenes_detallados?.secretario?.observaciones ||
-    (jurado?.dictamen_secretario && jurado.dictamen_secretario !== 'PENDIENTE'
-      ? `Dictamen ${jurado.dictamen_secretario}${jurado.secretario_nombre ? ` — ${jurado.secretario_nombre}` : ''}`
-      : 'Sin observaciones registradas aún por el Jurado Secretario.');
-  const obsVocal =
-    expediente.dictamenes_detallados?.vocal?.observaciones ||
-    (jurado?.dictamen_vocal && jurado.dictamen_vocal !== 'PENDIENTE'
-      ? `Dictamen ${jurado.dictamen_vocal}${jurado.vocal_nombre ? ` — ${jurado.vocal_nombre}` : ''}`
-      : 'Sin observaciones registradas aún por el Jurado Vocal.');
-
-  const renderPhaseBody = (faseNum: number) => {
-    switch (faseNum) {
-      case 1:
+  const renderFaseExtras = (fase: ProyectoFaseItem) => {
+    switch (fase.codigo_fase) {
+      case 'VERIFICAR_REQUISITOS':
         return (
-          <div className="space-y-3 text-xs text-slate-700 dark:text-slate-200">
-            <p className="text-slate-600 dark:text-slate-300">
-              Descargue el <strong>Formato N° 01</strong> con los datos de su proyecto y adjunte el documento debidamente firmado en el plazo reglamentario de 15 días.
-            </p>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() =>
-                  openDoc('FORMATO_A1', {
-                    codigo_std: expediente.codigo_std,
-                    tesista_nombre: expediente.tesista_nombre,
-                    tesista_codigo: expediente.formato_a1_data?.tesista_codigo || '202010452',
-                    facultad: expediente.facultad,
-                    escuela_profesional: expediente.escuela_profesional,
-                    linea_investigacion: expediente.linea_investigacion,
-                    titulo: expediente.titulo,
-                    asesor_nombre: expediente.asesor_nombre,
-                    resumen: expediente.resumen
-                  })
-                }
-                className="px-3.5 py-2 bg-[#0b5394] hover:bg-[#083e70] text-white font-bold rounded-md text-xs inline-flex items-center gap-1.5 shadow-sm"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>GENERAR FORMATO N° 01 (PDF)</span>
-              </button>
-
-              {isTesista && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={archivoFormato01}
-                    onChange={e => setArchivoFormato01(e.target.value)}
-                    className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded text-xs font-mono"
-                    aria-label="Nombre de archivo Formato 01"
-                  />
-                  <button
-                    type="button"
-                    disabled={!permSubirFormatoStd.permitido}
-                    onClick={handleUploadFormato01}
-                    className="px-3.5 py-2 bg-[#146c43] hover:bg-[#105736] text-white font-bold rounded-md text-xs inline-flex items-center gap-1.5 shadow-sm disabled:opacity-45"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>AÑADIR DOCUMENTO</span>
-                  </button>
-                </div>
-              )}
-            </div>
-            {!permSubirFormatoStd.permitido && isTesista && <CandadoAccionAlert permiso={permSubirFormatoStd} />}
-            <div className="p-2.5 rounded bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[11px]">
-              <strong>Estado Requisitos:</strong>{' '}
-              {expediente.resolucion_asesor_nro
-                ? `Designación de Asesor oficializada (${expediente.resolucion_asesor_nro})`
-                : expediente.informe_tecnico_data
-                ? `Informe Técnico UI emitido (${expediente.informe_tecnico_data.numero_informe}) — En espera de RD Decanato`
-                : 'En verificación por Mesa de Partes (STD) / Unidad de Investigación.'}
-            </div>
+          <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-700">
+            <ChecklistRequisitosEtapa1Panel
+              expediente={expConDetalle}
+              currentUser={currentUser}
+              onOpenMesaPartes={onOpenMesaPartes}
+              onChecklistChange={() => {
+                void loadDetalle();
+                onRefresh?.();
+              }}
+            />
           </div>
         );
 
-      case 2: {
-        const proyectoNombre =
-          expediente.proyecto_nombre || (expediente.proyecto_url ? expediente.proyecto_url.split('/').pop() : '');
-        const puedeDescargarProyecto = Boolean(
-          expediente.proyecto_url &&
-            (expediente.proyecto_url.startsWith('http://') ||
-              expediente.proyecto_url.startsWith('https://') ||
-              expediente.proyecto_url.startsWith('data:') ||
-              expediente.proyecto_url.startsWith('blob:') ||
-              expediente.proyecto_url.startsWith('/api/files/'))
-        );
-
-        const descargarProyecto = () => {
-          const url = expediente.proyecto_url;
-          if (!url) return;
-          const cleanName = proyectoNombre || `Anteproyecto_${expediente.codigo_std}.pdf`;
-          if (url.startsWith('data:')) {
-            try {
-              const [meta, b64] = url.split(',');
-              const mime = meta.match(/data:([^;]+)/)?.[1] || 'application/pdf';
-              const bin = atob(b64 || '');
-              const bytes = new Uint8Array(bin.length);
-              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-              const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
-              const a = document.createElement('a');
-              a.href = blobUrl;
-              a.download = cleanName;
-              a.click();
-              setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-              return;
-            } catch {
-              // Fallback directo
-            }
-          }
-          const finalUrl = url.includes('/api/files/') && !url.includes('download=') ? `${url}?download=1` : url;
-          const a = document.createElement('a');
-          a.href = finalUrl;
-          a.download = cleanName;
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-          a.click();
-        };
-
+      case 'PRESENTACION_ANTEPROYECTO': {
+        const futData = expediente.solicitud_jurado_fut_data;
         return (
-          <div className="space-y-2.5 text-xs text-slate-700 dark:text-slate-200">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div className="p-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 space-y-1">
-                <span className="text-[10px] font-bold uppercase text-slate-400">Anteproyecto PDF</span>
-                <p className="font-mono font-bold mt-0.5 truncate" title={proyectoNombre || 'Pendiente de carga'}>
-                  {proyectoNombre || 'Pendiente de carga'}
+          <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
+            {fase.archivo_bloqueado && fase.estado_fase !== 'OBSERVADO' && (
+              <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-300 text-rose-900 dark:text-rose-200 font-bold flex items-center gap-2">
+                <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>
+                  Documento inmutable: El Anteproyecto fue enviado oficialmente y bloqueado (HTTP 409 ante reemplazos).
+                </span>
+              </div>
+            )}
+            <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[10px] font-bold uppercase text-slate-400">FUT Solicitud de Jurado / V°B° Asesor</p>
+                <p className="font-bold">
+                  {futData
+                    ? `${futData.codigo_fut} — ${futData.derivado_a_ui ? 'Derivado a Unidad de Investigación' : 'En Mesa de Partes (STD)'}`
+                    : expediente.vbo_asesor_proyecto?.emitido
+                    ? 'V°B° de Asesor emitido — Listo para envío'
+                    : 'Suba su Anteproyecto PDF para revisión y V°B° del Asesor'}
                 </p>
-                {expediente.proyecto_hash_sha256 && (
-                  <p className="font-mono text-[10px] text-emerald-700 dark:text-emerald-300 truncate">
-                    SHA-256: {expediente.proyecto_hash_sha256.slice(0, 14)}...
-                  </p>
-                )}
-                {puedeDescargarProyecto && (
+              </div>
+              {isTesista && expediente.vbo_asesor_proyecto?.emitido && !futData?.archivo_pdf_url && (
+                <button
+                  type="button"
+                  onClick={() => setShowFutForm(v => !v)}
+                  className="px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-[11px] inline-flex items-center gap-1"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Presentar FUT Jurado</span>
+                </button>
+              )}
+            </div>
+            {showFutForm && (
+              <div className="p-3 rounded-lg border border-amber-200 bg-amber-50/60 space-y-2">
+                <textarea
+                  rows={2}
+                  value={futPetitorio}
+                  onChange={e => setFutPetitorio(e.target.value)}
+                  className="w-full p-2 rounded border border-slate-300 bg-white text-xs"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    onChange={e => setFutPdfFile(e.target.files?.[0] || null)}
+                    className="text-[11px]"
+                  />
                   <button
                     type="button"
-                    onClick={descargarProyecto}
-                    className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0b5394] hover:bg-[#083e70] text-white text-[11px] font-bold"
+                    disabled={isSendingFut}
+                    onClick={handlePresentarFutFase2}
+                    className="px-3 py-1.5 rounded bg-[#0b5394] text-white font-bold text-xs"
                   >
-                    <Download className="w-3 h-3" />
-                    <span>Descargar PDF</span>
+                    {isSendingFut ? 'Enviando FUT...' : 'Ingresar FUT en STD'}
                   </button>
-                )}
+                </div>
               </div>
-              <div className="p-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60">
-                <span className="text-[10px] font-bold uppercase text-slate-400">V°B° Asesor</span>
-                <p className={`font-bold mt-0.5 ${expediente.vbo_asesor_proyecto?.emitido ? 'text-emerald-600' : 'text-amber-600'}`}>
-                  {expediente.vbo_asesor_proyecto?.emitido ? 'OTORGADO' : 'PENDIENTE DE ASESOR'}
-                </p>
-              </div>
-              <div className="p-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60">
-                <span className="text-[10px] font-bold uppercase text-slate-400">Similitud BOT / RCO 503</span>
-                <p className="font-bold mt-0.5">
-                  {expediente.validacion_bot_duplicidad?.similitud_porcentaje ?? 0}%{' '}
-                  {expediente.similitud_validada_ui ? '(Validado UI)' : ''}
-                </p>
-              </div>
-            </div>
+            )}
           </div>
         );
       }
 
-      case 3:
+      case 'ASIGNAR_Y_EVALUAR_JURADO':
         return (
-          <div className="space-y-2 text-xs text-slate-700 dark:text-slate-200">
+          <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
             <p>
               <strong>Resolución de Jurado Evaluador:</strong>{' '}
               <span className="font-mono font-bold text-[#0b5394] dark:text-sky-300">
-                {expediente.resolucion_jurado_nro || jurado?.resolucion_jurado || 'Pendiente de asignación por Comité / Decanato'}
+                {tramite?.resolucion_jurado_nro || expediente.resolucion_jurado_nro || jurado?.resolucion_jurado || 'Pendiente de propuesta por Comité / RD Decanato'}
               </span>
             </p>
-            {jurado ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                <div className="p-2 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                  <span className="text-[10px] font-bold text-slate-400">PRESIDENTE:</span>
+            {jurado && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="p-2.5 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <span className="text-[10px] font-bold text-slate-400">PRESIDENTE</span>
                   <p className="font-bold">{jurado.presidente_nombre}</p>
+                  <p className="text-[11px] font-semibold text-[#0b5394]">{jurado.dictamen_presidente || 'PENDIENTE'}</p>
                 </div>
-                <div className="p-2 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                  <span className="text-[10px] font-bold text-slate-400">SECRETARIO:</span>
+                <div className="p-2.5 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <span className="text-[10px] font-bold text-slate-400">SECRETARIO</span>
                   <p className="font-bold">{jurado.secretario_nombre}</p>
+                  <p className="text-[11px] font-semibold text-[#0b5394]">{jurado.dictamen_secretario || 'PENDIENTE'}</p>
                 </div>
-                <div className="p-2 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                  <span className="text-[10px] font-bold text-slate-400">VOCAL:</span>
+                <div className="p-2.5 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <span className="text-[10px] font-bold text-slate-400">VOCAL</span>
                   <p className="font-bold">{jurado.vocal_nombre}</p>
-                </div>
-                <div className="p-2 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                  <span className="text-[10px] font-bold text-slate-400">ACCESITARIO:</span>
-                  <p className="font-bold">{jurado.accesitario_1_nombre || 'Por asignar'}</p>
+                  <p className="text-[11px] font-semibold text-[#0b5394]">{jurado.dictamen_vocal || 'PENDIENTE'}</p>
                 </div>
               </div>
-            ) : (
-              <p className="text-slate-500">El Comité de Investigación aún no registra la terna de jurados.</p>
             )}
-          </div>
-        );
-
-      case 4:
-        return (
-          <div className="space-y-3 text-xs">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              <div className="border border-slate-200 dark:border-slate-700 rounded overflow-hidden">
-                <div className="bg-[#0b5394] text-white px-3 py-1.5 font-bold text-[11px]">
-                  OBSERVACIÓN N° 1 (JURADO PRESIDENTE)
-                </div>
-                <div className="p-2.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 min-h-[56px]">
-                  {obsPresidente}
-                </div>
-              </div>
-              <div className="border border-slate-200 dark:border-slate-700 rounded overflow-hidden">
-                <div className="bg-[#0b5394] text-white px-3 py-1.5 font-bold text-[11px]">
-                  OBSERVACIÓN N° 2 (JURADO SECRETARIO)
-                </div>
-                <div className="p-2.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 min-h-[56px]">
-                  {obsSecretario}
-                </div>
-              </div>
-              <div className="border border-slate-200 dark:border-slate-700 rounded overflow-hidden">
-                <div className="bg-[#0b5394] text-white px-3 py-1.5 font-bold text-[11px]">
-                  OBSERVACIÓN N° 3 (JURADO VOCAL)
-                </div>
-                <div className="p-2.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 min-h-[56px]">
-                  {obsVocal}
-                </div>
-              </div>
-            </div>
-
             {isTesista && permSubsanarProy.permitido && (
-              <div className="p-3 rounded border border-amber-300 bg-amber-50 dark:bg-amber-950/30 space-y-2">
-                <label className="block font-bold text-amber-900 dark:text-amber-200">
-                  Subsanar Observaciones del Jurado:
-                </label>
+              <div className="p-3 rounded border border-amber-300 bg-amber-50 space-y-2">
+                <p className="font-bold text-amber-900">Subsanar Observaciones del Jurado</p>
                 <textarea
                   rows={2}
                   value={descargoSubsanacion}
                   onChange={e => setDescargoSubsanacion(e.target.value)}
-                  className="w-full p-2 rounded border border-amber-300 bg-white dark:bg-slate-900 text-xs"
+                  className="w-full p-2 rounded border border-amber-300 bg-white text-xs"
                 />
-                <button
-                  type="button"
-                  onClick={handleSubsanarAnteproyecto}
-                  className="px-3.5 py-1.5 bg-[#0b5394] hover:bg-[#083e70] text-white font-bold rounded text-xs"
-                >
-                  ENVIAR SUBSANACIÓN DE ANTEPROYECTO
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    onChange={e => setSubsanacionFile(e.target.files?.[0] || null)}
+                    className="text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    disabled={isUploadingSubsanacion || !subsanacionFile}
+                    onClick={handleSubsanarAnteproyecto}
+                    className="px-3 py-1.5 bg-[#0b5394] text-white font-bold rounded text-xs disabled:opacity-45"
+                  >
+                    {isUploadingSubsanacion ? 'Subiendo...' : 'Enviar Subsanación'}
+                  </button>
+                </div>
               </div>
             )}
-
-            <div className="p-2 rounded bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[11px]">
-              <strong>Resolución de Aprobación de Proyecto:</strong>{' '}
-              {expediente.resolucion_aprobacion_proyecto || 'Pendiente de firma Decanal'}
-            </div>
           </div>
         );
 
-      case 5:
+      case 'INFORMES_PARCIALES':
         return (
-          <div className="space-y-2.5 text-xs">
+          <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
             {[1, 2, 3].map(num => {
               const inf = informes.find(i => i.numero_informe === num);
               return (
-                <div key={num} className="border border-[#0b5394]/40 rounded overflow-hidden">
-                  <div className="bg-[#0b5394] text-white px-3 py-1.5 font-bold flex items-center justify-between text-[11px]">
-                    <span>INFORME PARCIAL NÚMERO {num} ({num * 90} DÍAS)</span>
-                    <span className="px-2 py-0.5 rounded bg-white/15 font-mono text-[10px]">
-                      {inf?.conformidad_asesor || 'PENDIENTE'}
-                    </span>
+                <div key={num} className="p-2.5 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-bold">Informe Parcial N° {num} ({num * 90} días)</p>
+                    <p className="text-[11px] text-slate-500">
+                      {inf?.comentarios_asesor || 'Sin observaciones registradas'}
+                    </p>
                   </div>
-                  <div className="p-3 bg-white dark:bg-slate-900 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
-                    <div>
-                      <span className="text-slate-400 font-bold">Fecha Inicio / Fin:</span>
-                      <p className="font-semibold">
-                        {expediente.fecha_creacion} → {inf?.fecha_subida || inf?.fecha_limite || `Día ${num * 90}`}
-                      </p>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 font-bold">Archivo Presentado:</span>
-                      <p className="font-mono truncate">{inf?.archivo_url || 'Sin archivo cargado'}</p>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 font-bold">Observaciones del Asesor:</span>
-                      <p>{inf?.comentarios_asesor || 'Pendiente de revisión por el asesor.'}</p>
-                    </div>
-                  </div>
+                  <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-bold text-[10px]">
+                    {inf?.conformidad_asesor || 'PENDIENTE'}
+                  </span>
                 </div>
               );
             })}
           </div>
         );
 
-      case 6:
-        return (
-          <div className="space-y-2 text-xs text-slate-700 dark:text-slate-200">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div className="p-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60">
-                <span className="text-[10px] font-bold uppercase text-slate-400">Informe Final PDF</span>
-                <p className="font-bold mt-0.5 truncate">{expediente.informe_final_url || 'Pendiente'}</p>
-              </div>
-              <div className="p-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60">
-                <span className="text-[10px] font-bold uppercase text-slate-400">Constancia Similitud Anexo 2</span>
-                <p className="font-bold mt-0.5">
-                  {expediente.constancia_similitud_anexo2_emitida ? 'EMITIDA (Conforme)' : 'Pendiente UI'}
-                </p>
-              </div>
-              <div className="p-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60">
-                <span className="text-[10px] font-bold uppercase text-slate-400">Dictamen de Aptitud</span>
-                <p className="font-bold mt-0.5">{sust?.aptitud_jurado || 'PENDIENTE'}</p>
-              </div>
-            </div>
-          </div>
-        );
-
-      case 7:
-        return (
-          <div className="space-y-2 text-xs text-slate-700 dark:text-slate-200">
-            <div className="p-3 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="font-bold text-[#0b5394] dark:text-sky-300 flex items-center gap-1.5">
-                  <Calendar className="w-4 h-4" />
-                  <span>FINAL DE LA INVESTIGACIÓN Y FECHA DE SUSTENTACIÓN</span>
-                </p>
-                <p className="mt-1">
-                  <strong>Fecha Fijada:</strong>{' '}
-                  {sust?.fecha_hora_defensa ||
-                    (sust?.fecha_defensa ? `${sust.fecha_defensa} ${sust.hora_defensa || ''}` : 'Pendiente de programación por Decanato / Jurado')}
-                </p>
-                <p>
-                  <strong>Lugar:</strong> {sust?.lugar_defensa || 'Auditorio Principal UNDC'}
-                </p>
-              </div>
-              <div className="text-right">
-                <span className="inline-block px-2.5 py-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold">
-                  Tasas TUPA: {sust?.pago_tasas_validado ? 'PAGADO Y VALIDADO' : 'PENDIENTE'}
-                </span>
-                <p className="text-[11px] font-mono mt-1">
-                  {expediente.resolucion_sustentacion_nro || sust?.resolucion_sustentacion || 'Sin RD de Sustentación'}
-                </p>
-              </div>
-            </div>
-          </div>
-        );
-
-      case 8: {
-        const nota = expediente.acta_sustentacion_data?.nota_cuantitativa ?? sust?.nota_acta;
-        const mencion =
-          nota !== undefined
-            ? nota >= 18
-              ? 'EXCELENTE / BUENO'
-              : nota >= 14
-              ? 'BUENO / APROBADO'
-              : 'OBSERVADO'
-            : 'PENDIENTE';
-        return (
-          <div className="space-y-2 text-xs text-slate-700 dark:text-slate-200">
-            <div className="p-3 rounded border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
-                  SUSTENTACIÓN DE INFORME FINAL — RESULTADO OFICIAL
-                </p>
-                <p className="text-base font-black text-emerald-900 dark:text-emerald-100 mt-0.5">
-                  CALIFICACIÓN OBTENIDA: {nota !== undefined ? `${mencion} / ${nota}` : 'Pendiente de defensa pública'}
-                </p>
-              </div>
-              <div className="text-right text-[11px]">
-                <p>
-                  <strong>Acta N°:</strong> {expediente.acta_sustentacion_data?.numero_acta || 'Pendiente'}
-                </p>
-                <p>
-                  <strong>Hoja de Conformidad:</strong>{' '}
-                  {expediente.hoja_conformidad_data?.firmada || sust?.hoja_conformidad_firmada ? 'FIRMADA POR JURADO' : 'Pendiente'}
-                </p>
-              </div>
-            </div>
-          </div>
-        );
-      }
-
-      case 9: {
+      case 'CIERRE_REPOSITORIO': {
         const sellos = Object.keys(ANEXO9_DEPENDENCIA_ROLES) as SelloDependenciaAnexo9['dependencia_id'][];
         return (
-          <div className="space-y-3 text-xs text-slate-700 dark:text-slate-200">
-            <p>
-              Descargue la autorización del Repositorio Institucional UNDC, fírmela y súbala para culminar su trámite de titulación y Anexo 9.
-            </p>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() =>
-                  openDoc('CONSTANCIA_REPOSITORIO', {
-                    numero_constancia: expediente.constancia_repositorio_data?.numero_constancia || 'AUT-REPO-UNDC-2026',
-                    codigo_std: expediente.codigo_std,
-                    tesista_nombre: expediente.tesista_nombre,
-                    titulo: expediente.titulo,
-                    handle_url: expediente.constancia_repositorio_data?.url_repositorio || 'https://repositorio.undc.edu.pe',
-                    doi: expediente.constancia_repositorio_data?.doi || 'Pendiente de publicación Biblioteca',
-                    fecha_emision: new Date().toLocaleDateString('es-PE')
-                  })
-                }
-                className="px-3.5 py-2 bg-[#7c4a21] hover:bg-[#5f3818] text-white font-bold rounded-md text-xs inline-flex items-center gap-1.5 shadow-sm"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>DESCARGAR AUTORIZACIÓN</span>
-              </button>
-
-              {isTesista && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={orcidInput}
-                    onChange={e => setOrcidInput(e.target.value)}
-                    placeholder="ORCID"
-                    className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded text-xs font-mono w-40"
-                  />
-                  <input
-                    type="text"
-                    value={archivoAutorizacionRepo}
-                    onChange={e => setArchivoAutorizacionRepo(e.target.value)}
-                    className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded text-xs font-mono w-56"
-                  />
-                  <button
-                    type="button"
-                    disabled={!permSolicitarRepo.permitido}
-                    onClick={handleSubirAutorizacionRepo}
-                    className="px-3.5 py-2 bg-[#0b5394] hover:bg-[#083e70] text-white font-bold rounded-md text-xs inline-flex items-center gap-1.5 shadow-sm disabled:opacity-45"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>AÑADIR DOCUMENTO</span>
-                  </button>
-                </div>
-              )}
-            </div>
+          <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
+            {isTesista && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={orcidInput}
+                  onChange={e => setOrcidInput(e.target.value)}
+                  placeholder="ORCID"
+                  className="px-2.5 py-1.5 border border-slate-300 rounded text-xs font-mono w-40"
+                />
+                <input
+                  type="text"
+                  value={archivoAutorizacionRepo}
+                  onChange={e => setArchivoAutorizacionRepo(e.target.value)}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded text-xs font-mono w-56"
+                />
+                <button
+                  type="button"
+                  disabled={!permSolicitarRepo.permitido}
+                  onClick={handleSubirAutorizacionRepo}
+                  className="px-3 py-1.5 bg-[#0b5394] text-white font-bold rounded text-xs disabled:opacity-45"
+                >
+                  Enviar Autorización Repositorio
+                </button>
+              </div>
+            )}
             {!permSolicitarRepo.permitido && isTesista && <CandadoAccionAlert permiso={permSolicitarRepo} />}
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {sellos.map(depId => {
                 const an9 = dbService.getAnexo9NoAdeudo(expediente.id);
                 const firmado = Boolean(an9[depId]);
@@ -613,9 +679,7 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
                   <div
                     key={depId}
                     className={`p-2 rounded border text-[11px] ${
-                      firmado
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      firmado ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-600'
                     }`}
                   >
                     <p className="font-bold truncate">{depId.replace('_', ' ').toUpperCase()}</p>
@@ -633,230 +697,857 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
     }
   };
 
-  const FASES = [
-    { num: 1, titulo: 'VERIFICAR REQUISITOS' },
-    { num: 2, titulo: 'PRESENTACIÓN DE ANTEPROYECTO' },
-    { num: 3, titulo: 'ASIGNAR JURADO' },
-    { num: 4, titulo: 'REVISIÓN DE ANTEPROYECTO' },
-    { num: 5, titulo: 'DESARROLLO DE INFORMES PARCIALES' },
-    { num: 6, titulo: 'PRESENTACIÓN DE INFORME FINAL' },
-    { num: 7, titulo: 'FINAL DE LA INVESTIGACIÓN y FECHA DE SUSTENTACIÓN' },
-    { num: 8, titulo: 'SUSTENTACIÓN DE INFORME FINAL' },
-    { num: 9, titulo: 'FINAL DE SUSTENTACIÓN' }
-  ];
-
   return (
     <div className="space-y-4">
-      {onBack && (
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-[#0b5394] dark:text-sky-300 hover:bg-slate-50"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>VOLVER AL LISTADO</span>
-        </button>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-[#0b5394] dark:text-sky-300 hover:bg-slate-50"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>VOLVER AL LISTADO</span>
+          </button>
+        )}
+        {ficha && (
+          <span className="px-3 py-1 rounded-full bg-[#0b5394] text-white font-mono text-xs font-black">
+            {ficha.codigo} • {ficha.estado_actual.replace(/_/g, ' ')}
+          </span>
+        )}
+      </div>
 
-      {/* Stepper Horizontal Interactivo de Flujo (7 Etapas y Candados) */}
       <div className="rounded-xl overflow-hidden border border-slate-200/80 dark:border-slate-800 shadow-sm">
         <Stepper
           currentStage={expediente.etapa_actual}
-          codigoExpediente={expediente.codigo_std}
+          codigoExpediente={ficha?.codigo || expediente.codigo_std}
           expediente={expediente}
           onSelectStage={stage => {
-            const stageToPhaseMap: Record<number, number> = {
-              1: 1,
-              2: 2,
-              3: 4,
-              4: 5,
-              5: 6,
-              6: 8,
-              7: 9
+            const stageMap: Record<number, string> = {
+              1: 'VERIFICAR_REQUISITOS',
+              2: 'PRESENTACION_ANTEPROYECTO',
+              3: 'ASIGNAR_Y_EVALUAR_JURADO',
+              4: 'INFORMES_PARCIALES',
+              5: 'INFORME_FINAL',
+              6: 'SUSTENTACION',
+              7: 'CIERRE_REPOSITORIO'
             };
-            setExpandedPhase(stageToPhaseMap[stage] || stage);
+            const target = fases.find(f => f.codigo_fase === stageMap[stage]);
+            if (target) setActiveFaseDrawer(target);
           }}
         />
       </div>
 
-      <TurnoEstadoBanner
-        currentUser={currentUser}
-        expediente={expediente}
-        jurado={jurado}
-        informes={informes}
-        sust={sust}
-      />
+      <TurnoEstadoBanner currentUser={currentUser} expediente={expConDetalle} jurado={jurado} informes={informes} sust={sust} />
 
-      {/* 1. DETALLES DEL PROYECTO */}
-      <section className="border border-slate-300 dark:border-slate-700 rounded-md overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
-        <div className="bg-[#0b5394] text-white px-4 py-2 font-black text-xs tracking-wide uppercase flex items-center gap-2">
-          <FileText className="w-4 h-4" />
-          <span>DETALLES DEL PROYECTO</span>
+      {(tramiteObservadoMp || expConDetalle.estado_std_etapa1 === 'OBSERVADO_STD') && (
+        <div className="p-4 rounded-xl border-2 border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-rose-900 dark:text-rose-200">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-black uppercase">
+                Trámite OBSERVADO en Mesa de Partes ({tramiteObservadoMp?.codigo_std || expConDetalle.codigo_tramite_std_externo || 'STD'})
+              </p>
+              <p className="mt-0.5">
+                {tramiteObservadoMp?.motivo_observacion || expConDetalle.observacion_std_etapa1 || 'Subsanar los requisitos observados manteniendo el mismo código STD.'}
+              </p>
+            </div>
+          </div>
+          {isTesista && onOpenMesaPartes && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenMesaPartes(
+                  expediente.id,
+                  tramiteObservadoMp?.tipo_tramite || 'FUT_DESIGNACION_ASESOR',
+                  tramiteObservadoMp?.id
+                )
+              }
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Subsanar en Mesa de Partes Virtual</span>
+            </button>
+          )}
         </div>
-        <div className="p-4 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="md:col-span-3">
-            <span className="text-[11px] font-bold text-slate-400 uppercase">Título del Proyecto:</span>
-            <p className="font-bold text-slate-900 dark:text-white text-sm mt-0.5">{expediente.titulo}</p>
-          </div>
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase">Código STD:</span>
-            <p className="font-mono font-bold text-[#0b5394] dark:text-sky-300">{expediente.codigo_std}</p>
-          </div>
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase">Tipo / Modalidad:</span>
-            <p className="font-semibold">
-              {expediente.nivel_academico || 'PREGRADO'} — {expediente.modalidad_titulacion || 'Tesis de Pregrado'}
-            </p>
-          </div>
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase">Escuela Profesional:</span>
-            <p className="font-semibold">{expediente.escuela_profesional}</p>
-          </div>
-          <div className="md:col-span-2">
-            <span className="text-[11px] font-bold text-slate-400 uppercase">Línea de Investigación:</span>
-            <p className="font-semibold">{expediente.linea_investigacion}</p>
-          </div>
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase">Fecha de Inicio:</span>
-            <p className="font-semibold">{expediente.fecha_creacion}</p>
-          </div>
-        </div>
-      </section>
+      )}
 
-      {/* 2. DATOS DEL TRÁMITE */}
-      <section className="border border-slate-300 dark:border-slate-700 rounded-md overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
-        <div className="bg-[#0b5394] text-white px-4 py-2 font-black text-xs tracking-wide uppercase flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4" />
-          <span>DATOS DEL TRÁMITE</span>
+      {loadingDetalle && !detalle ? (
+        <div className="p-10 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-center gap-2 text-xs text-slate-500">
+          <Loader2 className="w-5 h-5 animate-spin text-[#0b5394]" />
+          <span>Cargando expediente...</span>
         </div>
-        <div className="p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase">Estado General:</span>
-            <p className="font-black text-emerald-700 dark:text-emerald-300">{expediente.estado_expediente}</p>
-          </div>
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase">Etapa Actual:</span>
-            <p className="font-bold">Etapa {expediente.etapa_actual} de 7</p>
-          </div>
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase">RD Asesor:</span>
-            <p className="font-mono">{expediente.resolucion_asesor_nro || 'Pendiente'}</p>
-          </div>
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase">RD Jurado / Proyecto:</span>
-            <p className="font-mono">
-              {expediente.resolucion_jurado_nro || 'Pendiente'} / {expediente.resolucion_aprobacion_proyecto || 'Pendiente'}
-            </p>
-          </div>
-        </div>
-      </section>
+      ) : (
+        <>
+          {/* SECCIÓN 1 — FICHA TÉCNICA COMPLETA */}
+          <section className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
+            <div className="bg-[#0b5394] text-white px-4 py-2.5 font-black text-xs tracking-wide uppercase flex items-center justify-between">
+              <span className="flex items-center gap-2">
+                <FileText className="w-4 h-4" />
+                <span>DETALLES DEL PROYECTO — FICHA TÉCNICA</span>
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[10px] bg-emerald-500/20 text-emerald-100 border border-emerald-300/40 px-2 py-0.5 rounded font-bold">
+                  Originalidad: {ficha?.originalidad_porcentaje ?? Number(Math.max(0, 100 - (ficha?.similitud_porcentaje ?? 0)).toFixed(1))}% ({ficha?.similitud_porcentaje ?? 0}% Sim.)
+                </span>
+                <span className="font-mono text-[11px] bg-white/15 px-2.5 py-0.5 rounded">
+                  {ficha?.codigo || expediente.codigo_proyecto_institucional || expediente.codigo_std}
+                </span>
+              </div>
+            </div>
+            <div className="p-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div className="md:col-span-3">
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Título de la Investigación</span>
+                <p className="font-bold text-slate-900 dark:text-white text-sm mt-0.5">
+                  {ficha?.titulo || expediente.titulo}
+                </p>
+              </div>
 
-      {/* 3. AUTORES DEL PROYECTO */}
-      <section className="border border-slate-300 dark:border-slate-700 rounded-md overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
-        <div className="bg-[#0b5394] text-white px-4 py-2 font-black text-xs tracking-wide uppercase flex items-center gap-2">
-          <Users className="w-4 h-4" />
-          <span>AUTORES DEL PROYECTO</span>
-        </div>
-        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase">Autor Principal (Tesista):</span>
-            <p className="font-bold text-slate-900 dark:text-white">{expediente.tesista_nombre}</p>
-          </div>
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase">Segundo Autor (Coautor):</span>
-            <p className="font-semibold text-slate-600 dark:text-slate-300">
-              {expediente.coautor_nombre || 'Investigación Individual'}
-            </p>
-          </div>
-        </div>
-      </section>
+              <div className="md:col-span-3">
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Resumen</span>
+                <p className="text-slate-700 dark:text-slate-300 mt-0.5 leading-relaxed">
+                  {ficha?.resumen || expediente.resumen || 'No registrado'}
+                </p>
+              </div>
 
-      {/* 4. ASESOR DEL PROYECTO */}
-      <section className="border border-slate-300 dark:border-slate-700 rounded-md overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
-        <div className="bg-[#0b5394] text-white px-4 py-2 font-black text-xs tracking-wide uppercase flex items-center gap-2">
-          <UserCheck className="w-4 h-4" />
-          <span>ASESOR DEL PROYECTO</span>
-        </div>
-        <div className="p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <p className="font-bold text-slate-900 dark:text-white">{expediente.asesor_nombre || 'Por designar'}</p>
-          <span className="px-2.5 py-0.5 rounded bg-blue-50 text-[#0b5394] font-bold">
-            {expediente.resolucion_asesor_nro ? `Designado: ${expediente.resolucion_asesor_nro}` : 'Pendiente RD de designación'}
-          </span>
-        </div>
-      </section>
+              <div className="md:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+                <div>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase">Objetivo General</span>
+                  <p className="text-slate-700 dark:text-slate-200 mt-0.5 leading-relaxed">
+                    {ficha?.objetivo_general || expediente.objetivos || 'No registrado'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase">Objetivos Específicos</span>
+                  <p className="text-slate-700 dark:text-slate-200 mt-0.5 leading-relaxed">
+                    {ficha?.objetivos_especificos || expediente.problema || 'No registrado'}
+                  </p>
+                </div>
+              </div>
 
-      {/* 5. CO ASESOR DEL PROYECTO */}
-      <section className="border border-slate-300 dark:border-slate-700 rounded-md overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
-        <div className="bg-[#0b5394] text-white px-4 py-2 font-black text-xs tracking-wide uppercase flex items-center gap-2">
-          <UserCheck className="w-4 h-4" />
-          <span>CO ASESOR DEL PROYECTO</span>
-        </div>
-        <div className="p-4 text-xs">
-          <p className="font-semibold text-slate-700 dark:text-slate-300">
-            {expediente.coasesor_nombre || 'No registrado'}
-          </p>
-        </div>
-      </section>
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Código Institucional / Trámite STD</span>
+                <p className="font-mono font-bold text-[#0b5394] dark:text-sky-300 mt-0.5">
+                  {ficha?.codigo || expediente.codigo_proyecto_institucional || 'En asignación'} •{' '}
+                  {ficha?.codigo_tramite_std_externo ||
+                    expediente.codigo_tramite_std_externo ||
+                    (expediente.requiere_checklist_etapa1 ? 'Pendiente de Mesa de Partes Virtual' : ficha?.codigo_std || expediente.codigo_std || 'Sin STD')}
+                </p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Tipo de Proyecto</span>
+                <p className="font-semibold mt-0.5">{ficha?.tipo_proyecto || expediente.modalidad_titulacion || 'Tesis'}</p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Escuela Profesional</span>
+                <p className="font-semibold mt-0.5">{ficha?.escuela_profesional || expediente.escuela_profesional}</p>
+              </div>
 
-      {/* 6. FASES DEL PROYECTO */}
-      <section className="border border-slate-300 dark:border-slate-700 rounded-md overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
-        <div className="bg-[#0b5394] text-white px-4 py-2 font-black text-xs tracking-wide uppercase flex items-center gap-2">
-          <Award className="w-4 h-4" />
-          <span>FASES DEL PROYECTO</span>
-        </div>
-        <div className="p-4 space-y-2.5">
-          {FASES.map(fase => {
-            const done = faseCumplida(fase.num);
-            const isOpen = expandedPhase === fase.num;
-            return (
-              <div
-                key={fase.num}
-                className={`border rounded-md transition-colors ${
-                  done
-                    ? 'border-emerald-300 bg-white dark:bg-slate-900'
-                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900'
-                }`}
-              >
-                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {done ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    ) : (
-                      <Clock className="w-4 h-4 text-[#0b5394] dark:text-sky-400 shrink-0" />
-                    )}
-                    <span className="text-xs font-black text-slate-800 dark:text-slate-100 truncate">
-                      {fase.num}. {fase.titulo}
-                    </span>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                        done
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                      }`}
-                    >
-                      {done ? 'COMPLETADO' : 'EN PROCESO / PENDIENTE'}
-                    </span>
-                  </div>
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">
+                  Tipo de Diseño
+                  {ficha?.tipo_diseno_ayuda && <TooltipAyuda titulo={ficha.tipo_diseno} texto={ficha.tipo_diseno_ayuda} />}
+                </span>
+                <p className="font-semibold mt-0.5">{ficha?.tipo_diseno || 'Tecnológica Innovadora Total'}</p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">
+                  Tipo de Investigación
+                  {ficha?.tipo_investigacion_ayuda && (
+                    <TooltipAyuda titulo={ficha.tipo_investigacion} texto={ficha.tipo_investigacion_ayuda} />
+                  )}
+                </span>
+                <p className="font-semibold mt-0.5">{ficha?.tipo_investigacion || 'Investigación Aplicada'}</p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Duración / Inicio</span>
+                <p className="font-semibold mt-0.5">
+                  {ficha?.duracion_meses || 12} meses • Inicio: {ficha?.fecha_inicio || expediente.fecha_creacion}
+                </p>
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Área de Investigación</span>
+                <p className="font-semibold mt-0.5">
+                  {ficha?.area_codigo ? `${ficha.area_codigo} — ` : ''}
+                  {ficha?.area_nombre || 'Ingeniería y Tecnología'}
+                </p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Línea de Investigación</span>
+                <p className="font-semibold mt-0.5">
+                  {ficha?.linea_codigo ? `${ficha.linea_codigo} — ` : ''}
+                  {ficha?.linea_nombre || expediente.linea_investigacion}
+                </p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Sublínea de Investigación</span>
+                <p className="font-semibold mt-0.5">
+                  {ficha?.sublinea_codigo ? `${ficha.sublinea_codigo} — ` : ''}
+                  {ficha?.sublinea_nombre || expediente.sublinea_investigacion || 'No especificada'}
+                </p>
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Tipo de Financiamiento</span>
+                <p className="font-semibold mt-0.5">{ficha?.tipo_financiamiento || 'Autofinanciado'}</p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Monto de Financiamiento</span>
+                <p className="font-mono font-semibold mt-0.5">
+                  {ficha?.monto_financiamiento !== null && ficha?.monto_financiamiento !== undefined
+                    ? `S/ ${Number(ficha.monto_financiamiento).toLocaleString('es-PE', { minimumFractionDigits: 2 })}`
+                    : 'No aplica / S/ 0.00'}
+                </p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Código Radar de Pertinencia</span>
+                <p className="font-mono font-semibold mt-0.5">
+                  {ficha?.codigo_publicacion || expediente.radar_codigo_publicacion || 'No vinculado'}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* SECCIÓN 2 — DATOS DEL TRÁMITE */}
+          <section className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
+            <div className="bg-[#0b5394] text-white px-4 py-2.5 font-black text-xs tracking-wide uppercase flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4" />
+              <span>DATOS DEL TRÁMITE</span>
+            </div>
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+                <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">Archivo Final del Trámite</span>
+                {tramite?.archivo_final_url && isRealPdfUrl(tramite.archivo_final_url) ? (
                   <button
                     type="button"
-                    onClick={() => setExpandedPhase(isOpen ? null : fase.num)}
-                    className="px-3 py-1.5 bg-[#0b5394] hover:bg-[#083e70] text-white text-[11px] font-bold rounded inline-flex items-center gap-1 shrink-0"
+                    onClick={() =>
+                      openDoc(
+                        'CONSTANCIA_ENTREGA_FINAL',
+                        expediente,
+                        tramite.archivo_final_url,
+                        `Tesis_Final_${ficha?.codigo || expediente.codigo_std}.pdf`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#0b5394] text-white font-bold text-[11px]"
                   >
-                    <span>DETALLES</span>
-                    {isOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Ver Documento Final PDF</span>
                   </button>
-                </div>
+                ) : (
+                  <p className="font-semibold text-slate-500">No disponible</p>
+                )}
+              </div>
 
-                {isOpen && (
-                  <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/40">
-                    {renderPhaseBody(fase.num)}
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+                <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">Calificación Final del Trámite</span>
+                {tramite?.calificacion_final !== null && tramite?.calificacion_final !== undefined ? (
+                  <p className="font-black text-emerald-700 dark:text-emerald-300 text-sm">
+                    {tramite.calificacion_final} / 20{' '}
+                    {tramite.calificacion_cualitativa ? `(${tramite.calificacion_cualitativa})` : ''}
+                  </p>
+                ) : (
+                  <p className="font-semibold text-slate-500">No disponible</p>
+                )}
+              </div>
+
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+                <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">Trámite Expuesto</span>
+                {tramite?.tramite_expuesto ? (
+                  <p className="font-bold text-emerald-700 dark:text-emerald-300">
+                    Sí — Sustentación Pública Realizada
+                  </p>
+                ) : (
+                  <p className="font-semibold text-slate-500">No disponible</p>
+                )}
+              </div>
+
+              <div className="sm:col-span-3 pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
+                {(tramite?.formato_f1_url || ficha?.formato_f1_url) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void downloadRealPdf(
+                        (tramite?.formato_f1_url || ficha?.formato_f1_url)!,
+                        `Formato_N01_${ficha?.codigo || expediente.codigo_std}.pdf`
+                      )
+                    }
+                    className="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Descargar Formato N° 01</span>
+                  </button>
+                )}
+                {(tramite?.resolucion_asesor_nro || expediente.resolucion_asesor_nro) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openDoc(
+                        'RESOLUCION_ASESOR',
+                        {
+                          ...expediente,
+                          numero_resolucion: tramite?.resolucion_asesor_nro || expediente.resolucion_asesor_nro
+                        },
+                        tramite?.rd_asesor_url || expediente.resolucion_asesor_data?.archivo_pdf_url,
+                        `RD_Asesor_${ficha?.codigo || expediente.codigo_std}.pdf`
+                      )
+                    }
+                    className="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] inline-flex items-center gap-1.5"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>RD Asesor ({tramite?.resolucion_asesor_nro || expediente.resolucion_asesor_nro})</span>
+                  </button>
+                )}
+                {(tramite?.resolucion_jurado_nro || expediente.resolucion_jurado_nro) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openDoc(
+                        'RESOLUCION_JURADOS',
+                        {
+                          ...expediente,
+                          numero_resolucion: tramite?.resolucion_jurado_nro || expediente.resolucion_jurado_nro
+                        },
+                        tramite?.rd_jurado_url || expediente.resolucion_jurados_data?.archivo_pdf_url,
+                        `RD_Jurado_${ficha?.codigo || expediente.codigo_std}.pdf`
+                      )
+                    }
+                    className="px-3 py-1.5 rounded bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-[11px] inline-flex items-center gap-1.5"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>RD Jurado ({tramite?.resolucion_jurado_nro || expediente.resolucion_jurado_nro})</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* SECCIÓN 3 — TABLAS AUTORES Y ASESOR DEL PROYECTO */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Tabla Autores del Proyecto */}
+            <section className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
+              <div className="bg-[#0b5394] text-white px-4 py-2.5 font-black text-xs tracking-wide uppercase flex items-center gap-2">
+                <Users className="w-4 h-4" />
+                <span>AUTORES DEL PROYECTO</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-[10px] uppercase text-slate-500">
+                      <th className="py-2 px-3 font-black">N°</th>
+                      <th className="py-2 px-3 font-black">Apellido Paterno</th>
+                      <th className="py-2 px-3 font-black">Apellido Materno</th>
+                      <th className="py-2 px-3 font-black">Nombres</th>
+                      <th className="py-2 px-3 font-black text-right">Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {autores.map((a, idx) => (
+                      <tr key={a.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-3 font-mono font-bold text-slate-500">{idx + 1}</td>
+                        <td className="py-2.5 px-3 font-semibold">{a.apellido_paterno}</td>
+                        <td className="py-2.5 px-3 font-semibold">{a.apellido_materno}</td>
+                        <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">{a.nombres}</td>
+                        <td className="py-2.5 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setPersonaDetalleModal({ tipo: 'AUTOR', data: a })}
+                            className="px-2.5 py-1 rounded bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-[11px] inline-flex items-center gap-1"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Detalles</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* Tabla Asesor del Proyecto */}
+            <section className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
+              <div className="bg-[#0b5394] text-white px-4 py-2.5 font-black text-xs tracking-wide uppercase flex items-center gap-2">
+                <UserCheck className="w-4 h-4" />
+                <span>ASESOR DEL PROYECTO</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-[10px] uppercase text-slate-500">
+                      <th className="py-2 px-3 font-black">N°</th>
+                      <th className="py-2 px-3 font-black">Apellido Paterno</th>
+                      <th className="py-2 px-3 font-black">Apellido Materno</th>
+                      <th className="py-2 px-3 font-black">Nombres</th>
+                      <th className="py-2 px-3 font-black text-right">Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {asesores.map((as, idx) => (
+                      <tr key={as.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-3 font-mono font-bold text-slate-500">{idx + 1}</td>
+                        <td className="py-2.5 px-3 font-semibold">{as.apellido_paterno}</td>
+                        <td className="py-2.5 px-3 font-semibold">{as.apellido_materno}</td>
+                        <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
+                          {as.nombres}
+                          <span className="ml-1.5 text-[10px] font-normal text-slate-500">({as.rol_asesor})</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setPersonaDetalleModal({ tipo: 'ASESOR', data: as })}
+                            className="px-2.5 py-1 rounded bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-[11px] inline-flex items-center gap-1"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Detalles</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+          {/* SECCIÓN 4 — FASES DEL PROYECTO (HISTORIAL CRONOLÓGICO) */}
+          <section className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
+            <div className="bg-[#0b5394] text-white px-4 py-2.5 font-black text-xs tracking-wide uppercase flex items-center gap-2">
+              <Award className="w-4 h-4" />
+              <span>FASES DEL PROYECTO — TRAZABILIDAD Y PLAZOS</span>
+            </div>
+
+            <div className="p-4 space-y-3">
+              {fases.map(fase => {
+                const badgeClass = ESTADO_FASE_BADGE[fase.estado_fase] || ESTADO_FASE_BADGE.PENDIENTE;
+                const fechaRegLabel = fase.fecha_registro
+                  ? new Date(fase.fecha_registro).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' })
+                  : 'Pendiente de inicio';
+                const fechaCierreLabel = fase.fecha_cierre
+                  ? new Date(fase.fecha_cierre).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' })
+                  : null;
+
+                return (
+                  <div
+                    key={fase.id}
+                    className={`rounded-xl border p-4 transition-all space-y-2.5 ${
+                      fase.estado_fase === 'EN_PROCESO'
+                        ? 'border-[#0b5394] bg-blue-50/20 dark:bg-blue-950/15 shadow-xs'
+                        : fase.estado_fase === 'APROBADO'
+                        ? 'border-emerald-200 bg-emerald-50/20 dark:border-emerald-900/60 dark:bg-emerald-950/10'
+                        : fase.estado_fase === 'OBSERVADO'
+                        ? 'border-amber-300 bg-amber-50/30 dark:bg-amber-950/15'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1 flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {fase.estado_fase === 'APROBADO' ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          ) : (
+                            <Clock className="w-4 h-4 text-[#0b5394] dark:text-sky-400 shrink-0" />
+                          )}
+                          <h4 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white uppercase">
+                            {fase.orden}. {fase.nombre_fase}
+                          </h4>
+                          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black border ${badgeClass}`}>
+                            {fase.estado_fase.replace('_', ' ')}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono text-[10px] font-bold">
+                            Plazo: {fase.plazo_dias_habiles} días hábiles
+                          </span>
+                          {fase.archivo_bloqueado && (
+                            <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200 font-bold text-[10px] inline-flex items-center gap-1">
+                              <Lock className="w-3 h-3" />
+                              <span>Archivo Inmutable</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                          {fase.descripcion_institucional}
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500 pt-1">
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="w-3.5 h-3.5 text-[#0b5394]" />
+                            <strong>Registro:</strong> {fechaRegLabel}
+                          </span>
+                          {fechaCierreLabel && (
+                            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <strong>Cierre:</strong> {fechaCierreLabel}
+                            </span>
+                          )}
+                          {fase.documentos.length > 0 && (
+                            <span className="font-mono font-bold text-[#0b5394] dark:text-sky-300">
+                              {fase.documentos.length} archivo(s) adjunto(s)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFaseUploadFile(null);
+                          setShowObsBox(false);
+                          setActiveFaseDrawer(fase);
+                        }}
+                        className="px-3.5 py-2 bg-[#0b5394] hover:bg-[#083e70] text-white text-xs font-bold rounded-lg inline-flex items-center gap-1.5 shrink-0 shadow-xs"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Detalles</span>
+                      </button>
+                    </div>
+
+                    {/* Alerta roja obligatoria en Presentación de Anteproyecto */}
+                    {fase.advertencia_critica && (
+                      <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200 text-xs flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <p className="font-bold leading-relaxed">{fase.advertencia_critica}</p>
+                      </div>
+                    )}
+
+                    {fase.observaciones && (
+                      <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs">
+                        <strong>Observación registrada:</strong> {fase.observaciones}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* MODAL DETALLES DE AUTOR / ASESOR */}
+      {personaDetalleModal && (
+        <div
+          className="fixed inset-0 z-[9996] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPersonaDetalleModal(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="bg-[#0b5394] text-white px-5 py-3.5 flex items-center justify-between">
+              <h4 className="font-black text-xs uppercase tracking-wider">
+                {personaDetalleModal.tipo === 'AUTOR' ? 'Detalles del Autor' : 'Detalles del Asesor'}
+              </h4>
+              <button type="button" onClick={() => setPersonaDetalleModal(null)} className="text-white/80 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs text-slate-700 dark:text-slate-200">
+              <div>
+                <span className="text-[10px] font-bold uppercase text-slate-400">Nombre Completo</span>
+                <p className="font-black text-sm text-slate-900 dark:text-white mt-0.5">
+                  {personaDetalleModal.data.nombres} {personaDetalleModal.data.apellido_paterno}{' '}
+                  {personaDetalleModal.data.apellido_materno}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                    <Mail className="w-3 h-3" /> Correo Electrónico
+                  </span>
+                  <p className="font-semibold mt-0.5 break-all">{personaDetalleModal.data.email || 'No registrado'}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                    <Phone className="w-3 h-3" /> Celular
+                  </span>
+                  <p className="font-mono font-semibold mt-0.5">{personaDetalleModal.data.celular || 'No registrado'}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400">DNI</span>
+                  <p className="font-mono font-semibold mt-0.5">{personaDetalleModal.data.dni || 'No registrado'}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400">ORCID</span>
+                  <p className="font-mono font-semibold mt-0.5">{personaDetalleModal.data.orcid || 'No registrado'}</p>
+                </div>
+              </div>
+
+              {personaDetalleModal.tipo === 'AUTOR' ? (
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <p>
+                    <strong>Código Universitario:</strong>{' '}
+                    {(personaDetalleModal.data as AutorDetalleItem).codigo_universitario || 'No registrado'}
+                  </p>
+                  <p>
+                    <strong>Escuela Profesional:</strong>{' '}
+                    {(personaDetalleModal.data as AutorDetalleItem).escuela_nombre || ficha?.escuela_profesional}
+                  </p>
+                </div>
+              ) : (
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <p>
+                    <strong>Especialidad:</strong>{' '}
+                    {(personaDetalleModal.data as AsesorDetalleItem).especialidad || 'No especificada'}
+                  </p>
+                  <p>
+                    <strong>Categoría Docente:</strong>{' '}
+                    {(personaDetalleModal.data as AsesorDetalleItem).categoria_docente || 'Principal'}
+                    {(personaDetalleModal.data as AsesorDetalleItem).es_renacyt
+                      ? ` • RENACYT ${(personaDetalleModal.data as AsesorDetalleItem).codigo_renacyt || ''}`
+                      : ''}
+                  </p>
+                  <p>
+                    <strong>Designación:</strong>{' '}
+                    {(personaDetalleModal.data as AsesorDetalleItem).resolucion_nro ||
+                      (personaDetalleModal.data as AsesorDetalleItem).estado_designacion}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPersonaDetalleModal(null)}
+                  className="px-4 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-200"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DETALLES DE FASE (ARCHIVOS, INMUTABILIDAD Y ACCIONES CONTROLADAS) */}
+      {activeFaseDrawer && (
+        <div
+          className="fixed inset-0 z-[9996] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setActiveFaseDrawer(null)}
+        >
+          <div
+            className="w-full max-w-3xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="bg-[#0b5394] text-white px-5 py-3.5 flex items-center justify-between shrink-0">
+              <div>
+                <h4 className="font-black text-xs sm:text-sm uppercase tracking-wide">
+                  Fase {activeFaseDrawer.orden}: {activeFaseDrawer.nombre_fase}
+                </h4>
+                <p className="text-[11px] text-blue-100">
+                  Estado: {activeFaseDrawer.estado_fase} • Plazo: {activeFaseDrawer.plazo_dias_habiles} días hábiles
+                </p>
+              </div>
+              <button type="button" onClick={() => setActiveFaseDrawer(null)} className="text-white/80 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                {activeFaseDrawer.descripcion_institucional}
+              </p>
+
+              {activeFaseDrawer.advertencia_critica && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-300 text-rose-900 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <p className="font-bold">{activeFaseDrawer.advertencia_critica}</p>
+                </div>
+              )}
+
+              {activeFaseDrawer.archivo_bloqueado && (
+                <div className="p-3 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 flex items-center gap-2.5 text-slate-800 dark:text-slate-200 font-bold">
+                  <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>
+                    Archivo bloqueado e inmutable: Ya fue enviado a revisión oficial y no admite modificaciones ni eliminaciones.
+                  </span>
+                </div>
+              )}
+
+              {/* Documentos de esta fase */}
+              <div className="space-y-2">
+                <h5 className="font-black text-[11px] uppercase text-slate-500">Documentos Registrados en esta Fase</h5>
+                {activeFaseDrawer.documentos.length === 0 ? (
+                  <p className="text-slate-500 italic p-3 rounded border border-dashed border-slate-300 dark:border-slate-700">
+                    Aún no se han cargado archivos PDF en esta fase.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {activeFaseDrawer.documentos.map(doc => (
+                      <div
+                        key={doc.id}
+                        className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-900 dark:text-white truncate">{doc.nombre_archivo}</p>
+                          <p className="text-[10px] font-mono text-slate-500">
+                            {doc.tipo_documento} • Estado: {doc.estado_documento}
+                            {doc.hash_sha256 ? ` • SHA256: ${doc.hash_sha256.slice(0, 12)}...` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openDoc('FORMATO_A1', expediente, doc.archivo_url, doc.nombre_archivo)}
+                            className="px-2.5 py-1 rounded bg-[#0b5394] text-white font-bold text-[11px] inline-flex items-center gap-1"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Ver PDF</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void downloadRealPdf(doc.archivo_url, doc.nombre_archivo)}
+                            className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold text-[11px] inline-flex items-center gap-1"
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>Descargar</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
-            );
-          })}
+
+              {/* Subida habilitada solo si el rol/estado lo permite y archivo_bloqueado === false */}
+              {canUploadInFase(activeFaseDrawer) && (
+                <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/40 dark:bg-blue-950/20 space-y-3">
+                  <h5 className="font-black text-xs text-[#0b5394] dark:text-sky-300 uppercase">
+                    Subir Documento PDF a {activeFaseDrawer.nombre_fase}
+                  </h5>
+                  {activeFaseDrawer.codigo_fase === 'VERIFICAR_REQUISITOS' && (
+                    <div>
+                      <label className="block font-bold mb-1">Tipo de Requisito</label>
+                      <select
+                        value={faseTipoDoc}
+                        onChange={e => setFaseTipoDoc(e.target.value)}
+                        className="w-full sm:w-auto px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      >
+                        <option value="FUT_DESIGNACION_ASESOR">1. F.U.T. presentado (Firmado)</option>
+                        <option value="FORMATO_01_FIRMADO">2. FORMATO 01 – Firmado por Asesor, Coasesor y Tesistas</option>
+                        <option value="BACHILLER_O_HISTORIAL">3. Grado Académico de Bachiller y/o Historial Académico</option>
+                      </select>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <input
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      onChange={e => setFaseUploadFile(e.target.files?.[0] || null)}
+                      className="text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-[#0b5394] file:text-white file:font-bold"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyFaseAction || !faseUploadFile}
+                      onClick={() => handleUploadFasePdf(activeFaseDrawer)}
+                      className="px-4 py-2 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-45"
+                    >
+                      {busyFaseAction ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                      <span>Subir PDF</span>
+                    </button>
+                  </div>
+
+                  {/* Confirmación e Inmutabilidad de Anteproyecto */}
+                  {activeFaseDrawer.codigo_fase === 'PRESENTACION_ANTEPROYECTO' &&
+                    activeFaseDrawer.documentos.length > 0 &&
+                    isTesista && (
+                      <div className="pt-2 border-t border-blue-200 dark:border-blue-800 flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                          Al confirmar, el archivo quedará bloqueado permanentemente para revisión.
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busyFaseAction}
+                          onClick={() => handleConfirmarEnvioFase(activeFaseDrawer)}
+                          className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black inline-flex items-center gap-1.5 shadow-sm"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Confirmar y Enviar a Revisión</span>
+                        </button>
+                      </div>
+                    )}
+                </div>
+              )}
+
+              {/* Paneles complementarios por etapa */}
+              {renderFaseExtras(activeFaseDrawer)}
+
+              {/* Controles de Aprobación / Observación según rol (Regla estricta de Turno Único) */}
+              {(() => {
+                const perm = canApproveFase(activeFaseDrawer);
+                if (!perm.allowed) {
+                  if (['EN_PROCESO', 'OBSERVADO'].includes(activeFaseDrawer.estado_fase)) {
+                    return (
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                        <span>
+                          <strong>Vista de Solo Lectura ({currentUser.rol}):</strong>{' '}
+                          {turnoActual.esTurnoUsuario
+                            ? 'Complete los requisitos previos de esta fase para habilitar el cierre.'
+                            : `El turno actual corresponde a ${turnoActual.rolEnTurno} (${turnoActual.accionPendiente}).`}
+                        </span>
+                      </div>
+                    );
+                  }
+                  return null;
+                }
+                return (
+                  <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2.5">
+                    {showObsBox && (
+                      <div className="space-y-2">
+                        <textarea
+                          rows={2}
+                          value={observacionInput}
+                          onChange={e => setObservacionInput(e.target.value)}
+                          placeholder="Escriba la observación detallada para el tesista..."
+                          className="w-full p-2.5 rounded-lg border border-amber-300 bg-amber-50/40 text-xs"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowObsBox(false)}
+                            className="px-3 py-1.5 rounded border border-slate-300 font-bold"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyFaseAction}
+                            onClick={() => handleAvanzarFase(activeFaseDrawer, 'OBSERVAR')}
+                            className="px-3.5 py-1.5 rounded bg-amber-500 hover:bg-amber-600 text-slate-950 font-black"
+                          >
+                            Confirmar Observación
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {!showObsBox && (
+                        <button
+                          type="button"
+                          disabled={busyFaseAction}
+                          onClick={() => setShowObsBox(true)}
+                          className="px-3.5 py-2 rounded-lg border border-amber-400 text-amber-800 hover:bg-amber-50 font-bold"
+                        >
+                          Observar Fase
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busyFaseAction}
+                        onClick={() => handleAvanzarFase(activeFaseDrawer, 'APROBAR')}
+                        className="px-4 py-2 rounded-lg bg-[#146c43] hover:bg-[#105736] text-white font-bold inline-flex items-center gap-1.5 shadow-sm disabled:opacity-45"
+                      >
+                        {busyFaseAction ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                        <span>{perm.label}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
         </div>
-      </section>
+      )}
 
       {docModal.isOpen && (
         <DocumentViewerModal
@@ -864,6 +1555,8 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
           onClose={() => setDocModal(prev => ({ ...prev, isOpen: false }))}
           tipo={docModal.tipo}
           data={docModal.data}
+          pdfUrl={docModal.pdfUrl}
+          pdfNombre={docModal.pdfNombre}
         />
       )}
     </div>

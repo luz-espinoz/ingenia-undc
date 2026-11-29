@@ -15,6 +15,7 @@ export type RolUsuario =
 
 export interface Usuario {
   id: string;
+  username?: string;
   nombre: string;
   email: string;
   rol: RolUsuario;
@@ -25,7 +26,12 @@ export interface Usuario {
   estado_gedipi: 'ACTIVO' | 'PENDIENTE' | 'SUSPENDIDO';
   cargo_especifico?: string; // e.g. "Presidente de Jurado", "Director de Unidad", "Jefe de OPP"
   avatar?: string;
+  celular?: string;
+  orcid?: string;
+  google_sub?: string;
   debe_cambiar_clave?: boolean;
+  debe_cambiar_password?: boolean;
+  activo?: boolean;
   password_temporal?: string;
   password_personalizada?: string;
 }
@@ -144,6 +150,34 @@ export interface ResolucionDecanalData {
   firma_decano: string;
   firma_secretario_academico: string;
   qr_autenticacion: string;
+  archivo_pdf_url?: string;
+  archivo_pdf_nombre?: string;
+  hash_pdf_sha256?: string;
+  fecha_derivacion_ui?: string;
+  codigo_cargo_derivacion_decano?: string;
+  proveido_derivacion_decano?: string;
+  derivado_a_ui_por?: string;
+  recepcionada_ui?: boolean;
+  fecha_recepcion_ui?: string;
+  usuario_receptor_ui?: string;
+  codigo_cargo_recepcion_ui?: string;
+  proveido_recepcion_ui?: string;
+}
+
+export interface SolicitudJuradoFutData {
+  codigo_fut: string;
+  petitorio: string;
+  fecha_ingreso: string;
+  solicitante_id?: string;
+  solicitante_nombre?: string;
+  archivo_pdf_url: string;
+  archivo_pdf_nombre?: string;
+  hash_pdf_sha256?: string;
+  cargo_recepcion_mp?: string;
+  fecha_recepcion_mp?: string;
+  receptor_mp?: string;
+  proveido_derivacion_mp?: string;
+  derivado_a_ui?: boolean;
 }
 
 export interface TernaJuradosData {
@@ -157,37 +191,191 @@ export interface TernaJuradosData {
   incompatibilidades_validadas: boolean;
 }
 
+export type TipoDocumentoRequisitoEtapa1 =
+  | 'FUT_DESIGNACION_ASESOR'
+  | 'FORMATO_01_FIRMADO'
+  | 'BACHILLER_O_HISTORIAL'
+  | 'DJ_ASESOR_EXTERNO';
+
+export type EstadoVerificacionDocumento =
+  | 'PENDIENTE_CARGA'
+  | 'PENDIENTE'
+  | 'PRESENTADO'
+  | 'VERIFICADO'
+  | 'OBSERVADO';
+
+export type EstadoStdEtapa1 =
+  | 'PENDIENTE_MESA_PARTES'
+  | 'INGRESADO_STD'
+  | 'DERIVADO_A_UI'
+  | 'OBSERVADO_STD'
+  | 'VERIFICADO_UI';
+
+export type EstadoEleccionJurado =
+  | 'NO_INICIADO'
+  | 'EN_MESA_PARTES'
+  | 'EN_UI'
+  | 'EN_COMITE_INVESTIGACION'
+  | 'EN_DECANATO_RD'
+  | 'JURADO_DESIGNADO';
+
+export type TipoTramiteMesaPartes =
+  | 'FUT_DESIGNACION_ASESOR'
+  | 'FUT_DESIGNACION_JURADO'
+  | 'FUT_FECHA_SUSTENTACION';
+
+export type EstadoTramiteMesaPartes =
+  | 'INGRESADO'
+  | 'EN_REVISION_STD'
+  | 'OBSERVADO'
+  | 'SUBSANADO'
+  | 'DERIVADO_A_UI';
+
+export interface ArchivoTramiteMesaPartes {
+  tipo_documento: string;
+  nombre_archivo: string;
+  archivo_url: string;
+  hash_sha256?: string;
+  tamano_bytes?: number;
+}
+
+export interface TramiteMesaPartesItem {
+  id: string;
+  codigo_std: string;
+  expediente_id: string;
+  remitente_usuario_id: string;
+  tipo_persona: string;
+  dni_remitente: string;
+  tipo_tramite: TipoTramiteMesaPartes;
+  asunto: string;
+  estado_std: EstadoTramiteMesaPartes;
+  motivo_observacion?: string | null;
+  cargo_pdf_url?: string | null;
+  cargo_hash_sha256?: string | null;
+  archivos_json: ArchivoTramiteMesaPartes[];
+  fecha_ingreso: string;
+  fecha_derivacion?: string | null;
+  atendido_por_usuario_id?: string | null;
+  updated_at?: string;
+  // Campos enriquecidos desde JOIN en /api/mesa-partes/bandeja
+  codigo_proyecto?: string;
+  titulo_proyecto?: string;
+  escuela_profesional?: string;
+  turno_rol?: string;
+  estado_eleccion_jurado?: EstadoEleccionJurado;
+  remitente_nombre?: string;
+  remitente_email?: string;
+  remitente_celular?: string;
+}
+
+export interface DocumentoExpediente {
+  id: string;
+  expediente_id?: string;
+  solicitud_id?: string;
+  tipo_documento: TipoDocumentoRequisitoEtapa1 | string;
+  titulo_requisito?: string;
+  nombre_archivo?: string;
+  archivo_url?: string;
+  hash_sha256?: string;
+  tamano_bytes?: number;
+  obligatorio: boolean;
+  estado_verificacion: EstadoVerificacionDocumento;
+  verificado_por?: string;
+  fecha_verificacion?: string;
+  observacion?: string;
+  fecha_carga?: string;
+}
+
 export type SubactividadEtapa1 =
   | 'SOLICITUD_USUARIO'
   | 'REGISTRO_PROPUESTA'
   | 'VERIFICACION_BOT'
   | 'INGRESADO_STD'
   | 'PENDIENTE_DERIVACION_STD'
+  | 'OBSERVADO_STD'
   | 'DERIVADO_UNIDAD'
   | 'EN_EVALUACION_ASESOR_UI'
+  | 'OBSERVADO_UI'
   | 'INFORME_TECNICO_EMITIDO'
   | 'PENDIENTE_RD_ASESOR'
   | 'RESOLUCION_EMITIDA'
+  | 'RD_ASESOR_DERIVADA_UI'
+  | 'RD_ASESOR_RECEPCIONADA_UI'
   | 'NOTIFICADO_ETAPA2';
+
+export type EstadoFlujoSolicitudUsuario =
+  | 'EN_MESA_PARTES'
+  | 'OBSERVADO_STD'
+  | 'DERIVADO_A_UI'
+  | 'APROBADO'
+  | 'RECHAZADO';
 
 export interface SolicitudUsuarioGEDIPI {
   id: string;
+  codigo_std?: string;
   tesista_nombre: string;
+  nombres?: string;
+  apellido_paterno?: string;
+  apellido_materno?: string;
   tesista_email: string;
   tesista_dni: string;
   tesista_codigo: string;
+  celular?: string;
   facultad: string;
   escuela_profesional: string;
   fecha_solicitud: string;
-  estado: 'PENDIENTE' | 'APROBADO' | 'RECHAZADO';
+  estado: 'PENDIENTE' | 'APROBADO' | 'OBSERVADO' | 'RECHAZADO';
+  estado_flujo?: EstadoFlujoSolicitudUsuario;
+  google_verificado?: boolean;
+  usuario_creado_id?: string;
+  username_generado?: string;
+  motivo_observacion?: string;
+  documento_sustento_url?: string;
+  documento_sustento_nombre?: string;
+  documento_sustento_hash?: string;
+  sustento_pdf_url?: string;
+  sustento_nombre?: string;
+  cargo_pdf_url?: string;
+  fecha_derivacion?: string;
+  fecha_aprobacion?: string;
   observaciones?: string;
   password_temporal?: string;
+}
+
+export interface SolicitudUsuarioApiItem {
+  id: string;
+  codigo_std: string | null;
+  dni_codigo: string;
+  nombres?: string;
+  apellido_paterno?: string;
+  apellido_materno?: string;
+  nombres_apellidos: string;
+  email_institucional: string;
+  celular?: string;
+  escuela_profesional: string;
+  facultad?: string;
+  google_verificado: boolean;
+  sustento_pdf_url: string | null;
+  sustento_nombre?: string;
+  cargo_pdf_url: string | null;
+  estado: 'PENDIENTE' | 'APROBADO' | 'OBSERVADO' | 'RECHAZADO';
+  estado_flujo: EstadoFlujoSolicitudUsuario;
+  motivo_observacion: string | null;
+  usuario_creado_id: string | null;
+  username_generado?: string | null;
+  derivado_por_usuario_id?: string | null;
+  fecha_solicitud: string | null;
+  fecha_derivacion?: string | null;
+  aprobado_por_usuario_id?: string | null;
+  fecha_aprobacion?: string | null;
 }
 
 export type SubactividadEtapa2 =
   | 'SUBIDA_PROYECTO'
   | 'REVISION_VBO_ASESOR'
   | 'BOT_ANTIPLAGIO_COMPLETO'
+  | 'FUT_INGRESADO_STD'
+  | 'FUT_DERIVADO_UI'
   | 'DERIVACION_COMITE'
   | 'SESION_COMITE_TERNA'
   | 'RESOLUCION_DECANATO_JURADOS'
@@ -309,6 +497,19 @@ export type NivelAcademicoUNDC = 'PREGRADO' | 'POSGRADO' | 'SEGUNDA_ESPECIALIDAD
 export interface ExpedienteTitulacion {
   id: string;
   codigo_std: string;
+  codigo_proyecto_institucional?: string;
+  anteproyecto_bloqueado?: boolean;
+  duracion_meses?: number;
+  objetivo_general?: string;
+  objetivos_especificos?: string;
+  area_id?: string;
+  linea_id?: string;
+  sublinea_id?: string;
+  tipo_proyecto_id?: string;
+  tipo_diseno_id?: string;
+  tipo_investigacion_id?: string;
+  tipo_financiamiento_id?: string | null;
+  monto_financiamiento?: number | null;
   nivel_academico?: NivelAcademicoUNDC;
   modalidad_titulacion?: ModalidadTitulacionUNDC;
   radar_codigo_publicacion?: string;
@@ -366,13 +567,34 @@ export interface ExpedienteTitulacion {
   facultad: string;
   escuela_profesional: string;
   formato_a1_url?: string;
+  formato_f1_url?: string;
+  formato_f1_nombre?: string;
+  formato_f1_hash_sha256?: string;
+  fut_designacion_url?: string;
+  fut_designacion_nombre?: string;
+  cargo_std_etapa1_url?: string;
+  codigo_tramite_std_externo?: string | null;
+  fecha_ingreso_std_externo?: string | null;
+  estado_std_etapa1?: EstadoStdEtapa1;
+  observacion_std_etapa1?: string;
+  requiere_checklist_etapa1?: boolean;
+  turno_rol?: string;
+  turno_descripcion?: string;
+  estado_eleccion_jurado?: EstadoEleccionJurado;
+  documentos_requisitos?: DocumentoExpediente[];
   fut_url?: string;
+  fut_jurado_url?: string;
+  fut_jurado_nombre?: string;
+  fut_jurado_hash_sha256?: string;
+  solicitud_jurado_fut_data?: SolicitudJuradoFutData;
   proyecto_url?: string;
   proyecto_nombre?: string;
   proyecto_hash_sha256?: string;
   proyecto_tamano_bytes?: number;
   proyecto_fecha_subida?: string;
   proyecto_subsanado_url?: string;
+  proyecto_subsanado_nombre?: string;
+  proyecto_subsanado_hash_sha256?: string;
   informe_final_url?: string;
   informe_final_nombre?: string;
   informe_final_hash_sha256?: string;
@@ -629,7 +851,9 @@ export interface TramiteSTDNotificacion {
   codigo_std: string;
   origen_rol: RolUsuario;
   origen_nombre: string;
+  remitente_usuario_id?: string;
   destino_rol: RolUsuario;
+  destinatario_usuario_id?: string;
   tipo_documento: 'OFICIO' | 'RESOLUCION' | 'SOLICITUD' | 'DICTAMEN' | 'INFORME_TECNICO' | 'NOTIFICACION' | 'CONSTANCIA' | 'FUT' | 'ACTA';
   canal: 'STD' | 'Correo Electrónico' | 'Ambos';
   asunto: string;
@@ -637,6 +861,7 @@ export interface TramiteSTDNotificacion {
   leido: boolean;
   fecha: string;
   documento_url?: string;
+  documento_nombre?: string;
   prioridad: 'URGENTE' | 'ALTA' | 'NORMAL';
   // Campos explícitos para separación recibidos vs enviados y enrutamiento
   origenRol?: RolUsuario;

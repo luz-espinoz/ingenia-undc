@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Users,
   FileCheck2,
@@ -11,10 +11,11 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { ExpedienteTitulacion } from '../../types';
-import { CATALOGO_DOCENTES_UNDC } from '../../data/docentesCatalog';
-import { dbService } from '../../services/db';
+import { DocenteInvestigador } from '../../data/docentesCatalog';
+import { dbService, verificarChecklistEtapa1 } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
 import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
+import { ChecklistRequisitosEtapa1Panel } from './ChecklistRequisitosEtapa1Panel';
 
 interface SolicitudAsesorSTDFormProps {
   expediente: ExpedienteTitulacion;
@@ -25,7 +26,27 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
   expediente,
   onSubmittedToSTD
 }) => {
-  const [asesorId, setAsesorId] = useState(expediente.asesor_id || CATALOGO_DOCENTES_UNDC[0].id);
+  const [catalogoDocentes, setCatalogoDocentes] = useState<DocenteInvestigador[]>(() =>
+    dbService.getCatalogoDocentes()
+  );
+  const currentUser = dbService.getCurrentUser();
+  const tesistaUser =
+    dbService.getUsers().find(u => u.id === expediente.tesista_id) || currentUser;
+
+  useEffect(() => {
+    const unsub = dbService.subscribe(() => {
+      setCatalogoDocentes(dbService.getCatalogoDocentes());
+    });
+    return () => unsub();
+  }, []);
+
+  const [asesorId, setAsesorId] = useState(
+    () =>
+      catalogoDocentes.find(d => d.id === expediente.asesor_id || d.usuario_id === expediente.asesor_id)?.id ||
+      catalogoDocentes.find(d => d.disponible !== false)?.id ||
+      catalogoDocentes[0]?.id ||
+      'doc-001'
+  );
   const [coasesorId, setCoasesorId] = useState<string>(expediente.coasesor_id || 'none');
   const [excepcionCupo, setExcepcionCupo] = useState<boolean>(Boolean(expediente.excepcion_cupo_autorizada));
   const [justificacionCupo, setJustificacionCupo] = useState<string>(
@@ -64,11 +85,16 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
     expediente.subactividad_etapa1 === 'INGRESADO_STD' ||
       expediente.subactividad_etapa1 === 'PENDIENTE_DERIVACION_STD'
   );
+  const [checklistTick, setChecklistTick] = useState(0);
   const permisoEnviarSTD = dbService.checkPermisoAccion('E1_ENVIAR_SOLICITUD_STD', expediente);
 
-  const selectedAsesor = CATALOGO_DOCENTES_UNDC.find(d => d.id === asesorId) || CATALOGO_DOCENTES_UNDC[0];
-  const selectedCoasesor = CATALOGO_DOCENTES_UNDC.find(d => d.id === coasesorId);
-  const validacionCupo = dbService.validarCupoAsesorUNDC(asesorId, excepcionCupo);
+  const selectedAsesor =
+    catalogoDocentes.find(d => d.id === asesorId || d.usuario_id === asesorId) || catalogoDocentes[0];
+  const selectedCoasesor = catalogoDocentes.find(d => d.id === coasesorId || d.usuario_id === coasesorId);
+  const validacionCupo = dbService.validarCupoAsesorUNDC(asesorId, excepcionCupo, expediente.id);
+  const checklistDocs = dbService.getDocumentosPorExpediente(expediente.id);
+  const estadoChecklist = verificarChecklistEtapa1(checklistDocs, esAsesorExterno);
+  void checklistTick;
 
   const handleOpenDocModal = (tipo: 'FORMATO_A1' | 'FUT') => {
     setModalTipo(tipo);
@@ -81,6 +107,16 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
 
     if (!esAsesorExterno && !validacionCupo.permitido) {
       setErrorNormativo(validacionCupo.mensaje);
+      return;
+    }
+
+    if (!estadoChecklist.todosPresentados) {
+      setErrorNormativo(
+        `Candado Documental Etapa 1: ${
+          estadoChecklist.motivo ||
+          'Debe adjuntar o autogenerar en PDF todos los requisitos obligatorios (Formato F1, FUT, DNI, Constancia, Carta de Aceptación y Voucher) antes de ingresar a Mesa de Partes (STD).'
+        }`
+      );
       return;
     }
 
@@ -113,15 +149,18 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
       ...expediente,
       codigo_std: stdCode,
       radar_codigo_publicacion: radarCodigo.trim() || undefined,
-      asesor_id: esAsesorExterno ? `ext-${extDni.trim()}` : selectedAsesor.id,
+      asesor_id: esAsesorExterno ? `ext-${extDni.trim()}` : selectedAsesor.usuario_id || selectedAsesor.id,
       asesor_nombre: nombreAsesorFinal,
       es_asesor_externo: esAsesorExterno,
+      requiere_checklist_etapa1: true,
+      documentos_requisitos: dbService.getDocumentosPorExpediente(expediente.id),
       excepcion_cupo_autorizada: excepcionCupo,
       justificacion_excepcion_cupo: excepcionCupo ? justificacionCupo : undefined,
-      coasesor_id: selectedCoasesor ? selectedCoasesor.id : undefined,
+      coasesor_id: selectedCoasesor ? selectedCoasesor.usuario_id || selectedCoasesor.id : undefined,
       coasesor_nombre: selectedCoasesor ? selectedCoasesor.nombre : undefined,
+      estado_expediente: 'EN_TRAMITE',
       subactividad_etapa1: 'PENDIENTE_DERIVACION_STD',
-      comentarios_recientes: `Solicitud con FUT y Formato A1 ingresada formalmente a Mesa de Partes (STD). Código: ${stdCode}. Asesor: ${nombreAsesorFinal}.`
+      comentarios_recientes: `Solicitud con Formato F1, FUT y requisitos completos ingresada formalmente a Mesa de Partes (STD). Código: ${stdCode}. Asesor: ${nombreAsesorFinal}.`
     };
 
     dbService.updateExpediente(updated);
@@ -135,8 +174,9 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
       destino_rol: 'Mesa de Partes (STD)',
       tipo_documento: 'SOLICITUD',
       canal: 'STD',
-      asunto: `Ingreso de FUT y Formato A1 para Designación de Asesor (${stdCode})`,
-      mensaje: `El tesista ${expediente.tesista_nombre} ha ingresado su solicitud de designación de Asesor (${selectedAsesor.nombre}) adjuntando Formato A1 visado y FUT. Requiere verificación de admisibilidad por Mesa de Partes.`,
+      asunto: `Ingreso de Formato F1, FUT y Requisitos para Designación de Asesor (${stdCode})`,
+      mensaje: `El tesista ${expediente.tesista_nombre} ha ingresado su solicitud de designación de Asesor (${nombreAsesorFinal}) adjuntando Formato F1, FUT y requisitos documentales. Requiere verificación en Mesa de Partes.`,
+      documento_url: updated.formato_f1_url || dbService.getDocumentosPorExpediente(expediente.id).find(d => d.tipo_documento === 'FORMATO_F1')?.archivo_url,
       leido: false,
       prioridad: 'ALTA'
     });
@@ -151,8 +191,8 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
     asesor_propuesto_nombre: selectedAsesor.nombre,
     coasesor_propuesto_nombre: selectedCoasesor ? selectedCoasesor.nombre : undefined,
     solicitante_nombre: expediente.tesista_nombre,
-    solicitante_dni: '74125896',
-    solicitante_codigo: '202010452',
+    solicitante_dni: expediente.formato_a1_data?.tesista_dni || tesistaUser?.dni || '-',
+    solicitante_codigo: expediente.formato_a1_data?.tesista_codigo || tesistaUser?.codigo_universitario || '-',
     facultad: expediente.facultad,
     escuela: expediente.escuela_profesional
   };
@@ -190,9 +230,11 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
             onChange={e => setAsesorId(e.target.value)}
             className="w-full p-2.5 border border-slate-300 rounded-lg bg-white font-bold text-undc-primary"
           >
-            {CATALOGO_DOCENTES_UNDC.map(doc => (
-              <option key={doc.id} value={doc.id}>
-                {doc.nombre} — {doc.categoria} ({doc.dedicacion}) {doc.renacyt ? `[RENACYT: ${doc.renacyt_nivel}]` : ''}
+            {catalogoDocentes.map(doc => (
+              <option key={doc.id} value={doc.id} disabled={doc.disponible === false}>
+                {doc.disponible === false ? '[NO DISPONIBLE] ' : '[DISPONIBLE] '}
+                {doc.nombre} — {doc.categoria} ({doc.asesorias_activas}/{doc.tope_asesorias ?? 3} asesorías){' '}
+                {doc.renacyt ? `[RENACYT: ${doc.renacyt_nivel || 'Activo'}]` : ''}
               </option>
             ))}
           </select>
@@ -200,43 +242,56 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
           {/* Tarjeta de Resumen del Docente */}
           <div className="p-3 bg-white border border-slate-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold text-slate-900">{selectedAsesor.nombre}</span>
+                <span
+                  className={`font-extrabold text-[9px] px-2 py-0.5 rounded-full ${
+                    selectedAsesor.disponible === false
+                      ? 'bg-rose-100 text-rose-800'
+                      : 'bg-emerald-100 text-emerald-800'
+                  }`}
+                >
+                  {selectedAsesor.disponible === false ? 'NO DISPONIBLE' : 'DISPONIBLE'}
+                </span>
                 {selectedAsesor.renacyt && (
-                  <span className="bg-emerald-100 text-emerald-800 font-extrabold text-[9px] px-2 py-0.5 rounded-full flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                    RENACYT {selectedAsesor.renacyt_nivel}
+                  <span className="bg-blue-100 text-blue-800 font-extrabold text-[9px] px-2 py-0.5 rounded-full flex items-center gap-1">
+                    <ShieldCheck className="w-3 h-3 text-blue-600" />
+                    RENACYT {selectedAsesor.renacyt_nivel} {selectedAsesor.renacyt_codigo ? `(${selectedAsesor.renacyt_codigo})` : ''}
                   </span>
                 )}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 Líneas: {selectedAsesor.lineas_especialidad.slice(0, 2).join(' • ')}
+                {selectedAsesor.orcid ? ` • ORCID: ${selectedAsesor.orcid}` : ''}
               </p>
+              {selectedAsesor.disponible === false && selectedAsesor.motivo_indisponibilidad && (
+                <p className="text-[10px] font-bold text-rose-700 mt-0.5">
+                  Indisponibilidad: {selectedAsesor.motivo_indisponibilidad}
+                </p>
+              )}
             </div>
 
             <div className="text-right flex-shrink-0">
               <span className="text-[10px] text-slate-500 block">Cupo Art. 7 RCU 068-2026</span>
               <span
                 className={`font-bold text-xs font-mono ${
-                  selectedAsesor.asesorias_activas > 3 ? 'text-rose-600' : 'text-undc-primary'
+                  !validacionCupo.permitido ? 'text-rose-600' : 'text-undc-primary'
                 }`}
               >
-                {selectedAsesor.asesorias_activas} / 3 asesorías activas
+                {selectedAsesor.asesorias_activas} / {selectedAsesor.tope_asesorias ?? 3} asesorías activas
               </span>
               <span
                 className={`text-[9px] font-semibold block ${
-                  selectedAsesor.asesorias_activas > 3 && !excepcionCupo ? 'text-rose-600' : 'text-emerald-600'
+                  !validacionCupo.permitido ? 'text-rose-600' : 'text-emerald-600'
                 }`}
               >
-                {selectedAsesor.asesorias_activas > 3 && !excepcionCupo
-                  ? 'Cupo Excedido (Requiere Excepción UI)'
-                  : 'Cupo Habilitado'}
+                {!validacionCupo.permitido ? 'Cupo/Disponibilidad Restringida' : 'Cupo Habilitado'}
               </span>
             </div>
           </div>
 
-          {/* Alerta y Excepción de Cupo (> 3 asesorías activas - Art. 7 RCU 068-2026) */}
-          {selectedAsesor.asesorias_activas > 3 && !esAsesorExterno && (
+          {/* Alerta y Excepción de Cupo (>= 3 asesorías activas - Art. 7 RCU 068-2026) */}
+          {validacionCupo.requiereExcepcion && !esAsesorExterno && (
             <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-2">
               <div className="flex items-start gap-2 text-amber-900">
                 <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
@@ -359,11 +414,17 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
                         const f = e.target.files?.[0];
                         if (f) {
                           const up = await dbService.subirArchivoRealServidor({
+                            file: f,
                             filename: f.name,
                             expedienteId: expediente.id,
-                            categoria: 'DJ_ASESOR_EXTERNO'
+                            categoria: 'DJ_ASESOR_EXTERNO',
+                            skipExpedienteUpdate: true
                           });
-                          setExtDeclaracionArchivo(up.url || f.name);
+                          if (!up.ok || !up.url) {
+                            alert(up.error || 'Error al cargar la Declaración Jurada PDF.');
+                            return;
+                          }
+                          setExtDeclaracionArchivo(up.url);
                         }
                       }}
                     />
@@ -421,13 +482,30 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
             className="w-full p-2.5 border border-slate-300 rounded-lg bg-white"
           >
             <option value="none">-- Ninguno (Solo Asesor Principal) --</option>
-            {CATALOGO_DOCENTES_UNDC.filter(d => d.id !== asesorId).map(doc => (
+            {catalogoDocentes.filter(d => d.id !== asesorId && d.disponible !== false).map(doc => (
               <option key={doc.id} value={doc.id}>
-                {doc.nombre} ({doc.categoria})
+                {doc.nombre} ({doc.categoria} • {doc.asesorias_activas}/{doc.tope_asesorias ?? 3} asesorías)
               </option>
             ))}
           </select>
         </div>
+
+        {/* Checklist Real de Requisitos Documentales Etapa 1 + Formato F1 */}
+        <ChecklistRequisitosEtapa1Panel
+          expediente={expediente}
+          currentUser={currentUser}
+          modo="TESISTA"
+          asesorPropuestoNombre={esAsesorExterno ? `${extGrado} ${extNombre.trim()}` : selectedAsesor.nombre}
+          coasesorPropuestoNombre={selectedCoasesor?.nombre}
+          onChecklistChange={() => setChecklistTick(t => t + 1)}
+        />
+
+        {errorNormativo && (
+          <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-rose-800 text-xs font-semibold flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span>{errorNormativo}</span>
+          </div>
+        )}
 
         {/* Previsualización de Documentos Oficiales: Formato A1 y FUT */}
         <div className="p-4 bg-blue-50/60 border border-blue-200 rounded-xl space-y-3">

@@ -1,18 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Users,
   ShieldAlert,
   ShieldCheck,
   CheckCircle,
-  FileText,
   Eye,
   Send,
-  AlertTriangle,
-  Award,
-  BookOpen
+  BookOpen,
+  Search
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario, ActaComiteData } from '../../types';
-import { CATALOGO_DOCENTES_UNDC, DocenteInvestigador } from '../../data/docentesCatalog';
+import { DocenteInvestigador } from '../../data/docentesCatalog';
 import { dbService, validarPermisoYPrecondicion } from '../../services/db';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
 import { CandadoAccionAlert } from '../common/TurnoEstadoBanner';
@@ -30,26 +28,37 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
   onRefresh,
   onAdvance
 }) => {
-  // Lista de docentes disponibles excluyendo o identificando al Asesor
-  const docentes = CATALOGO_DOCENTES_UNDC;
+  const [docentes, setDocentes] = useState<DocenteInvestigador[]>(() => dbService.getCatalogoDocentes());
+  const [filtroDisponibilidad, setFiltroDisponibilidad] = useState<'TODOS' | 'DISPONIBLES' | 'NO_DISPONIBLES'>('TODOS');
+  const [busquedaEspecialidad, setBusquedaEspecialidad] = useState('');
+
+  useEffect(() => {
+    const unsub = dbService.subscribe(() => {
+      setDocentes(dbService.getCatalogoDocentes());
+    });
+    return () => unsub();
+  }, []);
+
+  const findDocByIdOrUser = (id?: string, fallbackIdx = 0) =>
+    docentes.find(d => d.id === id || d.usuario_id === id) || docentes[fallbackIdx] || docentes[0];
 
   // Docentes por defecto sugeridos de la base
-  const defaultPresidente = docentes.find(d => d.id === 'doc-002') || docentes[1];
-  const defaultSecretario = docentes.find(d => d.id === 'doc-003') || docentes[2];
-  const defaultVocal = docentes.find(d => d.id === 'doc-004') || docentes[3];
-  const defaultAccesitario = docentes.find(d => d.id === 'doc-005') || docentes[4];
+  const defaultPresidente = findDocByIdOrUser('doc-002', 1);
+  const defaultSecretario = findDocByIdOrUser('doc-003', 2);
+  const defaultVocal = findDocByIdOrUser('doc-004', 3);
+  const defaultAccesitario = findDocByIdOrUser('doc-005', 4);
 
   const [presidenteId, setPresidenteId] = useState<string>(
-    expediente.acta_comite_data?.presidente?.id || defaultPresidente.id
+    () => findDocByIdOrUser(expediente.acta_comite_data?.presidente?.id, 1).id
   );
   const [secretarioId, setSecretarioId] = useState<string>(
-    expediente.acta_comite_data?.secretario?.id || defaultSecretario.id
+    () => findDocByIdOrUser(expediente.acta_comite_data?.secretario?.id, 2).id
   );
   const [vocalId, setVocalId] = useState<string>(
-    expediente.acta_comite_data?.vocal?.id || defaultVocal.id
+    () => findDocByIdOrUser(expediente.acta_comite_data?.vocal?.id, 3).id
   );
   const [accesitarioId, setAccesitarioId] = useState<string>(
-    expediente.acta_comite_data?.accesitario?.id || defaultAccesitario.id
+    () => findDocByIdOrUser(expediente.acta_comite_data?.accesitario?.id, 4).id
   );
 
   const [numeroActa, setNumeroActa] = useState(
@@ -72,39 +81,73 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
     expediente.subactividad_etapa2 === 'NOTIFICACION_JURADOS_ETAPA3';
 
   // Buscar objetos de docentes seleccionados
-  const docentePres = docentes.find(d => d.id === presidenteId) || defaultPresidente;
-  const docenteSec = docentes.find(d => d.id === secretarioId) || defaultSecretario;
-  const docenteVoc = docentes.find(d => d.id === vocalId) || defaultVocal;
-  const docenteAcc = docentes.find(d => d.id === accesitarioId) || defaultAccesitario;
+  const docentePres = findDocByIdOrUser(presidenteId, 1);
+  const docenteSec = findDocByIdOrUser(secretarioId, 2);
+  const docenteVoc = findDocByIdOrUser(vocalId, 3);
+  const docenteAcc = findDocByIdOrUser(accesitarioId, 4);
 
-  // Validación en tiempo real de incompatibilidad
+  const esDocenteAsesor = (d: DocenteInvestigador) =>
+    d.id === expediente.asesor_id ||
+    (d.usuario_id && d.usuario_id === expediente.asesor_id) ||
+    d.id === expediente.coasesor_id ||
+    (d.usuario_id && d.usuario_id === expediente.coasesor_id) ||
+    expediente.asesor_nombre.toLowerCase().includes(d.nombre.toLowerCase().replace(/^(dr\.|dra\.|mg\.)\s*/i, '').trim());
+
+  const esDocenteDisponibleJurado = (d: DocenteInvestigador, esAccesitario = false) =>
+    d.disponible !== false && (esAccesitario || d.jurados_activos < (d.tope_jurados ?? 5));
+
+  // Validación en tiempo real de incompatibilidad y disponibilidad
   const validarIncompatibilidad = (presId: string, secId: string, vocId: string, accId: string) => {
     const ids = [presId, secId, vocId, accId];
+    const seleccion = [
+      { cargo: 'Presidente', doc: findDocByIdOrUser(presId, 1) },
+      { cargo: 'Secretario', doc: findDocByIdOrUser(secId, 2) },
+      { cargo: 'Vocal', doc: findDocByIdOrUser(vocId, 3) },
+      { cargo: 'Accesitario', doc: findDocByIdOrUser(accId, 4) }
+    ];
 
-    // Verificar si se seleccionó al asesor como jurado
-    // El asesor puede identificarse por ID o nombre similar
-    const asesorNombre = expediente.asesor_nombre.toLowerCase();
-    const asesorEnTerna = [docentePres, docenteSec, docenteVoc, docenteAcc].find(
-      d => d.id === expediente.asesor_id || asesorNombre.includes(d.nombre.toLowerCase().split(' ')[2] || '---')
-    );
-
-    if (asesorEnTerna) {
-      return `⚠️ INCOMPATIBILIDAD DETECTADA (Art. 42): El docente ${asesorEnTerna.nombre} es el Asesor del proyecto y no puede integrar el Jurado Evaluador. Debe seleccionar a otro docente.`;
+    const noDisponible = seleccion.find(s => !esDocenteDisponibleJurado(s.doc, s.cargo === 'Accesitario'));
+    if (noDisponible) {
+      return `⚠️ DOCENTE NO DISPONIBLE: ${noDisponible.doc.nombre} (${noDisponible.cargo}) no se encuentra habilitado (${noDisponible.doc.motivo_indisponibilidad || 'Tope o licencia vigente'}).`;
     }
 
-    // Verificar si hay docentes repetidos
+    const asesorEnTerna = seleccion.find(s => esDocenteAsesor(s.doc));
+    if (asesorEnTerna) {
+      return `⚠️ INCOMPATIBILIDAD DETECTADA (Art. 42): El docente ${asesorEnTerna.doc.nombre} es el Asesor/Coasesor del proyecto y no puede integrar el Jurado Evaluador.`;
+    }
+
     const setIds = new Set(ids);
     if (setIds.size < ids.length) {
       return '⚠️ Inconsistencia: Ha seleccionado el mismo docente para más de un cargo en la comisión evaluadora.';
     }
 
-    // Verificar categoría docente del Presidente (debe ser Principal o Asociado)
-    if (docentePres.categoria === 'Auxiliar') {
+    if (seleccion[0].doc.categoria === 'Auxiliar') {
       return '⚠️ Categoría insuficiente: El Presidente del Jurado debe ser Docente Ordinario Principal o Asociado.';
     }
 
     return '';
   };
+
+  const docentesCatalogoFiltrados = docentes.filter(d => {
+    const disp = esDocenteDisponibleJurado(d);
+    if (filtroDisponibilidad === 'DISPONIBLES' && !disp) return false;
+    if (filtroDisponibilidad === 'NO_DISPONIBLES' && disp) return false;
+    if (busquedaEspecialidad.trim()) {
+      const q = busquedaEspecialidad.toLowerCase();
+      const hay =
+        d.nombre.toLowerCase().includes(q) ||
+        d.lineas_especialidad.some(l => l.toLowerCase().includes(q)) ||
+        (d.especialidad || '').toLowerCase().includes(q) ||
+        (d.renacyt_codigo || '').toLowerCase().includes(q);
+      if (!hay) return false;
+    }
+    return true;
+  });
+
+  const canManageDisponibilidad =
+    currentUser.rol === 'Unidad de Investigación' ||
+    currentUser.rol === 'Comité de Investigación' ||
+    currentUser.rol === 'Decanato';
 
   const handleProponerTerna = (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,7 +189,7 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
         renacyt: docenteAcc.renacyt
       },
       acuerdo: acuerdo,
-      firma_presidente_comite: 'Dr. Jorge Luis Carrión Prado (Presidente CI)'
+      firma_presidente_comite: currentUser.nombre || 'Dr. Manuel Antonio Zegarra Cuya (Presidente CI)'
     };
 
     setTimeout(() => {
@@ -220,6 +263,110 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
           </div>
         </div>
 
+        {/* Catálogo Vivo de Docentes Evaluadores (Disponibilidad, Especialidades y Carga PostgreSQL) */}
+        <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/70 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-black uppercase text-slate-800 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-undc-primary" />
+                <span>Catálogo Oficial de Docentes UNDC — Disponibilidad en Tiempo Real</span>
+              </h4>
+              <p className="text-[11px] text-slate-500">
+                Consulte especialidades, código RENACYT, ORCID y carga activa antes de seleccionar la terna.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                <input
+                  type="text"
+                  value={busquedaEspecialidad}
+                  onChange={e => setBusquedaEspecialidad(e.target.value)}
+                  placeholder="Filtrar docente o especialidad..."
+                  className="pl-7 pr-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs"
+                />
+              </div>
+              <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 font-bold">
+                {(['TODOS', 'DISPONIBLES', 'NO_DISPONIBLES'] as const).map(f => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setFiltroDisponibilidad(f)}
+                    className={`px-2 py-0.5 rounded text-[10px] ${
+                      filtroDisponibilidad === f ? 'bg-undc-primary text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    {f === 'TODOS' ? 'Todos' : f === 'DISPONIBLES' ? 'Disponibles' : 'No Disponibles'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto pr-1">
+            {docentesCatalogoFiltrados.map(doc => {
+              const disp = esDocenteDisponibleJurado(doc);
+              const esAsesor = esDocenteAsesor(doc);
+              return (
+                <div
+                  key={doc.id}
+                  className={`p-2.5 rounded-xl border text-[11px] space-y-1 ${
+                    !disp || esAsesor
+                      ? 'bg-rose-50/60 border-rose-200'
+                      : 'bg-white border-emerald-200'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-1">
+                    <span className="font-bold text-slate-900 leading-tight">{doc.nombre}</span>
+                    <span
+                      className={`shrink-0 px-1.5 py-0.5 rounded-full text-[9px] font-black ${
+                        esAsesor
+                          ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                          : disp
+                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                          : 'bg-rose-100 text-rose-800 border border-rose-300'
+                      }`}
+                    >
+                      {esAsesor ? 'IMPEDIDO (ASESOR)' : disp ? 'DISPONIBLE' : 'NO DISPONIBLE'}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-600">
+                    {doc.categoria} • {doc.renacyt ? `RENACYT ${doc.renacyt_codigo || ''}` : 'Ordinario'}
+                    {doc.orcid ? ` • ORCID ${doc.orcid}` : ''}
+                  </p>
+                  <p className="text-[10px] text-slate-500 line-clamp-1" title={doc.lineas_especialidad.join(' • ')}>
+                    {doc.lineas_especialidad.join(' • ')}
+                  </p>
+                  <div className="flex items-center justify-between pt-0.5 text-[10px] font-mono">
+                    <span className="text-slate-700">
+                      Jurados: <strong>{doc.jurados_activos}/{doc.tope_jurados ?? 5}</strong> • Asesorías:{' '}
+                      <strong>{doc.asesorias_activas}/{doc.tope_asesorias ?? 3}</strong>
+                    </span>
+                    {canManageDisponibilidad && !esAsesor && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          dbService.actualizarDisponibilidadDocente(
+                            doc.id,
+                            doc.disponible === false,
+                            doc.disponible === false ? undefined : 'Licencia académica temporal registrada en GEDIPI'
+                          )
+                        }
+                        className="text-[9px] font-sans font-bold underline text-undc-primary hover:text-undc-secondary"
+                      >
+                        {doc.disponible === false ? 'Habilitar' : 'Marcar licencia'}
+                      </button>
+                    )}
+                  </div>
+                  {!disp && doc.motivo_indisponibilidad && (
+                    <p className="text-[10px] text-rose-700 font-semibold">{doc.motivo_indisponibilidad}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Formulario de Sesión */}
         <form onSubmit={handleProponerTerna} className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -269,16 +416,26 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
                 disabled={yaSesionado}
                 className="w-full text-xs p-2.5 border border-slate-300 rounded-xl bg-white font-medium focus:ring-2 focus:ring-undc-primary disabled:bg-slate-100"
               >
-                {docentes.map(d => (
-                  <option key={d.id} value={d.id}>
-                    {d.nombre} — {d.categoria} {d.renacyt ? `(Renacyt ${d.renacyt_nivel})` : ''}
-                  </option>
-                ))}
+                {docentes.map(d => {
+                  const disabled = !esDocenteDisponibleJurado(d) || esDocenteAsesor(d) || d.categoria === 'Auxiliar';
+                  const tag = esDocenteAsesor(d)
+                    ? '[ASESOR IMPEDIDO] '
+                    : !esDocenteDisponibleJurado(d)
+                    ? '[NO DISPONIBLE] '
+                    : d.categoria === 'Auxiliar'
+                    ? '[AUXILIAR - NO PRESIDE] '
+                    : '[DISPONIBLE] ';
+                  return (
+                    <option key={d.id} value={d.id} disabled={disabled}>
+                      {tag}{d.nombre} — {d.categoria} ({d.jurados_activos}/{d.tope_jurados ?? 5} jurados)
+                    </option>
+                  );
+                })}
               </select>
               <div className="text-[11px] text-slate-500 flex justify-between pt-1">
-                <span>Carga: {docentePres.jurados_activos} jurados activos</span>
+                <span>Carga: {docentePres.jurados_activos}/{docentePres.tope_jurados ?? 5} jurados activos</span>
                 <span className={docentePres.renacyt ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
-                  {docentePres.renacyt ? '✓ Investigador Renacyt' : 'No Renacyt'}
+                  {docentePres.renacyt ? `✓ Renacyt ${docentePres.renacyt_codigo || ''}` : 'Docente Ordinario'}
                 </span>
               </div>
             </div>
@@ -302,16 +459,24 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
                 disabled={yaSesionado}
                 className="w-full text-xs p-2.5 border border-slate-300 rounded-xl bg-white font-medium focus:ring-2 focus:ring-undc-primary disabled:bg-slate-100"
               >
-                {docentes.map(d => (
-                  <option key={d.id} value={d.id}>
-                    {d.nombre} — {d.categoria} {d.renacyt ? `(Renacyt ${d.renacyt_nivel})` : ''}
-                  </option>
-                ))}
+                {docentes.map(d => {
+                  const disabled = !esDocenteDisponibleJurado(d) || esDocenteAsesor(d);
+                  const tag = esDocenteAsesor(d)
+                    ? '[ASESOR IMPEDIDO] '
+                    : !esDocenteDisponibleJurado(d)
+                    ? '[NO DISPONIBLE] '
+                    : '[DISPONIBLE] ';
+                  return (
+                    <option key={d.id} value={d.id} disabled={disabled}>
+                      {tag}{d.nombre} — {d.categoria} ({d.jurados_activos}/{d.tope_jurados ?? 5} jurados)
+                    </option>
+                  );
+                })}
               </select>
               <div className="text-[11px] text-slate-500 flex justify-between pt-1">
-                <span>Carga: {docenteSec.jurados_activos} jurados activos</span>
+                <span>Carga: {docenteSec.jurados_activos}/{docenteSec.tope_jurados ?? 5} jurados activos</span>
                 <span className={docenteSec.renacyt ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
-                  {docenteSec.renacyt ? '✓ Investigador Renacyt' : 'No Renacyt'}
+                  {docenteSec.renacyt ? `✓ Renacyt ${docenteSec.renacyt_codigo || ''}` : 'Docente Ordinario'}
                 </span>
               </div>
             </div>
@@ -335,16 +500,24 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
                 disabled={yaSesionado}
                 className="w-full text-xs p-2.5 border border-slate-300 rounded-xl bg-white font-medium focus:ring-2 focus:ring-undc-primary disabled:bg-slate-100"
               >
-                {docentes.map(d => (
-                  <option key={d.id} value={d.id}>
-                    {d.nombre} — {d.categoria} {d.renacyt ? `(Renacyt ${d.renacyt_nivel})` : ''}
-                  </option>
-                ))}
+                {docentes.map(d => {
+                  const disabled = !esDocenteDisponibleJurado(d) || esDocenteAsesor(d);
+                  const tag = esDocenteAsesor(d)
+                    ? '[ASESOR IMPEDIDO] '
+                    : !esDocenteDisponibleJurado(d)
+                    ? '[NO DISPONIBLE] '
+                    : '[DISPONIBLE] ';
+                  return (
+                    <option key={d.id} value={d.id} disabled={disabled}>
+                      {tag}{d.nombre} — {d.categoria} ({d.jurados_activos}/{d.tope_jurados ?? 5} jurados)
+                    </option>
+                  );
+                })}
               </select>
               <div className="text-[11px] text-slate-500 flex justify-between pt-1">
-                <span>Carga: {docenteVoc.jurados_activos} jurados activos</span>
+                <span>Carga: {docenteVoc.jurados_activos}/{docenteVoc.tope_jurados ?? 5} jurados activos</span>
                 <span className={docenteVoc.renacyt ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
-                  {docenteVoc.renacyt ? '✓ Investigador Renacyt' : 'No Renacyt'}
+                  {docenteVoc.renacyt ? `✓ Renacyt ${docenteVoc.renacyt_codigo || ''}` : 'Docente Ordinario'}
                 </span>
               </div>
             </div>
@@ -368,11 +541,19 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
                 disabled={yaSesionado}
                 className="w-full text-xs p-2.5 border border-slate-300 rounded-xl bg-white font-medium focus:ring-2 focus:ring-undc-primary disabled:bg-slate-100"
               >
-                {docentes.map(d => (
-                  <option key={d.id} value={d.id}>
-                    {d.nombre} — {d.categoria}
-                  </option>
-                ))}
+                {docentes.map(d => {
+                  const disabled = !esDocenteDisponibleJurado(d, true) || esDocenteAsesor(d);
+                  const tag = esDocenteAsesor(d)
+                    ? '[ASESOR IMPEDIDO] '
+                    : !esDocenteDisponibleJurado(d, true)
+                    ? '[NO DISPONIBLE] '
+                    : '[DISPONIBLE] ';
+                  return (
+                    <option key={d.id} value={d.id} disabled={disabled}>
+                      {tag}{d.nombre} — {d.categoria}
+                    </option>
+                  );
+                })}
               </select>
               <div className="text-[11px] text-slate-500 pt-1">
                 Actúa en caso de ausencia justificada o licencia de algún titular.
