@@ -1,0 +1,2 @@
+npm notice run gedipi-undc@1.0.0 npx
+npm notice run ^"vite^" --port 5173 --host 127.0.0.1 --open false

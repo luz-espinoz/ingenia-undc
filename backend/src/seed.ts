@@ -256,22 +256,11 @@ export async function seedInitialData(pool: Pool, force = false): Promise<void> 
     const docCount = parseInt(docCountRes.rows[0].count, 10);
 
     if (userCount > 0 && !force) {
-      await seedExtendedUndcModulesIfEmpty(client, false);
-      // Asegurar nuevos usuarios docentes del catálogo sin sobrescribir expedientes existentes
-      const defaultSalt = 'undc2026salt0001';
-      const defaultPasswordHash = `scrypt$${defaultSalt}$${crypto.scryptSync('123456', defaultSalt, 64).toString('hex')}`;
-      for (const u of INITIAL_USERS as any[]) {
-        const { password: _p, password_hash: _ph, ...safeUser } = u;
-        await client.query(
-          `INSERT INTO usuarios (id, nombres_apellidos, codigo_dni, email, password_hash, rol, escuela_profesional, datos_adicionales)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-           ON CONFLICT (id) DO UPDATE SET
-             codigo_dni = COALESCE(NULLIF(usuarios.codigo_dni, usuarios.id), EXCLUDED.codigo_dni),
-             datos_adicionales = usuarios.datos_adicionales || jsonb_build_object('dni', COALESCE(usuarios.datos_adicionales->>'dni', EXCLUDED.datos_adicionales->>'dni'))`,
-          [u.id, u.nombre, u.dni || u.codigo_universitario || u.id, u.email, defaultPasswordHash, u.rol, u.escuela_profesional || null, JSON.stringify(safeUser)]
-        );
-      }
+      // Conservar intactos los usuarios y datos actuales de la BD sin re-insertar usuarios ni registros mock
+      const existingUsersRes = await client.query('SELECT id FROM usuarios');
+      const existingUserIds = new Set<string>(existingUsersRes.rows.map((r: any) => String(r.id)));
       for (const doc of CATALOGO_DOCENTES_UNDC as any[]) {
+        const validUsuarioId = doc.usuario_id && existingUserIds.has(String(doc.usuario_id)) ? doc.usuario_id : null;
         await client.query(
           `INSERT INTO catalogo_docentes_undc (
              id, usuario_id, nombre, dni, email, categoria, especialidad, codigo_renacyt, orcid, es_renacyt,
@@ -299,7 +288,7 @@ export async function seedInitialData(pool: Pool, force = false): Promise<void> 
              )`,
           [
             doc.id,
-            doc.usuario_id || null,
+            validUsuarioId,
             doc.nombre,
             doc.dni,
             doc.email,

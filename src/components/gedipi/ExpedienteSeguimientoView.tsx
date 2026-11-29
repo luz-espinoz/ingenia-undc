@@ -48,6 +48,7 @@ import { TooltipAyuda } from '../common/TooltipAyuda';
 import { emitAppToast } from '../common/ToastContainer';
 import { isRealPdfUrl, downloadRealPdf, getPdfDisplayName } from '../../utils/pdfViewer';
 import { ChecklistRequisitosEtapa1Panel } from '../etapa1/ChecklistRequisitosEtapa1Panel';
+import { AsignarAsesorModal, DocenteDisponibilidadItem } from '../dashboards/AsignarAsesorModal';
 
 interface ExpedienteSeguimientoViewProps {
   expediente: ExpedienteTitulacion;
@@ -97,6 +98,8 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
   const [busyFaseAction, setBusyFaseAction] = useState(false);
   const [observacionInput, setObservacionInput] = useState('');
   const [showObsBox, setShowObsBox] = useState(false);
+  const [showAsesorModal, setShowAsesorModal] = useState(false);
+  const [pendingApproveFase, setPendingApproveFase] = useState<ProyectoFaseItem | null>(null);
 
   // Estados heredados para etapas posteriores
   const [archivoAutorizacionRepo, setArchivoAutorizacionRepo] = useState('Autorizacion_Repositorio_Firmada.pdf');
@@ -223,6 +226,11 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
   };
 
   const handleAvanzarFase = async (fase: ProyectoFaseItem, accion: 'APROBAR' | 'OBSERVAR') => {
+    if (accion === 'APROBAR' && fase.codigo_fase === 'VERIFICAR_REQUISITOS') {
+      setPendingApproveFase(fase);
+      setShowAsesorModal(true);
+      return;
+    }
     if (accion === 'OBSERVAR' && !observacionInput.trim()) {
       emitAppToast({ title: 'Observación requerida', message: 'Indique el motivo de la observación.', variant: 'warning' });
       return;
@@ -244,6 +252,37 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
       onRefresh?.();
     } catch (err: any) {
       emitAppToast({ title: 'Permiso o precondición', message: err?.message || 'Acción rechazada.', variant: 'warning' });
+    } finally {
+      setBusyFaseAction(false);
+    }
+  };
+
+  const handleConfirmarAsesorYAprobarFase1 = async (docente: DocenteDisponibilidadItem) => {
+    if (!pendingApproveFase) return;
+    setBusyFaseAction(true);
+    try {
+      await proyectosApi.asignarAsesorUI(expediente.id, docente.id);
+      const res = await proyectosApi.avanzarFase(
+        expediente.id,
+        pendingApproveFase.codigo_fase,
+        'APROBAR',
+        `Requisitos verificados conformes. Asesor asignado: ${docente.nombre}.`
+      );
+      setShowAsesorModal(false);
+      setPendingApproveFase(null);
+      emitAppToast({
+        title: 'Asesor asignado y Fase 1 aprobada',
+        message: `Se asignó a ${docente.nombre}. Transición hacia ${res.siguiente_fase || res.estado_actual}.`,
+        variant: 'success'
+      });
+      await loadDetalle();
+      onRefresh?.();
+    } catch (err: any) {
+      emitAppToast({
+        title: 'No se pudo asignar / aprobar',
+        message: err?.message || 'Verifique la disponibilidad del asesor y los requisitos.',
+        variant: 'warning'
+      });
     } finally {
       setBusyFaseAction(false);
     }
@@ -1557,6 +1596,18 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
           data={docModal.data}
           pdfUrl={docModal.pdfUrl}
           pdfNombre={docModal.pdfNombre}
+        />
+      )}
+
+      {showAsesorModal && (
+        <AsignarAsesorModal
+          expediente={expConDetalle}
+          isSubmitting={busyFaseAction}
+          onClose={() => {
+            setShowAsesorModal(false);
+            setPendingApproveFase(null);
+          }}
+          onConfirm={handleConfirmarAsesorYAprobarFase1}
         />
       )}
     </div>

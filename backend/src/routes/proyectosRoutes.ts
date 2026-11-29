@@ -17,6 +17,7 @@ import { analizarDuplicidadProyecto } from '../services/duplicidadService';
 import {
   buildFormatoF1PdfSpec,
   buildFutDesignacionAsesorPdfSpec,
+  generarPdfInformeTecnicoAsesorBuffer,
   saveGeneratedPdfToUploads
 } from '../utils/pdfGenerator';
 import { parseMultipartFormData, validateAndSavePdfBuffer, MAX_UPLOAD_BYTES } from '../utils/uploadHelper';
@@ -2846,6 +2847,239 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
 
   router.post('/expedientes/:id/fases/:codigoFase/documentos', verifyMutationAuthMiddleware, handleUploadFaseDoc);
   router.post('/proyectos/:id/fases/:codigoFase/documentos', verifyMutationAuthMiddleware, handleUploadFaseDoc);
+
+  // -------------------------------------------------------------------------
+  // 13. POST /expedientes/:id/asignar-asesor — Asignación de Asesor por UI
+  //     (Valida disponibilidad real y tope máximo de 3 tesistas activos)
+  // -------------------------------------------------------------------------
+  const handleAsignarAsesorUI = async (req: Request, res: Response) => {
+    const actor = (req as any).auditActor;
+    const { id } = req.params;
+    const { asesor_id } = req.body || {};
+
+    if (!matchesRolLocal(['Unidad de Investigación'], actor?.rol)) {
+      return res.status(403).json({
+        ok: false,
+        rolEsperado: 'Unidad de Investigación',
+        error: 'Solo la Unidad de Investigación puede asignar o confirmar el Docente Asesor.'
+      });
+    }
+
+    const cleanAsesorId = String(asesor_id || '').trim();
+    if (!cleanAsesorId) {
+      return res.status(400).json({ ok: false, error: 'Debe seleccionar un docente asesor.' });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const expRes = await client.query(
+        `SELECT e.id, e.codigo_expediente, e.codigo_proyecto_institucional, e.codigo_tramite_std_externo,
+                e.titulo_tesis, e.escuela_profesional, e.asesor_id, e.datos_adicionales,
+                u.nombres_apellidos AS tesista_nombre
+         FROM expedientes_titulacion e
+         LEFT JOIN usuarios u ON u.id = e.tesista_id
+         WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
+         LIMIT 1`,
+        [id]
+      );
+      if (expRes.rowCount === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ ok: false, error: 'Expediente no encontrado.' });
+      }
+      const expRow = expRes.rows[0];
+      const expId = expRow.id;
+      const prevAsesorId = String(expRow.asesor_id || expRow.datos_adicionales?.asesor_id || '').trim();
+
+      const docentes = await buildEnrichedDocentesCatalog(client);
+      const doc = docentes.find(
+        (d: any) => String(d.id) === cleanAsesorId || String(d.usuario_id || '') === cleanAsesorId
+      );
+      if (!doc) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ ok: false, error: 'El docente seleccionado no existe en el padrón UNDC.' });
+      }
+
+      const tope = Math.min(Number(doc.tope_asesorias || 3), 3);
+      const cargaActual = Number(doc.asesorias_activas ?? doc.carga_asesorias ?? 0);
+      const yaEsAsesorDeEsteExp =
+        prevAsesorId === String(doc.id) || (doc.usuario_id && prevAsesorId === String(doc.usuario_id));
+
+      if (doc.disponible === false && !yaEsAsesorDeEsteExp) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          ok: false,
+          error: `El docente ${doc.nombre} no se encuentra disponible en el periodo vigente.`
+        });
+      }
+
+      if (!yaEsAsesorDeEsteExp && cargaActual >= tope) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          ok: false,
+          error: `El docente ${doc.nombre} ya alcanzó el tope máximo de ${tope}/${tope} tesistas activos. Seleccione otro asesor libre.`
+        });
+      }
+
+      const resolvedAsesorId = String(doc.usuario_id || doc.id);
+      const ahora = new Date().toISOString();
+      const ahoraDate = new Date();
+      const mesesEs = [
+        'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+        'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+      ];
+      const fechaLarga = `${String(ahoraDate.getDate()).padStart(2, '0')} de ${mesesEs[ahoraDate.getMonth()]} del ${ahoraDate.getFullYear()}`;
+      const corrNum = String(Math.floor(1 + Math.random() * 899)).padStart(3, '0');
+      const numeroInformeOficial = `INFORME TÉCNICO N° ${corrNum}-${ahoraDate.getFullYear()}-UNDC/VRA/DFI/UIFI`;
+
+      // Obtener nombres oficiales de Decano y Director(a) UI
+      const rolesUsersRes = await client.query(
+        `SELECT rol, nombres_apellidos FROM usuarios WHERE rol IN ('Decanato', 'Unidad de Investigación')`
+      );
+      const decanoNombre =
+        rolesUsersRes.rows.find((u: any) => u.rol === 'Decanato')?.nombres_apellidos ||
+        'Dr. Fernando Morales Bustamante';
+      const directorUiNombre =
+        rolesUsersRes.rows.find((u: any) => u.rol === 'Unidad de Investigación')?.nombres_apellidos ||
+        'Dra. Elizabeth Ramos Huamán';
+
+      const expData = expRow.datos_adicionales || {};
+      const codigoGedipi = expRow.codigo_proyecto_institucional || expRow.codigo_expediente || expId;
+      const expedienteAdmin = expRow.codigo_tramite_std_externo || expData.codigo_tramite_std_externo || codigoGedipi;
+      const tesistaNombre = expRow.tesista_nombre || expData.tesista_nombre || 'Bachiller UNDC';
+      const programaEstudios = expRow.escuela_profesional || expData.escuela_profesional || 'Ingeniería de Sistemas';
+      const tituloProyecto = expRow.titulo_tesis || expData.titulo || 'Proyecto de Investigación UNDC';
+      const coasesorNombre = String(expData.coasesor_nombre || '').trim();
+      const cargaNueva = yaEsAsesorDeEsteExp ? cargaActual : cargaActual + 1;
+
+      // Generar PDF oficial de 4 páginas (Informe Técnico de Asignación de Asesor para Decanato)
+      let informePdfUrl = `/api/plantillas/informe-tecnico-asesor?expedienteId=${encodeURIComponent(expId)}`;
+      try {
+        const pdfBuf = generarPdfInformeTecnicoAsesorBuffer({
+          numeroInforme: numeroInformeOficial,
+          decanoNombre,
+          directorUiNombre,
+          expedienteAdmin,
+          fechaFutStr: fechaLarga,
+          fechaInformeStr: fechaLarga,
+          codigoGedipi,
+          tesistaNombre,
+          programaEstudios,
+          tituloProyecto,
+          asesorNombre: doc.nombre,
+          coasesorNombre: coasesorNombre || undefined,
+          cargaAsesor: cargaNueva,
+          constanciaDuplicidadNro: `${corrNum}-${ahoraDate.getFullYear()}`
+        });
+        if (!fs.existsSync(uploadsDir)) {
+          fs.mkdirSync(uploadsDir, { recursive: true });
+        }
+        const safeCode = String(codigoGedipi).replace(/[^a-zA-Z0-9_-]/g, '_');
+        const fname = `${Date.now()}_Informe_Tecnico_${corrNum}_${safeCode}.pdf`;
+        fs.writeFileSync(path.join(uploadsDir, fname), pdfBuf);
+        informePdfUrl = `/api/files/${fname}`;
+      } catch {
+        // Usar endpoint dinámico como respaldo
+      }
+
+      const extraPatch = {
+        asesor_id: resolvedAsesorId,
+        asesor_catalogo_id: doc.id,
+        asesor_nombre: doc.nombre,
+        asesor_orcid: doc.orcid || undefined,
+        asesor_especialidad: doc.especialidad || undefined,
+        asesor_asignado_ui: true,
+        asesor_asignado_en: ahora,
+        asesor_asignado_por: actor.email || actor.usuarioId || 'Unidad de Investigación',
+        subactividad_etapa1: 'INFORME_TECNICO_EMITIDO',
+        informe_tecnico_pdf_url: informePdfUrl,
+        informe_tecnico_data: {
+          numero_informe: numeroInformeOficial,
+          fecha_emision: ahora.slice(0, 10),
+          expediente_id: expId,
+          pronunciamiento: 'PROCEDENTE',
+          analisis_viabilidad: `Requisitos completos y docente ${doc.nombre} disponible (${cargaNueva}/${tope} tesistas activos).`,
+          verificacion_renacyt: Boolean(doc.es_renacyt),
+          linea_pertinencia: true,
+          resolucion_propuesta: `Emitir Resolución Decanal de designación de asesor a favor de ${doc.nombre}.`,
+          firma_directora: directorUiNombre,
+          archivo_pdf_url: informePdfUrl
+        }
+      };
+
+      await client.query(
+        `UPDATE expedientes_titulacion
+         SET asesor_id = $2,
+             datos_adicionales = datos_adicionales || $3::jsonb,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [expId, resolvedAsesorId, JSON.stringify(extraPatch)]
+      );
+
+      // Sincronizar tabla relacional proyecto_asesores usando SAVEPOINT para nunca abortar la transacción principal
+      await client.query('SAVEPOINT sp_sync_proyecto_asesores');
+      try {
+        await client.query(
+          `DELETE FROM proyecto_asesores WHERE proyecto_id = $1 AND tipo_asesor = 'ASESOR'`,
+          [expId]
+        );
+        await client.query(
+          `INSERT INTO proyecto_asesores (id, proyecto_id, docente_id, tipo_asesor, nombre_completo, orcid)
+           VALUES ($1, $2, $3, 'ASESOR', $4, $5)
+           ON CONFLICT (id) DO UPDATE SET
+             docente_id = EXCLUDED.docente_id,
+             nombre_completo = EXCLUDED.nombre_completo,
+             orcid = EXCLUDED.orcid`,
+          [`pa-asesor-${expId}`, expId, doc.id, doc.nombre, doc.orcid || null]
+        );
+        await client.query('RELEASE SAVEPOINT sp_sync_proyecto_asesores');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT sp_sync_proyecto_asesores');
+      }
+
+      await client.query(
+        `INSERT INTO bitacora_auditoria_oti (usuario_id, rol_activo, accion, entidad_afectada, registro_id, hash_integridad, detalles)
+         VALUES ($1, $2, 'ASIGNAR_ASESOR_UI', 'expedientes_titulacion', $3, $4, $5)`,
+        [
+          actor.usuarioId,
+          actor.rol,
+          expId,
+          auditSha256({ expId, asesorId: resolvedAsesorId, ts: ahora }),
+          JSON.stringify({
+            asesor_id: resolvedAsesorId,
+            asesor_catalogo_id: doc.id,
+            asesor_nombre: doc.nombre,
+            carga_previa: cargaActual,
+            tope_asesorias: tope
+          })
+        ]
+      );
+
+      await client.query('COMMIT');
+      return res.json({
+        ok: true,
+        expediente_id: expId,
+        asesor: {
+          id: resolvedAsesorId,
+          catalogo_id: doc.id,
+          nombre: doc.nombre,
+          especialidad: doc.especialidad || '',
+          orcid: doc.orcid || '',
+          asesorias_activas: yaEsAsesorDeEsteExp ? cargaActual : cargaActual + 1,
+          tope_asesorias: tope
+        }
+      });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
+      return res.status(500).json({ ok: false, error: err.message });
+    } finally {
+      client.release();
+    }
+  };
+
+  router.post('/expedientes/:id/asignar-asesor', verifyMutationAuthMiddleware, handleAsignarAsesorUI);
+  router.post('/proyectos/:id/asignar-asesor', verifyMutationAuthMiddleware, handleAsignarAsesorUI);
 
   return router;
 }

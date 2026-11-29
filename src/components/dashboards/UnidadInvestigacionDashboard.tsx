@@ -29,6 +29,7 @@ import { SolicitudesUsuarioUiPanel } from '../etapa1/SolicitudesUsuarioUiPanel';
 import { EmbeddedPdfPreview, EmbeddedPdfTabItem } from '../common/EmbeddedPdfPreview';
 import { ExpedienteSeguimientoView } from '../gedipi/ExpedienteSeguimientoView';
 import { emitAppToast } from '../common/ToastContainer';
+import { AsignarAsesorModal, DocenteDisponibilidadItem } from './AsignarAsesorModal';
 
 interface UnidadInvestigacionDashboardProps {
   currentUser: Usuario;
@@ -99,6 +100,7 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
   const [mostrarObservar, setMostrarObservar] = useState(false);
   const [motivoObservacion, setMotivoObservacion] = useState('');
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const [asesorModalExp, setAsesorModalExp] = useState<ExpedienteTitulacion | null>(null);
 
   // Todos los proyectos: filtro + seguimiento individual
   const [filtroProyectos, setFiltroProyectos] = useState<'TODOS' | 'ESPERANDO_RD' | 'ACTIVOS' | 'CONCLUIDOS'>('TODOS');
@@ -421,10 +423,13 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
     return tabs;
   }, [revisandoExp, docsRevision, tramitesRevision]);
 
-  const handleAprobarRequisitos = async (exp: ExpedienteTitulacion) => {
+  const handleAprobarRequisitos = async (exp: ExpedienteTitulacion, docente: DocenteDisponibilidadItem) => {
     setBusyActionId(exp.id);
     try {
-      // Marcar documentos cargados como verificados
+      // 1. Asignar / confirmar Docente Asesor en PostgreSQL (valida tope máximo 3/3)
+      await proyectosApi.asignarAsesorUI(exp.id, docente.id);
+
+      // 2. Marcar documentos cargados como verificados
       for (const doc of docsRevision) {
         if (doc.archivo_url && doc.estado_verificacion !== 'VERIFICADO') {
           try {
@@ -435,12 +440,13 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
         }
       }
 
+      // 3. Aprobar Fase 1
       await proyectosApi
         .avanzarFase(
           exp.id,
           'VERIFICAR_REQUISITOS',
           'APROBAR',
-          'Requisitos verificados conformes. Pase a Decanato para emisión de Resolución de Asesor.'
+          `Requisitos verificados conformes. Asesor asignado: ${docente.nombre}. Pase a Decanato para emisión de Resolución de Asesor.`
         )
         .catch(() => {});
 
@@ -451,10 +457,10 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
           fecha_emision: new Date().toISOString().substring(0, 10),
           expediente_id: exp.id,
           pronunciamiento: 'PROCEDENTE',
-          analisis_viabilidad: 'Requisitos completos y asesor disponible conforme al reglamento.',
-          verificacion_renacyt: true,
+          analisis_viabilidad: `Requisitos completos y asesor asignado (${docente.nombre}) disponible dentro del tope reglamentario (máx. 3 tesistas).`,
+          verificacion_renacyt: Boolean(docente.es_renacyt),
           linea_pertinencia: true,
-          resolucion_propuesta: 'Emitir Resolución Decanal de designación de asesor.',
+          resolucion_propuesta: `Emitir Resolución Decanal de designación de asesor a favor de ${docente.nombre}.`,
           firma_directora: currentUser.nombre
         });
       } catch {
@@ -462,16 +468,17 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
       }
 
       emitAppToast({
-        title: 'Expediente aprobado',
-        message: 'Se derivó a Decanato para la firma de la Resolución de Asesor.',
+        title: 'Requisitos aprobados y asesor asignado',
+        message: `Se asignó a ${docente.nombre} y el expediente continuó su proceso hacia Decanato.`,
         variant: 'success'
       });
+      setAsesorModalExp(null);
       setRevisandoExpId(null);
       setExpedientes(dbService.getExpedientes());
     } catch (err: any) {
       emitAppToast({
-        title: 'No se pudo aprobar',
-        message: err?.message || 'Verifique que los documentos estén completos.',
+        title: 'No se pudo asignar / aprobar',
+        message: err?.message || 'Verifique la disponibilidad del asesor y los documentos.',
         variant: 'warning'
       });
     } finally {
@@ -748,7 +755,7 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
                   <button
                     type="button"
                     disabled={busyActionId === revisandoExp.id}
-                    onClick={() => void handleAprobarRequisitos(revisandoExp)}
+                    onClick={() => setAsesorModalExp(revisandoExp)}
                     className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors"
                   >
                     {busyActionId === revisandoExp.id ? (
@@ -792,6 +799,15 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
             </div>
           </div>
         </div>
+
+        {asesorModalExp && (
+          <AsignarAsesorModal
+            expediente={asesorModalExp}
+            isSubmitting={busyActionId === asesorModalExp.id}
+            onClose={() => setAsesorModalExp(null)}
+            onConfirm={docente => handleAprobarRequisitos(asesorModalExp, docente)}
+          />
+        )}
       </div>
     );
   }
@@ -1109,6 +1125,15 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
             </table>
           </div>
         </section>
+      )}
+
+      {asesorModalExp && (
+        <AsignarAsesorModal
+          expediente={asesorModalExp}
+          isSubmitting={busyActionId === asesorModalExp.id}
+          onClose={() => setAsesorModalExp(null)}
+          onConfirm={docente => handleAprobarRequisitos(asesorModalExp, docente)}
+        />
       )}
     </div>
   );

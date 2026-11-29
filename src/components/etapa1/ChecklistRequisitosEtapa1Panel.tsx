@@ -196,74 +196,36 @@ export const ChecklistRequisitosEtapa1Panel: React.FC<ChecklistRequisitosEtapa1P
     tramiteEtapa1?.cargo_pdf_url || expediente.cargo_std_etapa1_url || '';
 
   const handleDescargarFutPlantilla = async () => {
-    if (futDesignacionUrlState && isRealPdfUrl(futDesignacionUrlState)) {
-      await downloadRealPdf(futDesignacionUrlState, `FUT_Designacion_Asesor_${codigoInstitucional}.pdf`);
-      return;
-    }
     setBusyAction('FUT_PLANTILLA');
     try {
-      const gen = await dbService.generarPdfFutAsesorBackend({
-        expedienteId: expediente.id,
-        codigoProyecto: codigoInstitucional,
-        codigoStd: codigoStdRealState || '',
-        tesistaNombre: tesistaNombreCompleto,
-        tesistaCodigo: currentUser.codigo_universitario || '-',
-        tesistaDni: currentUser.dni || '-',
-        celular: (currentUser as any).celular || '-',
-        email: currentUser.email || '-',
-        escuela: expediente.escuela_profesional,
-        facultad: expediente.facultad,
-        titulo: expediente.titulo,
-        asesorNombre: asesorPropuestoNombre || expediente.asesor_nombre,
-        coasesorNombre: coasesorPropuestoNombre || expediente.coasesor_nombre
+      await downloadRealPdf(
+        `/api/plantillas/fut-designacion-asesor-blanco?expedienteId=${encodeURIComponent(expediente.id)}`,
+        `FUT_Designacion_Asesor_${codigoInstitucional}.pdf`
+      );
+    } catch {
+      emitAppToast({
+        title: 'No se pudo descargar el F.U.T.',
+        message: 'Verifique que el servidor backend esté activo.',
+        variant: 'warning'
       });
-      if (!gen.ok || !gen.url) {
-        emitAppToast({
-          title: 'No se pudo descargar la plantilla F.U.T.',
-          message: gen.error || 'Verifique la conexión con el servidor backend.',
-          variant: 'warning'
-        });
-        return;
-      }
-      setFutDesignacionUrlState(gen.url);
-      await downloadRealPdf(gen.url, `FUT_Designacion_Asesor_${codigoInstitucional}.pdf`);
     } finally {
       setBusyAction(null);
     }
   };
 
   const handleDescargarFormato01 = async () => {
-    if (formatoF1UrlState && isRealPdfUrl(formatoF1UrlState)) {
-      await downloadRealPdf(formatoF1UrlState, `Formato_N01_${codigoInstitucional}.pdf`);
-      return;
-    }
     setBusyAction('F01_PLANTILLA');
     try {
-      const gen = await dbService.generarPdfFormatoF1Backend({
-        expedienteId: expediente.id,
-        codigoProyecto: codigoInstitucional,
-        codigoStd: codigoStdRealState || '',
-        tesistaNombre: tesistaNombreCompleto,
-        tesistaCodigo: currentUser.codigo_universitario || '-',
-        tesistaDni: currentUser.dni || '-',
-        escuela: expediente.escuela_profesional,
-        facultad: expediente.facultad,
-        lineaInvestigacion: expediente.linea_investigacion,
-        titulo: expediente.titulo,
-        asesorNombre: asesorPropuestoNombre || expediente.asesor_nombre,
-        coasesorNombre: coasesorPropuestoNombre || expediente.coasesor_nombre || '',
-        descripcion: expediente.resumen
+      await downloadRealPdf(
+        `/api/plantillas/formato-01-blanco?expedienteId=${encodeURIComponent(expediente.id)}`,
+        `Formato_N01_${codigoInstitucional}.pdf`
+      );
+    } catch {
+      emitAppToast({
+        title: 'No se pudo descargar el Formato 01',
+        message: 'Verifique que el servidor backend esté activo.',
+        variant: 'warning'
       });
-      if (!gen.ok || !gen.url) {
-        emitAppToast({
-          title: 'No se pudo descargar el Formato 01',
-          message: gen.error || 'Verifique la conexión con el servidor backend.',
-          variant: 'warning'
-        });
-        return;
-      }
-      setFormatoF1UrlState(gen.url);
-      await downloadRealPdf(gen.url, `Formato_N01_${codigoInstitucional}.pdf`);
     } finally {
       setBusyAction(null);
     }
@@ -756,7 +718,7 @@ export const ChecklistRequisitosEtapa1Panel: React.FC<ChecklistRequisitosEtapa1P
                   1. Formatos para recabar firmas
                 </h5>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Descargue sus formatos prellenados para firmarlos junto a su Asesor.
+                  Descargue los formatos oficiales en blanco para rellenar y firmar junto a su Asesor.
                 </p>
               </div>
 

@@ -153,8 +153,9 @@ export async function ensureDatabaseInitialized(): Promise<boolean> {
       database: dbName,
     });
 
-    // Sincronizar archivos .env con la contraseña verificada exclusivamente en desarrollo (SEC-A3)
+    // Sincronizar archivos .env solo si faltan o cambió la contraseña verificada (evita reiniciar Vite al arrancar dev:full)
     if (process.env.NODE_ENV !== 'production') {
+      const frontendUrl = process.env.FRONTEND_URL || 'http://127.0.0.1:5173';
       const envContent = [
         'PORT=4000',
         `DB_HOST=${baseConfig.host}`,
@@ -164,15 +165,19 @@ export async function ensureDatabaseInitialized(): Promise<boolean> {
         `DB_NAME=${dbName}`,
         `DATABASE_URL="postgresql://${baseConfig.user}:${activePasswordUsed}@${baseConfig.host}:${baseConfig.port}/${dbName}"`,
         'VITE_API_URL=http://localhost:4000/api',
-        'FRONTEND_URL=http://localhost:3000',
+        `FRONTEND_URL=${frontendUrl}`,
         ''
       ].join('\n');
 
       try {
         const rootEnvPath = path.resolve(__dirname, '../../../.env');
         const backendEnvPath = path.resolve(__dirname, '../../.env');
-        fs.writeFileSync(rootEnvPath, envContent, 'utf-8');
-        fs.writeFileSync(backendEnvPath, envContent, 'utf-8');
+        for (const envPath of [rootEnvPath, backendEnvPath]) {
+          const current = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf-8') : '';
+          if (!current.includes(`DB_PASSWORD=${activePasswordUsed}`)) {
+            fs.writeFileSync(envPath, envContent, 'utf-8');
+          }
+        }
       } catch {
         // Ignorar si no se puede escribir .env
       }

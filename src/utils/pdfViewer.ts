@@ -12,19 +12,21 @@ export function isRealPdfUrl(url?: string | null): boolean {
     trimmed.startsWith('https://') ||
     trimmed.startsWith('data:') ||
     trimmed.startsWith('blob:') ||
-    trimmed.startsWith('/api/files/')
+    trimmed.startsWith('/api/files/') ||
+    trimmed.startsWith('/api/plantillas/')
   );
 }
 
 export function getPdfDisplayName(url?: string | null, fallbackName = 'Documento_GEDIPI_UNDC.pdf'): string {
   if (!url) return fallbackName;
-  if (url.startsWith('data:') || url.startsWith('blob:')) return fallbackName;
+  if (url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('/api/plantillas/')) return fallbackName;
   const rawLast = decodeURIComponent(String(url).split('?')[0].split('/').pop() || '');
-  return rawLast || fallbackName;
+  if (!rawLast || !rawLast.toLowerCase().endsWith('.pdf')) return fallbackName;
+  return rawLast;
 }
 
 function normalizeBackendFileUrl(url: string): string {
-  if (url.startsWith('/api/files/')) {
+  if (url.startsWith('/api/files/') || url.startsWith('/api/plantillas/')) {
     if (
       typeof window !== 'undefined' &&
       window.location &&

@@ -689,3 +689,1160 @@ export function buildCargoSolicitudUsuarioPdfSpec(input: CargoSolicitudUsuarioPd
     verificationCode: `QR-STD-USR-${input.codigoStd}-${sha256Full.slice(0, 8).toUpperCase()}`
   };
 }
+
+function loadUndcLogoJpeg(): { buffer: Buffer; width: number; height: number } | null {
+  try {
+    const candidates = [
+      path.resolve(__dirname, '../../assets/logo-undc.jpg'),
+      path.resolve(process.cwd(), 'backend/assets/logo-undc.jpg'),
+      path.resolve(process.cwd(), 'assets/logo-undc.jpg')
+    ];
+    const logoPath = candidates.find(p => fs.existsSync(p));
+    if (!logoPath) return null;
+    const buffer = fs.readFileSync(logoPath);
+    let width = 1024;
+    let height = 1024;
+    let i = 2;
+    while (i + 9 < buffer.length) {
+      if (buffer[i] !== 0xff) break;
+      const marker = buffer[i + 1];
+      const segLen = buffer.readUInt16BE(i + 2);
+      if (marker === 0xc0 || marker === 0xc2) {
+        height = buffer.readUInt16BE(i + 5);
+        width = buffer.readUInt16BE(i + 7);
+        break;
+      }
+      i += 2 + segLen;
+    }
+    return { buffer, width, height };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ensambla un PDF 1.4 multipágina válido a partir de streams de operadores por página (fuentes Times-Roman / Times-Bold / Helvetica),
+ * con soporte opcional de imagen JPEG embebida (/ImLogo).
+ */
+function assembleMultiPagePdf(pagesOps: string[], useTimes = true, embedLogo = false): Buffer {
+  const PAGE_W = 595;
+  const PAGE_H = 842;
+  const objects: Buffer[] = [];
+  const addObj = (body: string | Buffer): number => {
+    objects.push(typeof body === 'string' ? Buffer.from(body, 'latin1') : body);
+    return objects.length;
+  };
+
+  const fontRegular = useTimes ? 'Times-Roman' : 'Helvetica';
+  const fontBold = useTimes ? 'Times-Bold' : 'Helvetica-Bold';
+  const fontOblique = useTimes ? 'Times-Italic' : 'Helvetica-Oblique';
+
+  const font1Id = addObj(`<< /Type /Font /Subtype /Type1 /BaseFont /${fontRegular} /Encoding /WinAnsiEncoding >>`);
+  const font2Id = addObj(`<< /Type /Font /Subtype /Type1 /BaseFont /${fontBold} /Encoding /WinAnsiEncoding >>`);
+  const font3Id = addObj(`<< /Type /Font /Subtype /Type1 /BaseFont /${fontOblique} /Encoding /WinAnsiEncoding >>`);
+
+  let logoObjId: number | null = null;
+  if (embedLogo) {
+    const logo = loadUndcLogoJpeg();
+    if (logo) {
+      const imgHeader = Buffer.from(
+        `<< /Type /XObject /Subtype /Image /Width ${logo.width} /Height ${logo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logo.buffer.length} >>\nstream\n`,
+        'latin1'
+      );
+      const imgFooter = Buffer.from('\nendstream', 'latin1');
+      logoObjId = addObj(Buffer.concat([imgHeader, logo.buffer, imgFooter]));
+    }
+  }
+
+  const xObjectRes = logoObjId ? ` /XObject << /ImLogo ${logoObjId} 0 R >>` : '';
+  const pageIds: number[] = [];
+  const pagesObjId = addObj('<< /Type /Pages /Kids [] /Count 0 >>');
+
+  for (const contentStream of pagesOps) {
+    const streamBytes = Buffer.from(contentStream, 'latin1');
+    const contentId = addObj(
+      Buffer.concat([
+        Buffer.from(`<< /Length ${streamBytes.length} >>\nstream\n`, 'latin1'),
+        streamBytes,
+        Buffer.from('\nendstream', 'latin1')
+      ])
+    );
+    const pageId = addObj(
+      `<< /Type /Page /Parent ${pagesObjId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 ${font1Id} 0 R /F2 ${font2Id} 0 R /F3 ${font3Id} 0 R >>${xObjectRes} >> /Contents ${contentId} 0 R >>`
+    );
+    pageIds.push(pageId);
+  }
+
+  objects[pagesObjId - 1] = Buffer.from(
+    `<< /Type /Pages /Kids [${pageIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`,
+    'latin1'
+  );
+  const catalogId = addObj(`<< /Type /Catalog /Pages ${pagesObjId} 0 R >>`);
+
+  const chunks: Buffer[] = [Buffer.from('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n', 'latin1')];
+  let byteOffset = chunks[0].length;
+  const offsets: number[] = [0];
+
+  for (let i = 0; i < objects.length; i++) {
+    offsets.push(byteOffset);
+    const head = Buffer.from(`${i + 1} 0 obj\n`, 'latin1');
+    const tail = Buffer.from('\nendobj\n', 'latin1');
+    const full = Buffer.concat([head, objects[i], tail]);
+    chunks.push(full);
+    byteOffset += full.length;
+  }
+
+  const xrefOffset = byteOffset;
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  xref += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  chunks.push(Buffer.from(xref, 'latin1'));
+  return Buffer.concat(chunks);
+}
+
+export interface Formato01OficialData {
+  codigoAlumno?: string;
+  apellidosNombres?: string;
+  emailAlumno?: string;
+  modalidad?: string;
+  universidad?: string;
+  facultad?: string;
+  escuelaProfesional?: string;
+  asesor?: string;
+  tituloProyecto?: string;
+  codigoProyecto?: string;
+  resumen?: string;
+  objetivoGeneral?: string;
+  objetivosEspecificos?: string;
+  areaInvestigacion?: string;
+  lineaInvestigacion?: string;
+  fechaStr?: string;
+}
+
+/**
+ * Genera el FORMATO N° 1 oficial UNDC (2 páginas):
+ * Rellena automáticamente todos los campos que el sistema ya tiene del expediente/tesista
+ * y deja líneas limpias en blanco únicamente para los campos aún no registrados.
+ */
+export function generarPdfFormato01EnBlancoBuffer(data: Formato01OficialData = {}): Buffer {
+  const PAGE_W = 595;
+  const MARGIN_X = 56;
+  const RIGHT_X = PAGE_W - MARGIN_X;
+
+  const clean = (v?: string | null) => {
+    const s = String(v || '').trim();
+    return s === '-' || s === 'N/A' ? '' : s;
+  };
+
+  const drawCentered = (ops: string[], y: number, text: string, font: 'F1' | 'F2', size: number) => {
+    const approxWidth = text.length * size * 0.48;
+    const x = Math.max(MARGIN_X, Math.round((PAGE_W - approxWidth) / 2));
+    ops.push(`BT /${font} ${size} Tf 0 0 0 rg ${x} ${y} Td (${encodePdfText(text)}) Tj ET`);
+  };
+
+  const drawText = (ops: string[], x: number, y: number, text: string, font: 'F1' | 'F2' | 'F3', size: number) => {
+    ops.push(`BT /${font} ${size} Tf 0 0 0 rg ${x} ${y} Td (${encodePdfText(text)}) Tj ET`);
+  };
+
+  const drawLine = (ops: string[], x1: number, y1: number, x2: number, y2: number, width = 0.6) => {
+    ops.push(`0.25 0.25 0.25 RG ${width} w ${x1} ${y1} m ${x2} ${y2} l S`);
+  };
+
+  const drawUnderlineText = (ops: string[], x: number, y: number, text: string, font: 'F2', size: number) => {
+    drawText(ops, x, y, text, font, size);
+    const w = Math.round(text.length * size * 0.50);
+    drawLine(ops, x, y - 2, x + w, y - 2, 0.7);
+  };
+
+  const drawFieldOrBlank = (ops: string[], x: number, y: number, val: string, maxChars = 54) => {
+    if (val) {
+      const line = wrapText(val, maxChars)[0] || val;
+      drawText(ops, x, y, line, 'F1', 10);
+    } else {
+      drawLine(ops, x, y - 2, RIGHT_X, y - 2);
+    }
+  };
+
+  const drawMultiLineOrBlanks = (
+    ops: string[],
+    startY: number,
+    val: string,
+    blankLinesCount: number,
+    lineHeight = 15,
+    maxChars = 84
+  ): number => {
+    let curY = startY;
+    if (val) {
+      const lines = wrapText(val, maxChars).slice(0, Math.max(blankLinesCount + 3, 10));
+      for (const l of lines) {
+        curY -= lineHeight;
+        drawText(ops, MARGIN_X + 10, curY, l, 'F1', 9.5);
+      }
+      return curY;
+    }
+    for (let i = 0; i < blankLinesCount; i++) {
+      curY -= 19;
+      drawLine(ops, MARGIN_X + 10, curY, RIGHT_X, curY);
+    }
+    return curY;
+  };
+
+  const codigoAlumno = clean(data.codigoAlumno);
+  const apellidosNombres = clean(data.apellidosNombres).toUpperCase();
+  const emailAlumno = clean(data.emailAlumno);
+  const modalidad = clean(data.modalidad) || 'Tesis';
+  const universidad = clean(data.universidad) || 'UNIVERSIDAD NACIONAL DE CAÑETE';
+  const facultad = (clean(data.facultad) || 'FACULTAD DE INGENIERIA').toUpperCase();
+  const escuela = clean(data.escuelaProfesional).toUpperCase();
+  const asesor = clean(data.asesor).toUpperCase();
+  const titulo = clean(data.tituloProyecto).toUpperCase();
+  const codigoProyecto = clean(data.codigoProyecto);
+  const resumen = clean(data.resumen).toUpperCase();
+  const objGeneral = clean(data.objetivoGeneral).toUpperCase();
+  const objEsp = clean(data.objetivosEspecificos).toUpperCase();
+  const area = clean(data.areaInvestigacion).toUpperCase();
+  const linea = clean(data.lineaInvestigacion);
+  const fechaStr =
+    clean(data.fechaStr) ||
+    new Date().toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+  // ==================== PÁGINA 1 ====================
+  const p1: string[] = [];
+  let y = 785;
+
+  drawCentered(p1, y, 'UNIVERSIDAD NACIONAL DE CAÑETE', 'F1', 12);
+  y -= 16;
+  drawCentered(p1, y, 'FACULTAD DE INGENIERIA', 'F1', 11.5);
+  y -= 16;
+  drawCentered(p1, y, 'UNIDAD DE INVESTIGACIÓN', 'F1', 11.5);
+  y -= 18;
+  drawCentered(p1, y, 'SISTEMA DE EVALUACIÓN DEL TRABAJO FINAL DE CARRERA PROFESIONAL', 'F2', 10);
+  y -= 13;
+  drawCentered(
+    p1,
+    y,
+    '(Basado en el Modelo de Calidad para la acreditación de las carreras profesionales de Ingeniería y Arquitectura - Dimensión II - Factor 3 - Estandar 47)',
+    'F1',
+    7.2
+  );
+  y -= 26;
+  drawCentered(p1, y, 'FORMATO N° 1', 'F2', 12);
+  y -= 19;
+  drawCentered(p1, y, 'REGISTRO DEL PROYECTO DE INVESTIGACIÓN PARA VERIFICACION', 'F2', 12.5);
+  y -= 15;
+  drawCentered(p1, y, 'DE NO DUPLICIDAD', 'F2', 12.5);
+
+  y -= 30;
+  drawUnderlineText(p1, MARGIN_X, y, 'I. DATOS PERSONALES:', 'F2', 10.5);
+
+  y -= 19;
+  drawText(p1, MARGIN_X + 10, y, '01. DATOS DE LOS ALUMNOS:', 'F2', 10);
+  y -= 17;
+  drawUnderlineText(p1, MARGIN_X + 20, y, 'ALUMNO N°1:', 'F2', 10);
+
+  const labelX = MARGIN_X + 20;
+  const fieldX = MARGIN_X + 175;
+  y -= 17;
+  drawText(p1, labelX, y, 'CODIGO:', 'F2', 10);
+  drawFieldOrBlank(p1, fieldX, y, codigoAlumno);
+  y -= 18;
+  drawText(p1, labelX, y, 'APELLIDOS Y NOMBRES:', 'F2', 10);
+  drawFieldOrBlank(p1, fieldX, y, apellidosNombres);
+  y -= 18;
+  drawText(p1, labelX, y, 'EMAIL:', 'F2', 10);
+  drawFieldOrBlank(p1, fieldX, y, emailAlumno);
+
+  y -= 24;
+  drawText(p1, MARGIN_X + 10, y, '02. MODALIDAD DE TITULACIÓN:', 'F2', 10);
+  drawFieldOrBlank(p1, fieldX + 10, y, modalidad);
+  y -= 18;
+  drawText(p1, MARGIN_X + 10, y, '03. UNIVERSIDAD DE ORIGEN:', 'F2', 10);
+  drawText(p1, fieldX + 10, y, universidad, 'F1', 10);
+  y -= 18;
+  drawText(p1, MARGIN_X + 10, y, '04. FACULTAD:', 'F2', 10);
+  drawText(p1, fieldX + 10, y, facultad, 'F1', 10);
+  y -= 18;
+  drawText(p1, MARGIN_X + 10, y, '05. ESCUELA PROFESIONAL:', 'F2', 10);
+  drawFieldOrBlank(p1, fieldX + 10, y, escuela);
+  y -= 18;
+  drawText(p1, MARGIN_X + 10, y, '06. ASESOR:', 'F2', 10);
+  drawFieldOrBlank(p1, fieldX + 10, y, asesor);
+
+  y -= 28;
+  drawUnderlineText(p1, MARGIN_X, y, 'II. DATOS DEL PROYECTO:', 'F2', 10.5);
+
+  y -= 19;
+  drawText(p1, MARGIN_X + 10, y, '01. TITULO DEL PROYECTO:', 'F2', 10);
+  y = drawMultiLineOrBlanks(p1, y, titulo, 3, 14, 82);
+
+  y -= 22;
+  drawText(p1, MARGIN_X + 10, y, '02. CÓDIGO DEL PROYECTO:', 'F2', 10);
+  drawFieldOrBlank(p1, fieldX, y, codigoProyecto);
+
+  y -= 22;
+  drawText(p1, MARGIN_X + 10, y, '03. RESUMEN DEL PROYECTO:', 'F2', 10);
+  y = drawMultiLineOrBlanks(p1, y, resumen, 6, 14, 84);
+
+  y -= 22;
+  drawText(p1, MARGIN_X + 10, y, '04. OBJETIVO GENERAL:', 'F2', 10);
+  y = drawMultiLineOrBlanks(p1, y, objGeneral, 3, 14, 84);
+
+  // ==================== PÁGINA 2 ====================
+  const p2: string[] = [];
+  let y2 = 775;
+
+  drawText(p2, MARGIN_X + 10, y2, '05. OBJETIVOS ESPECIFICOS:', 'F2', 10);
+  y2 = drawMultiLineOrBlanks(p2, y2, objEsp, 8, 15, 84);
+
+  y2 -= 30;
+  drawText(p2, MARGIN_X + 10, y2, '06. ÁREA DE INVESTIGACIÓN:', 'F2', 10);
+  y2 -= 18;
+  if (area) {
+    drawText(p2, MARGIN_X + 10, y2, area, 'F1', 10);
+  } else {
+    drawLine(p2, MARGIN_X + 10, y2, RIGHT_X, y2);
+  }
+
+  y2 -= 28;
+  drawText(p2, MARGIN_X + 10, y2, '07. LINEA DE INVESTIGACIÓN:', 'F2', 10);
+  y2 -= 18;
+  if (linea) {
+    drawText(p2, MARGIN_X + 10, y2, linea, 'F1', 10);
+  } else {
+    drawLine(p2, MARGIN_X + 10, y2, RIGHT_X, y2);
+  }
+
+  y2 -= 48;
+  drawText(p2, RIGHT_X - 155, y2, `Fecha: Cañete, ${fechaStr}`, 'F1', 10.5);
+
+  // Dos recuadros de firma (Tesista y Asesor)
+  y2 -= 130;
+  const boxW = 205;
+  const boxH = 105;
+  const leftBoxX = MARGIN_X + 20;
+  const rightBoxX = RIGHT_X - boxW - 20;
+
+  p2.push('0.15 0.15 0.15 RG 0.8 w');
+  p2.push(`${leftBoxX} ${y2} ${boxW} ${boxH} re S`);
+  p2.push(`${rightBoxX} ${y2} ${boxW} ${boxH} re S`);
+
+  const tesistaLines = apellidosNombres ? wrapText(apellidosNombres, 26).slice(0, 2) : ['FIRMA DEL TESISTA'];
+  const asesorLines = asesor ? wrapText(asesor, 26).slice(0, 2) : ['FIRMA DEL ASESOR'];
+
+  drawLine(p2, leftBoxX + 20, y2 + 38, leftBoxX + boxW - 20, y2 + 38, 0.6);
+  tesistaLines.forEach((l, idx) => {
+    const lx = leftBoxX + Math.max(10, Math.round((boxW - l.length * 4.7) / 2));
+    drawText(p2, lx, y2 + 24 - idx * 12, l, idx === 0 && !apellidosNombres ? 'F2' : 'F1', 9);
+  });
+
+  drawLine(p2, rightBoxX + 20, y2 + 38, rightBoxX + boxW - 20, y2 + 38, 0.6);
+  asesorLines.forEach((l, idx) => {
+    const rx = rightBoxX + Math.max(10, Math.round((boxW - l.length * 4.7) / 2));
+    drawText(p2, rx, y2 + 24 - idx * 12, l, idx === 0 && !asesor ? 'F2' : 'F1', 9);
+  });
+
+  return assembleMultiPagePdf([p1.join('\n'), p2.join('\n')], true);
+}
+
+export interface FutOficialUndcData {
+  apellidoPaterno?: string;
+  apellidoMaterno?: string;
+  nombres?: string;
+  nombreCompleto?: string;
+  dni?: string;
+  domicilio?: string;
+  distrito?: string;
+  provincia?: string;
+  departamento?: string;
+  email?: string;
+  telefono?: string;
+  celular?: string;
+  asesorNombre?: string;
+  tituloProyecto?: string;
+  facultad?: string;
+  fechaStr?: string;
+}
+
+function splitNombreCompletoPeru(raw?: string): { paterno: string; materno: string; nombres: string } {
+  let clean = String(raw || '').trim();
+  while (/^(dr\.?|dra\.?|mg\.?|msc\.?|ing\.?|lic\.?|bach\.?|c\.?p\.?c\.?|econ\.?)\s+/i.test(clean)) {
+    clean = clean.replace(/^(dr\.?|dra\.?|mg\.?|msc\.?|ing\.?|lic\.?|bach\.?|c\.?p\.?c\.?|econ\.?)\s+/i, '').trim();
+  }
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 4) {
+    // Ej: "Marco Antonio Huapaya Candela" -> Nombres: Marco Antonio, Paterno: Huapaya, Materno: Candela
+    return {
+      nombres: parts.slice(0, parts.length - 2).join(' ').toUpperCase(),
+      paterno: parts[parts.length - 2].toUpperCase(),
+      materno: parts[parts.length - 1].toUpperCase()
+    };
+  }
+  if (parts.length === 3) {
+    return {
+      nombres: parts[0].toUpperCase(),
+      paterno: parts[1].toUpperCase(),
+      materno: parts[2].toUpperCase()
+    };
+  }
+  if (parts.length === 2) {
+    return { nombres: parts[0].toUpperCase(), paterno: parts[1].toUpperCase(), materno: '' };
+  }
+  return { nombres: clean.toUpperCase(), paterno: '', materno: '' };
+}
+
+/**
+ * Genera el F.U.T. oficial UNDC (Solicitud de Designación de Asesor) replicando el formato tabular oficial
+ * y rellenando automáticamente todos los datos disponibles del expediente y tesista.
+ */
+export function generarPdfFutAsesorEnBlancoBuffer(data: FutOficialUndcData = {}): Buffer {
+  const PAGE_W = 595;
+  const L = 42;
+  const R = PAGE_W - 42;
+  const W = R - L; // 511pt
+
+  const ops: string[] = [];
+
+  const clean = (v?: string | null) => {
+    const s = String(v || '').trim();
+    return s === '-' || s === 'N/A' ? '' : s;
+  };
+
+  const drawCentered = (x1: number, x2: number, y: number, text: string, font: 'F1' | 'F2', size: number) => {
+    const approxW = text.length * size * 0.46;
+    const x = Math.max(x1 + 2, Math.round(x1 + (x2 - x1 - approxW) / 2));
+    ops.push(`BT /${font} ${size} Tf 0 0 0 rg ${x} ${y} Td (${encodePdfText(text)}) Tj ET`);
+  };
+
+  const drawText = (x: number, y: number, text: string, font: 'F1' | 'F2', size: number, rgb = '0 0 0') => {
+    ops.push(`BT /${font} ${size} Tf ${rgb} rg ${x} ${y} Td (${encodePdfText(text)}) Tj ET`);
+  };
+
+  const drawBox = (x: number, yBottom: number, w: number, h: number, fillGray?: number) => {
+    if (fillGray !== undefined) {
+      ops.push(`${fillGray} ${fillGray} ${fillGray} rg ${x} ${yBottom} ${w} ${h} re f`);
+    }
+    ops.push(`0 0 0 RG 0.7 w ${x} ${yBottom} ${w} ${h} re S`);
+  };
+
+  const drawLine = (x1: number, y1: number, x2: number, y2: number, w = 0.7) => {
+    ops.push(`0 0 0 RG ${w} w ${x1} ${y1} m ${x2} ${y2} l S`);
+  };
+
+  const drawCheck = (x: number, y: number, checked: boolean) => {
+    ops.push(`0 0 0 RG 0.6 w ${x} ${y} 8 8 re S`);
+    if (checked) {
+      ops.push(`0 0 0 RG 0.8 w ${x + 1} ${y + 1} m ${x + 7} ${y + 7} l S`);
+      ops.push(`0 0 0 RG 0.8 w ${x + 1} ${y + 7} m ${x + 7} ${y + 1} l S`);
+    }
+  };
+
+  const parsedName = splitNombreCompletoPeru(data.nombreCompleto);
+  const apePat = clean(data.apellidoPaterno).toUpperCase() || parsedName.paterno;
+  const apeMat = clean(data.apellidoMaterno).toUpperCase() || parsedName.materno;
+  const nombres = clean(data.nombres).toUpperCase() || parsedName.nombres;
+  const dni = clean(data.dni);
+  const domicilio = clean(data.domicilio);
+  const distrito = clean(data.distrito);
+  const provincia = clean(data.provincia);
+  const departamento = clean(data.departamento);
+  const email = clean(data.email);
+  const telefono = clean(data.telefono);
+  const celular = clean(data.celular);
+  const asesor = clean(data.asesorNombre);
+  const titulo = clean(data.tituloProyecto).toUpperCase();
+  const facultad = (clean(data.facultad) || 'FACULTAD DE INGENIERÍA').toUpperCase();
+
+  const meses = [
+    'ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO',
+    'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'
+  ];
+  const now = new Date();
+  const fechaOficial =
+    clean(data.fechaStr).toUpperCase() ||
+    `SAN VICENTE, ${String(now.getDate()).padStart(2, '0')} DE ${meses[now.getMonth()]} DE ${now.getFullYear()}`;
+
+  // ==================== ENCABEZADO CON LOGO OFICIAL UNDC ====================
+  const hasLogo = Boolean(loadUndcLogoJpeg());
+  if (hasLogo) {
+    ops.push('q 62 0 0 62 72 756 cm /ImLogo Do Q');
+  }
+  drawCentered(hasLogo ? L + 75 : L, R, 796, 'UNIVERSIDAD NACIONAL DE CAÑETE', 'F2', 14);
+  drawCentered(hasLogo ? L + 75 : L, R, 772, 'FORMULARIO ÚNICO DE TRÁMITE (FUT)', 'F2', 12);
+
+  // ==================== BLOQUE I, II, III ====================
+  let y = 744;
+  // I. SOLICITO
+  drawBox(L, y - 13, W, 13, 0.86);
+  drawText(L + 5, y - 10, 'I. SOLICITO:', 'F2', 8);
+  y -= 13;
+  drawBox(L, y - 17, W, 17);
+  drawText(L + 5, y - 12, 'SOLICITO DESIGNACIÓN DE ASESOR DE TESIS PARA OBTENER EL GRADO DE TITULO PROFESIONAL', 'F1', 9);
+  y -= 17;
+
+  // II. DEPENDENCIA
+  drawBox(L, y - 13, W, 13, 0.86);
+  drawText(L + 5, y - 10, 'II. DEPENDENCIA O AUTORIDAD A QUIEN SE DIRIGE LA SOLICITUD:', 'F2', 8);
+  y -= 13;
+  drawBox(L, y - 17, W, 17);
+  drawText(L + 5, y - 12, `UNIDAD DE INVESTIGACIÓN DE LA ${facultad}`, 'F1', 9);
+  y -= 17;
+
+  // III. DERECHO DE TRAMITE
+  drawBox(L, y - 13, W, 13);
+  drawText(L + 5, y - 10, 'III. DERECHO DE TRAMITE (opcional)', 'F2', 8);
+  y -= 13;
+  const halfW = Math.round(W / 2);
+  drawBox(L, y - 13, halfW, 13, 0.86);
+  drawBox(L + halfW, y - 13, W - halfW, 13, 0.86);
+  drawCentered(L, L + halfW, y - 10, 'N° COMPROBANTE DE PAGO', 'F2', 8);
+  drawCentered(L + halfW, R, y - 10, 'FECHA DE PAGO', 'F2', 8);
+  y -= 13;
+  drawBox(L, y - 16, halfW, 16);
+  drawBox(L + halfW, y - 16, W - halfW, 16);
+  drawCentered(L, L + halfW, y - 11, '-', 'F1', 9);
+  drawCentered(L + halfW, R, y - 11, '-', 'F1', 9);
+  y -= 16;
+
+  // ==================== BLOQUE IV. DATOS DEL SOLICITANTE ====================
+  y -= 12;
+  const c1 = 104;
+  const c2 = 104;
+  const c3 = 104;
+  const c4 = W - c1 - c2 - c3; // 199pt
+  const x1 = L;
+  const x2 = L + c1;
+  const x3 = x2 + c2;
+  const x4 = x3 + c3;
+
+  drawBox(L, y - 13, W, 13);
+  drawText(L + 5, y - 10, 'IV. DATOS DEL SOLICITANTE:', 'F2', 8);
+  y -= 13;
+
+  // PERSONA NATURAL | DOCUMENTO DE IDENTIDAD
+  drawBox(x1, y - 13, c1 + c2 + c3, 13, 0.86);
+  drawBox(x4, y - 13, c4, 13, 0.86);
+  drawText(x1 + 5, y - 10, 'PERSONA NATURAL', 'F2', 7.5);
+  drawText(x4 + 5, y - 10, 'DOCUMENTO DE IDENTIDAD', 'F2', 7.5);
+  y -= 13;
+
+  // Apellido Paterno | Apellido Materno | Nombres | DNI [] L.E. [] C.E. [] OTRO []
+  drawBox(x1, y - 15, c1, 15, 0.90);
+  drawBox(x2, y - 15, c2, 15, 0.90);
+  drawBox(x3, y - 15, c3, 15, 0.90);
+  drawBox(x4, y - 15, c4, 15);
+  drawCentered(x1, x2, y - 11, 'Apellido Paterno', 'F2', 7.5);
+  drawCentered(x2, x3, y - 11, 'Apellido Materno', 'F2', 7.5);
+  drawCentered(x3, x4, y - 11, 'Nombres', 'F2', 7.5);
+  drawText(x4 + 10, y - 11, 'DNI', 'F2', 7);
+  drawCheck(x4 + 27, y - 12, Boolean(dni));
+  drawText(x4 + 44, y - 11, 'L.E.', 'F2', 7);
+  drawCheck(x4 + 62, y - 12, false);
+  drawText(x4 + 80, y - 11, 'C.E.', 'F2', 7);
+  drawCheck(x4 + 98, y - 12, false);
+  drawText(x4 + 116, y - 11, 'OTRO', 'F2', 7);
+  drawCheck(x4 + 142, y - 12, false);
+  y -= 15;
+
+  // Fila de datos de Persona Natural
+  drawBox(x1, y - 17, c1, 17);
+  drawBox(x2, y - 17, c2, 17);
+  drawBox(x3, y - 17, c3, 17);
+  drawBox(x4, y - 17, c4, 17);
+  if (apePat) drawCentered(x1, x2, y - 12, apePat.slice(0, 18), 'F1', 8.5);
+  if (apeMat) drawCentered(x2, x3, y - 12, apeMat.slice(0, 18), 'F1', 8.5);
+  if (nombres) drawCentered(x3, x4, y - 12, nombres.slice(0, 20), 'F1', 8.5);
+  if (dni) drawCentered(x4, R, y - 12, dni, 'F1', 9);
+  y -= 17;
+
+  // PERSONA JURIDICA | RUC
+  drawBox(x1, y - 13, c1 + c2 + c3, 13, 0.86);
+  drawBox(x4, y - 13, c4, 13, 0.86);
+  drawText(x1 + 5, y - 10, 'PERSONA JURIDICA', 'F2', 7.5);
+  drawCentered(x4, R, y - 10, 'RUC', 'F2', 7.5);
+  y -= 13;
+
+  // Razón Social | N°
+  drawBox(x1, y - 14, c1 + c2 + c3, 14);
+  drawBox(x4, y - 14, c4, 14);
+  drawText(x1 + 5, y - 10, 'Razón Social', 'F2', 7.5);
+  y -= 14;
+  drawBox(x1, y - 14, c1 + c2 + c3, 14);
+  drawBox(x4, y - 14, c4, 14);
+  drawCentered(x1, x4, y - 10, '------------------', 'F1', 8);
+  drawText(x4 + 5, y - 10, 'N°', 'F2', 7.5);
+  y -= 14;
+
+  // REPRESENTANTE LEGAL | DOCUMENTO DE IDENTIDAD
+  drawBox(x1, y - 13, c1 + c2 + c3, 13, 0.86);
+  drawBox(x4, y - 13, c4, 13, 0.86);
+  drawText(x1 + 5, y - 10, 'REPRESENTANTE LEGAL', 'F2', 7.5);
+  drawText(x4 + 5, y - 10, 'DOCUMENTO DE IDENTIDAD', 'F2', 7.5);
+  y -= 13;
+
+  drawBox(x1, y - 14, c1, 14);
+  drawBox(x2, y - 14, c2, 14);
+  drawBox(x3, y - 14, c3, 14);
+  drawBox(x4, y - 14, c4, 14);
+  drawCentered(x1, x2, y - 10, 'Apellido Paterno', 'F2', 7.5);
+  drawCentered(x2, x3, y - 10, 'Apellido Materno', 'F2', 7.5);
+  drawCentered(x3, x4, y - 10, 'Nombres', 'F2', 7.5);
+  drawText(x4 + 10, y - 10, 'DNI', 'F2', 7);
+  drawCheck(x4 + 27, y - 11, false);
+  drawText(x4 + 44, y - 10, 'L.E.', 'F2', 7);
+  drawCheck(x4 + 62, y - 11, false);
+  drawText(x4 + 80, y - 10, 'C.E.', 'F2', 7);
+  drawCheck(x4 + 98, y - 11, false);
+  drawText(x4 + 116, y - 10, 'OTRO', 'F2', 7);
+  drawCheck(x4 + 142, y - 11, false);
+  y -= 14;
+
+  drawBox(x1, y - 14, c1, 14);
+  drawBox(x2, y - 14, c2, 14);
+  drawBox(x3, y - 14, c3, 14);
+  drawBox(x4, y - 14, c4, 14);
+  drawCentered(x1, x2, y - 10, '----------', 'F1', 8);
+  drawCentered(x2, x3, y - 10, '----------', 'F1', 8);
+  drawCentered(x3, x4, y - 10, '----------', 'F1', 8);
+  y -= 14;
+
+  // ==================== BLOQUE V. DIRECCION ====================
+  y -= 12;
+  drawBox(L, y - 13, W, 13);
+  drawText(L + 5, y - 10, 'V. DIRECCION:', 'F2', 8);
+  y -= 13;
+
+  drawBox(L, y - 13, W, 13, 0.86);
+  drawCentered(L, R, y - 10, 'DOMICILIO: AV. /CALLE / JIRÓN / DPTO. / MZ. / LOTE / URB.', 'F2', 7.5);
+  y -= 13;
+  drawBox(L, y - 18, W, 18);
+  if (domicilio) drawCentered(L, R, y - 13, domicilio, 'F1', 9);
+  y -= 18;
+
+  const d1 = 165;
+  const d2 = 171;
+  const d3 = W - d1 - d2;
+  drawBox(L, y - 13, d1, 13, 0.86);
+  drawBox(L + d1, y - 13, d2, 13, 0.86);
+  drawBox(L + d1 + d2, y - 13, d3, 13, 0.86);
+  drawCentered(L, L + d1, y - 10, 'DISTRITO', 'F2', 7.5);
+  drawCentered(L + d1, L + d1 + d2, y - 10, 'PROVINCIA', 'F2', 7.5);
+  drawCentered(L + d1 + d2, R, y - 10, 'DEPARTAMENTO', 'F2', 7.5);
+  y -= 13;
+
+  drawBox(L, y - 17, d1, 17);
+  drawBox(L + d1, y - 17, d2, 17);
+  drawBox(L + d1 + d2, y - 17, d3, 17);
+  if (distrito) drawCentered(L, L + d1, y - 12, distrito, 'F1', 9);
+  if (provincia) drawCentered(L + d1, L + d1 + d2, y - 12, provincia, 'F1', 9);
+  if (departamento) drawCentered(L + d1 + d2, R, y - 12, departamento, 'F1', 9);
+  y -= 17;
+
+  // Correo | Teléfono | Celular
+  drawBox(L, y - 28, d1, 28);
+  drawBox(L + d1, y - 28, d2, 28);
+  drawBox(L + d1 + d2, y - 28, d3, 28);
+  drawText(L + 5, y - 10, 'Autorizo se me notifique al siguiente correo', 'F2', 6.8);
+  drawText(L + 5, y - 21, 'electrónico:', 'F2', 6.8);
+  if (email) {
+    drawText(L + 46, y - 21, email.slice(0, 28), 'F1', 7.2, '0.043 0.325 0.780');
+  }
+  drawText(L + d1 + 5, y - 11, 'TELÉFONO:', 'F2', 7.5);
+  if (telefono) drawText(L + d1 + 55, y - 11, telefono, 'F1', 8.5);
+  drawText(L + d1 + d2 + 5, y - 11, 'CELULAR:', 'F2', 7.5);
+  if (celular) drawText(L + d1 + d2 + 50, y - 11, celular, 'F1', 8.5);
+  y -= 28;
+
+  // ==================== BLOQUE VI. FUNDAMENTACIÓN ====================
+  y -= 12;
+  drawBox(L, y - 13, W, 13);
+  drawText(L + 5, y - 10, 'VI. FUNDAMENTACIÓN DE LA SOLICITUD:', 'F2', 8);
+  y -= 13;
+
+  const fundH = 98;
+  drawBox(L, y - fundH, W, fundH);
+  const asesorTxt = asesor || '__________________________________';
+  const tituloTxt = titulo ? `"${titulo}"` : '"________________________________________________________________________"';
+  const p1Fund = `Mediante la presente, solicito la designación como asesor al ${asesorTxt} para el proyecto de tesis titulado ${tituloTxt}.`;
+  const p2Fund =
+    'La presente solicitud tiene como finalidad contar con el asesoramiento académico correspondiente para el desarrollo de nuestro proyecto de tesis, como parte del proceso para la obtención del título profesional.';
+
+  let fy = y - 14;
+  for (const line of wrapText(p1Fund, 92).slice(0, 4)) {
+    drawText(L + 6, fy, line, 'F1', 9);
+    fy -= 13;
+  }
+  fy -= 6;
+  for (const line of wrapText(p2Fund, 92).slice(0, 3)) {
+    drawText(L + 6, fy, line, 'F1', 9);
+    fy -= 13;
+  }
+  y -= fundH;
+
+  // ==================== BLOQUE VII. ANEXOS ====================
+  y -= 12;
+  drawBox(L, y - 13, W, 13);
+  drawText(L + 5, y - 10, 'VII. ANEXOS (Relación de Documentos y Anexos que se adjunta:', 'F2', 8);
+  y -= 13;
+
+  const anexH = 68;
+  drawBox(L, y - anexH, W, anexH);
+  drawText(L + 6, y - 14, '- Formato N°1', 'F1', 9.5);
+  drawText(L + 6, y - 28, '- Diploma de Bachiller', 'F1', 9.5);
+  y -= anexH;
+
+  // ==================== FIRMA Y OBSERVACIONES ====================
+  y -= 14;
+  const footH = Math.min(92, Math.max(70, y - 34));
+  const leftFootW = 248;
+  const gapFoot = 24;
+  const rightFootX = L + leftFootW + gapFoot;
+  const rightFootW = W - leftFootW - gapFoot;
+
+  // Caja izquierda: Firma + Lugar y Fecha
+  drawBox(L, y - footH, leftFootW, footH);
+  drawLine(L + 55, y - 38, L + leftFootW - 55, y - 38, 0.7);
+  drawCentered(L, L + leftFootW, y - 50, 'FIRMA DEL USUARIO', 'F2', 8);
+  drawCentered(L, L + leftFootW, y - footH + 18, fechaOficial, 'F2', 7.5);
+  drawCentered(L, L + leftFootW, y - footH + 8, '(LUGAR Y FECHA)', 'F2', 7.5);
+
+  // Caja derecha: Observaciones
+  drawBox(rightFootX, y - 13, rightFootW, 13);
+  drawText(rightFootX + 5, y - 10, 'OBSERVACIONES:', 'F2', 7.5);
+  drawBox(rightFootX, y - footH, rightFootW, footH - 13);
+
+  return assembleMultiPagePdf([ops.join('\n')], true, hasLogo);
+}
+
+export interface InformeTecnicoAsesorPdfData {
+  numeroInforme: string;
+  decanoNombre: string;
+  directorUiNombre: string;
+  expedienteAdmin: string;
+  fechaFutStr: string;
+  fechaInformeStr: string;
+  codigoGedipi: string;
+  tesistaNombre: string;
+  programaEstudios: string;
+  tituloProyecto: string;
+  asesorNombre: string;
+  coasesorNombre?: string;
+  cargaAsesor: number;
+  constanciaDuplicidadNro?: string;
+  fechaBachillerStr?: string;
+}
+
+/**
+ * Genera el INFORME TÉCNICO oficial UNDC (4 páginas) de Asignación de Asesor y Coasesor
+ * replicando el modelo institucional (banner de 4 colores + escudo UNDC + Base Legal + Tabla + Conclusiones).
+ */
+export function generarPdfInformeTecnicoAsesorBuffer(data: InformeTecnicoAsesorPdfData): Buffer {
+  const PAGE_W = 595;
+  const L = 54;
+  const R = PAGE_W - 54;
+  const W = R - L; // 487pt
+  const hasLogo = Boolean(loadUndcLogoJpeg());
+
+  const drawText = (
+    ops: string[],
+    x: number,
+    y: number,
+    text: string,
+    font: 'F1' | 'F2' | 'F3',
+    size: number,
+    rgb = '0 0 0'
+  ) => {
+    ops.push(`BT /${font} ${size} Tf ${rgb} rg ${x} ${y} Td (${encodePdfText(text)}) Tj ET`);
+  };
+
+  const drawCentered = (
+    ops: string[],
+    x1: number,
+    x2: number,
+    y: number,
+    text: string,
+    font: 'F1' | 'F2' | 'F3',
+    size: number,
+    rgb = '0 0 0'
+  ) => {
+    const approxW = text.length * size * 0.48;
+    const x = Math.max(x1 + 2, Math.round(x1 + (x2 - x1 - approxW) / 2));
+    drawText(ops, x, y, text, font, size, rgb);
+  };
+
+  const drawUnderlineTitle = (ops: string[], x: number, y: number, text: string, size = 10.5) => {
+    drawText(ops, x, y, text, 'F2', size);
+    const w = Math.round(text.length * size * 0.50);
+    ops.push(`0 0 0 RG 0.8 w ${x} ${y - 2} m ${x + w} ${y - 2} l S`);
+  };
+
+  const drawParagraph = (
+    ops: string[],
+    x: number,
+    startY: number,
+    text: string,
+    maxChars = 84,
+    size = 9.5,
+    leading = 13,
+    font: 'F1' | 'F2' = 'F1'
+  ): number => {
+    let y = startY;
+    for (const line of wrapText(text, maxChars)) {
+      drawText(ops, x, y, line, font, size);
+      y -= leading;
+    }
+    return y;
+  };
+
+  // Banner oficial de 4 bloques de colores + escudo UNDC en cada página
+  const drawOfficialHeader = (ops: string[]): number => {
+    const topY = 762;
+    const bannerH = 44;
+    if (hasLogo) {
+      ops.push(`q 42 0 0 42 ${L} ${topY + 1} cm /ImLogo Do Q`);
+    }
+    const bx = L + 48;
+    const bw = Math.floor((W - 48) / 4);
+    const bw4 = W - 48 - bw * 3;
+
+    // 1. Azul: UNIVERSIDAD NACIONAL DE CAÑETE
+    ops.push(`0.067 0.298 0.580 rg ${bx} ${topY} ${bw} ${bannerH} re f`);
+    drawCentered(ops, bx, bx + bw, topY + 28, 'UNIVERSIDAD', 'F2', 7.5, '1 1 1');
+    drawCentered(ops, bx, bx + bw, topY + 18, 'NACIONAL DE', 'F2', 7.5, '1 1 1');
+    drawCentered(ops, bx, bx + bw, topY + 8, 'CAÑETE', 'F2', 7.5, '1 1 1');
+
+    // 2. Verde: VICERRECTORADO ACADÉMICO
+    const bx2 = bx + bw;
+    ops.push(`0.118 0.576 0.259 rg ${bx2} ${topY} ${bw} ${bannerH} re f`);
+    drawCentered(ops, bx2, bx2 + bw, topY + 24, 'VICERRECTORADO', 'F2', 7.2, '1 1 1');
+    drawCentered(ops, bx2, bx2 + bw, topY + 13, 'ACADÉMICO', 'F2', 7.2, '1 1 1');
+
+    // 3. Rojo: DECANATO
+    const bx3 = bx2 + bw;
+    ops.push(`0.745 0.059 0.094 rg ${bx3} ${topY} ${bw} ${bannerH} re f`);
+    drawCentered(ops, bx3, bx3 + bw, topY + 19, 'DECANATO', 'F2', 8, '1 1 1');
+
+    // 4. Gris claro: UNIDAD DE INVESTIGACIÓN DE LA FACULTAD DE INGENIERÍA
+    const bx4 = bx3 + bw;
+    ops.push(`0.920 0.925 0.935 rg ${bx4} ${topY} ${bw4} ${bannerH} re f`);
+    drawCentered(ops, bx4, bx4 + bw4, topY + 32, 'UNIDAD DE', 'F2', 6.8, '0 0 0');
+    drawCentered(ops, bx4, bx4 + bw4, topY + 23, 'INVESTIGACIÓN DE', 'F2', 6.8, '0 0 0');
+    drawCentered(ops, bx4, bx4 + bw4, topY + 14, 'LA FACULTAD DE', 'F2', 6.8, '0 0 0');
+    drawCentered(ops, bx4, bx4 + bw4, topY + 5, 'INGENIERÍA', 'F2', 6.8, '0 0 0');
+
+    drawCentered(
+      ops,
+      L,
+      R,
+      topY - 13,
+      '"Año de la Esperanza y el Fortalecimiento de la Democracia"',
+      'F3',
+      8.5,
+      '0.12 0.12 0.12'
+    );
+    return topY - 32;
+  };
+
+  const numInforme = data.numeroInforme || 'INFORME TÉCNICO N° 001-2026-UNDC/VRA/DFI/UIFI';
+  const decano = data.decanoNombre || 'Dr. Fernando Morales Bustamante';
+  const directorUi = data.directorUiNombre || 'Dra. Elizabeth Ramos Huamán';
+  const expAdmin = data.expedienteAdmin || 'STD-2026-00001';
+  const fechaFut = data.fechaFutStr || data.fechaInformeStr;
+  const fechaInf = data.fechaInformeStr;
+  const codGedipi = data.codigoGedipi || 'IS-2026-0001';
+  const tesista = data.tesistaNombre || 'Bachiller UNDC';
+  const programa = data.programaEstudios || 'Ingeniería de Sistemas';
+  const titulo = (data.tituloProyecto || 'PROYECTO DE INVESTIGACIÓN UNDC').toUpperCase();
+  const asesor = data.asesorNombre || 'Docente Asesor UNDC';
+  const coasesor = (data.coasesorNombre || '').trim();
+  const cargaStr = String(Math.max(1, Number(data.cargaAsesor || 1))).padStart(2, '0');
+  const constDup = data.constanciaDuplicidadNro || '001-2026';
+
+  // ==================== PÁGINA 1 ====================
+  const p1: string[] = [];
+  let y = drawOfficialHeader(p1);
+
+  drawCentered(p1, L, R, y, numInforme, 'F2', 11.5);
+  const titleW = Math.round(numInforme.length * 11.5 * 0.50);
+  const titleX = Math.max(L, Math.round((PAGE_W - titleW) / 2));
+  p1.push(`0 0 0 RG 0.9 w ${titleX} ${y - 2} m ${titleX + titleW} ${y - 2} l S`);
+  y -= 24;
+
+  const colVal = L + 96;
+  drawText(p1, L, y, 'A', 'F2', 10);
+  drawText(p1, L + 74, y, ':', 'F2', 10);
+  drawText(p1, colVal, y, decano, 'F2', 10);
+  y -= 13;
+  drawText(p1, colVal, y, 'Decano Facultad de Ingeniería - UNDC', 'F1', 9.5);
+  y -= 20;
+
+  drawText(p1, L, y, 'DE', 'F2', 10);
+  drawText(p1, L + 74, y, ':', 'F2', 10);
+  drawText(p1, colVal, y, directorUi, 'F2', 10);
+  y -= 13;
+  drawText(p1, colVal, y, 'Director(a) de la Unidad de Investigación de la Facultad', 'F1', 9.5);
+  y -= 12;
+  drawText(p1, colVal, y, 'de Ingeniería - UNDC', 'F1', 9.5);
+  y -= 20;
+
+  drawText(p1, L, y, 'ASUNTO', 'F2', 10);
+  drawText(p1, L + 74, y, ':', 'F2', 10);
+  drawText(p1, colVal, y, coasesor ? 'ASIGNACIÓN DE ASESOR Y COASESOR' : 'ASIGNACIÓN DE ASESOR DE PROYECTO DE INVESTIGACIÓN', 'F2', 10);
+  y -= 20;
+
+  drawText(p1, L, y, 'REF.', 'F2', 10);
+  drawText(p1, L + 74, y, ':', 'F2', 10);
+  drawText(p1, colVal, y, `Expediente administrativo N.° ${expAdmin}`, 'F1', 9.5);
+  y -= 13;
+  drawText(p1, colVal, y, `F.U.T. S/N, de fecha ${fechaFut}`, 'F1', 9.5);
+  y -= 20;
+
+  drawText(p1, L, y, 'FECHA', 'F2', 10);
+  drawText(p1, L + 74, y, ':', 'F2', 10);
+  drawText(p1, colVal, y, `San Vicente, ${fechaInf}`, 'F1', 9.5);
+  y -= 12;
+
+  // Doble línea horizontal oficial
+  p1.push(`0 0 0 RG 1.8 w ${L} ${y} m ${R} ${y} l S`);
+  p1.push(`0 0 0 RG 0.7 w ${L} ${y - 3} m ${R} ${y - 3} l S`);
+  y -= 24;
+
+  drawUnderlineTitle(p1, L, y, 'I.    BASE LEGAL', 10.5);
+  y -= 18;
+
+  const baseLegalP1 = [
+    '1. LEY N° 30220, LEY UNIVERSITARIA, de fecha 09 de julio de 2014.',
+    '2. LEY N° 29488, LEY QUE CREA LA UNIVERSIDAD NACIONAL DE CAÑETE - UNDC, de fecha 22 de diciembre de 2009.',
+    '3. RESOLUCIÓN DE CONSEJO DIRECTIVO N° 0042-2024-SUNEDU-CD, de fecha 30 de diciembre de 2024, que aprueba las "Disposiciones para la aplicación de la Ley N° 31803, Ley que modifica la Ley N° 30220, Ley Universitaria, a fin de promover la investigación para la obtención del grado académico de bachiller o del título profesional e impulsar la inserción de los graduandos de las universidades públicas y privadas en el mercado laboral".',
+    '4. RESOLUCIÓN DE COMISIÓN ORGANIZADORA N° 143-2022-UNDC, de fecha 14 de septiembre de 2022, que aprueba el Estatuto de la Universidad Nacional de Cañete.',
+    '5. RESOLUCIÓN DE COMISIÓN ORGANIZADORA N° 193-2022-UNDC, de fecha 21 de octubre de 2022, que aprueba la modificación del Estatuto de la Universidad Nacional de Cañete.',
+    '6. RESOLUCIÓN DE COMISIÓN ORGANIZADORA N° 215-2023-UNDC, de fecha 01 de septiembre de 2023, que aprueba el Reglamento General de la Universidad Nacional de Cañete.',
+    '7. RESOLUCIÓN DE COMISIÓN ORGANIZADORA N° 059-2025-CO/UNDC, de fecha 28 de enero de 2025, que aprueba el Reglamento General de Investigación de la Universidad Nacional de Cañete.',
+    '8. RESOLUCIÓN DE COMISIÓN ORGANIZADORA N° 115-2025-CO/UNDC, de fecha 20 de marzo de 2025, que aprueba el Reglamento de Grados y Títulos de la Universidad Nacional de Cañete.',
+    '9. RESOLUCIÓN DE COMISIÓN ORGANIZADORA N° 157-2025-UNDC/CO, de fecha 10 de abril de 2025, que aprueba la modificación del Reglamento de Grados y Títulos de la Universidad Nacional de Cañete.'
+  ];
+
+  for (const item of baseLegalP1) {
+    y = drawParagraph(p1, L + 10, y, item, 86, 9, 12);
+    y -= 2;
+  }
+
+  // ==================== PÁGINA 2 ====================
+  const p2: string[] = [];
+  let y2 = drawOfficialHeader(p2);
+
+  const baseLegalP2 = [
+    '10. RESOLUCIÓN DE COMISIÓN ORGANIZADORA N° 170-2025-UNDC/CO, de fecha 16 de abril de 2025, que aprueba la modificación del Reglamento de Grados y Títulos de la Universidad Nacional de Cañete.',
+    '11. RESOLUCIÓN DE COMISIÓN ORGANIZADORA N° 323-2025-UNDC/CO, de fecha 15 de agosto de 2025, que aprueba la modificación del Reglamento de Grados y Títulos de la Universidad Nacional de Cañete.',
+    '12. RESOLUCIÓN DE COMISIÓN ORGANIZADORA N° 527-2025-UNDC/CO, de fecha 12 de noviembre de 2025, que aprueba la modificación del Reglamento de Grados y Títulos de la Universidad Nacional de Cañete.',
+    '13. RESOLUCIÓN DE CONSEJO UNIVERSITARIO N° 059-2026-CU-UNDC, de fecha 10 de agosto de 2026, que autoriza, de manera excepcional y transitoria, a los Decanos de las Facultades de la Universidad Nacional de Cañete para emitir resoluciones en los asuntos y materias que correspondan al Consejo de Facultad, mientras no se encuentren constituidos los respectivos Consejos de Facultad.',
+    '14. RESOLUCIÓN DE DECANATO DE LA FACULTAD DE INGENIERÍA N° 016-2026-UNDC/VRA/DFI, de fecha 10 de agosto de 2026, que aprueba la reconformación del Comité de Investigación de la Unidad de Investigación de la Facultad de Ingeniería.',
+    '15. Reglamento de Grados y Títulos de la Universidad Nacional de Cañete, aprobado mediante Resolución de Consejo Universitario N.° 068-2026-CU-UNDC, de fecha 14 de agosto de 2026, código R-M01-VRA-002, revisión 06.'
+  ];
+
+  for (const item of baseLegalP2) {
+    y2 = drawParagraph(p2, L + 10, y2, item, 86, 9, 12);
+    y2 -= 3;
+  }
+
+  y2 -= 14;
+  drawUnderlineTitle(p2, L, y2, 'II.    ANTECEDENTE', 10.5);
+  y2 -= 18;
+
+  const antTxt = `Que, mediante Expediente Administrativo N.° ${expAdmin}, el/la bachiller ${tesista}, perteneciente al Programa de Estudios de ${programa} de la Facultad de Ingeniería de la Universidad Nacional de Cañete, solicita la designación de ${coasesor ? 'ASESOR y COASESOR' : 'ASESOR'} DE PROYECTO DE INVESTIGACIÓN conducente a la obtención del TÍTULO PROFESIONAL, adjuntando la documentación correspondiente para tal efecto. En ese sentido, corresponde evaluar la solicitud y verificar el cumplimiento de los requisitos y procedimientos establecidos en el Reglamento de Grados y Títulos de la Universidad Nacional de Cañete, cuya modificatoria fue aprobada mediante Resolución de Consejo Universitario N.° 068-2026-CU-UNDC, conforme al siguiente detalle:`;
+  y2 = drawParagraph(p2, L, y2, antTxt, 86, 9.5, 13.5);
+  y2 -= 14;
+
+  // Tabla institucional con cabecera azul marino (exacta al modelo)
+  const tc1 = 24;
+  const tc2 = 64;
+  const tc3 = 102;
+  const tc4 = 185;
+  const tc5 = W - tc1 - tc2 - tc3 - tc4; // 112pt
+  const tx1 = L;
+  const tx2 = tx1 + tc1;
+  const tx3 = tx2 + tc2;
+  const tx4 = tx3 + tc3;
+  const tx5 = tx4 + tc4;
+  const thH = 32;
+
+  p2.push(`0.067 0.212 0.420 rg ${L} ${y2 - thH} ${W} ${thH} re f`);
+  drawCentered(p2, tx1, tx2, y2 - 19, 'N°', 'F2', 8, '1 1 1');
+  drawCentered(p2, tx2, tx3, y2 - 13, 'CÓDIGO', 'F2', 7.8, '1 1 1');
+  drawCentered(p2, tx2, tx3, y2 - 23, 'GEDIPI', 'F2', 7.8, '1 1 1');
+  drawCentered(p2, tx3, tx4, y2 - 10, 'APELLIDOS Y', 'F2', 7.5, '1 1 1');
+  drawCentered(p2, tx3, tx4, y2 - 19, 'NOMBRES DE', 'F2', 7.5, '1 1 1');
+  drawCentered(p2, tx3, tx4, y2 - 28, 'TESISTA', 'F2', 7.5, '1 1 1');
+  drawCentered(p2, tx4, tx5, y2 - 13, 'DENOMINACIÓN DE PROYECTO DE', 'F2', 7.5, '1 1 1');
+  drawCentered(p2, tx4, tx5, y2 - 23, 'INVESTIGACIÓN', 'F2', 7.5, '1 1 1');
+  drawCentered(p2, tx5, R, y2 - 13, 'ASESOR', 'F2', 7.5, '1 1 1');
+  drawCentered(p2, tx5, R, y2 - 23, 'PROPUESTO', 'F2', 7.5, '1 1 1');
+  y2 -= thH;
+
+  const tituloLines = wrapText(titulo, 32).slice(0, 7);
+  const tesistaLines = wrapText(tesista, 18).slice(0, 4);
+  const asesorLines = wrapText(asesor, 18).slice(0, 4);
+  const coasesorLines = coasesor ? wrapText(coasesor, 18).slice(0, 3) : [];
+  const rowH = Math.max(82, Math.max(tituloLines.length, asesorLines.length + (coasesor ? coasesorLines.length + 2 : 0)) * 12 + 16);
+
+  p2.push(`0.2 0.2 0.2 RG 0.6 w ${L} ${y2 - rowH} m ${R} ${y2 - rowH} l S`);
+  drawText(p2, tx1 + 6, y2 - 14, '1.', 'F2', 8.5);
+  wrapText(codGedipi, 10).forEach((l, i) => drawText(p2, tx2 + 4, y2 - 14 - i * 11, l, 'F2', 8.2));
+  tesistaLines.forEach((l, i) => drawText(p2, tx3 + 4, y2 - 14 - i * 11, l, 'F2', 8.2));
+  tituloLines.forEach((l, i) => drawText(p2, tx4 + 4, y2 - 14 - i * 11, l, 'F1', 8));
+  asesorLines.forEach((l, i) => drawCentered(p2, tx5, R, y2 - 14 - i * 11, l, 'F2', 8));
+
+  if (coasesor) {
+    const coY = y2 - 14 - asesorLines.length * 11 - 6;
+    p2.push(`0.067 0.212 0.420 rg ${tx5 + 2} ${coY - 12} ${tc5 - 4} 13 re f`);
+    drawCentered(p2, tx5 + 2, R - 2, coY - 9, 'CO-ASESOR', 'F2', 7.5, '1 1 1');
+    coasesorLines.forEach((l, i) => drawCentered(p2, tx5, R, coY - 23 - i * 11, l, 'F2', 8));
+  }
+
+  // ==================== PÁGINA 3 ====================
+  const p3: string[] = [];
+  let y3 = drawOfficialHeader(p3);
+
+  drawUnderlineTitle(p3, L, y3, 'III.    DESCRIPCIÓN DEL CUMPLIMIENTO', 10.5);
+  y3 -= 18;
+  y3 = drawParagraph(
+    p3,
+    L,
+    y3,
+    'De conformidad con el REGLAMENTO DE GRADOS Y TÍTULOS DE LA UNIVERSIDAD NACIONAL DE CAÑETE, APROBADO MEDIANTE RESOLUCIÓN DE CONSEJO UNIVERSITARIO N.° 068-2026-CU-UNDC, corresponde evaluar la solicitud de designación de asesor de proyecto de investigación, así como verificar la documentación presentada y el cumplimiento de los requisitos aplicables al procedimiento.',
+    86,
+    9.5,
+    13.5
+  );
+
+  y3 -= 14;
+  drawUnderlineTitle(p3, L, y3, 'IV.    ANÁLISIS Y EVALUACIÓN', 10.5);
+  y3 -= 18;
+  drawText(p3, L, y3, 'Aspectos documentales:', 'F2', 9.5);
+  y3 -= 18;
+
+  const aspectos = [
+    '1. Solicitud dirigida a la Facultad de Ingeniería. Se ha presentado el Formulario Único de Trámite (FUT), mediante el cual se solicita la designación de asesor de proyecto de investigación para la obtención del título profesional. La solicitud se evalúa conforme al artículo 25, inciso a), del REGLAMENTO DE GRADOS Y TÍTULOS VIGENTE DE LA UNIVERSIDAD NACIONAL DE CAÑETE, que regula la presentación de la solicitud para la designación de asesor y el registro del título del proyecto.',
+    '2. Formato N.° 1. Se adjunta el Formato N.° 1, correspondiente al registro del proyecto de investigación para la verificación de no duplicidad, en el que se consigna el título del proyecto, los datos de los tesistas y el asesor propuesto.',
+    `3. Grados académicos de bachiller. Se adjunta la documentación académica correspondiente al bachiller ${tesista.toUpperCase()} (Grado Académico de Bachiller y/o Historial Académico verificado en plataforma GEDIPI).`,
+    `4. Verificación de no duplicidad. Se adjunta la Constancia de Verificación de Duplicidad N.° ${constDup}, emitida por la Dirección de la Unidad de Investigación de la Facultad de Ingeniería.`,
+    `5. Asesor${coasesor ? ' y coasesor' : ''} propuesto. Se consigna como asesor asignado a ${asesor}${coasesor ? `, y como coasesor a ${coasesor}` : ''}, en el marco de las disposiciones del reglamento vigente.`
+  ];
+
+  for (const asp of aspectos) {
+    y3 = drawParagraph(p3, L, y3, asp, 86, 9.5, 13.5);
+    y3 -= 6;
+  }
+
+  y3 -= 10;
+  drawUnderlineTitle(p3, L, y3, 'V.    OBSERVACIONES Y COMENTARIOS', 10.5);
+  y3 -= 18;
+  y3 = drawParagraph(
+    p3,
+    L,
+    y3,
+    `Los documentos examinados están contenidos en archivos digitales al presente dictamen; se adjunta FUT S/N de fecha ${fechaFut}, cumpliendo así con lo establecido según el artículo 25° inciso a. del Reglamento de Grados y Títulos de la UNDC, aprobado mediante RCU N° 068-2026-CU-UNDC y sus modificatorias.`,
+    86,
+    9.5,
+    13.5
+  );
+
+  // ==================== PÁGINA 4 ====================
+  const p4: string[] = [];
+  let y4 = drawOfficialHeader(p4);
+
+  y4 = drawParagraph(
+    p4,
+    L,
+    y4,
+    `Que, el docente ordinario ${asesor}, según historial de proyectos activos reconocidos en la Unidad de Investigación de la Facultad de Ingeniería, a la emisión del presente cuenta con ${cargaStr} investigación(es) activa(s) en la(s) que tiene el cargo de ASESOR (dentro del tope reglamentario máximo de 03 tesistas).`,
+    86,
+    9.5,
+    13.5
+  );
+  y4 -= 8;
+
+  if (coasesor) {
+    y4 = drawParagraph(
+      p4,
+      L,
+      y4,
+      `Asimismo, se consigna como docente COASESOR a ${coasesor}, conforme al marco reglamentario vigente.`,
+      86,
+      9.5,
+      13.5
+    );
+    y4 -= 8;
+  }
+
+  y4 = drawParagraph(
+    p4,
+    L,
+    y4,
+    `Finalmente, debe tramitarse la designación de ${coasesor ? 'ASESOR Y COASESOR' : 'ASESOR'} DE PROYECTO DE INVESTIGACIÓN, dentro del principio del interés superior del estudiante.`,
+    86,
+    9.5,
+    13.5
+  );
+
+  y4 -= 18;
+  drawUnderlineTitle(p4, L, y4, 'VI.    CONCLUSIONES Y RECOMENDACIONES', 10.5);
+  y4 -= 18;
+  y4 = drawParagraph(
+    p4,
+    L,
+    y4,
+    'Teniendo en cuenta lo anterior expuesto y contando con la documentación necesaria prevista en las normas, la Dirección de la Unidad de Investigación de la Facultad de Ingeniería, CONCLUYE y RECOMIENDA a Decanato de la Facultad de Ingeniería:',
+    86,
+    9.5,
+    13.5
+  );
+  y4 -= 8;
+  y4 = drawParagraph(
+    p4,
+    L,
+    y4,
+    `Que, habiendo cumplido los requisitos exigidos y conforme lo dispuesto en la norma establecida, debe procederse a la EMISIÓN DE ACTO RESOLUTIVO DESIGNANDO ${coasesor ? 'ASESOR Y CO-ASESOR' : 'ASESOR'} DE PROYECTO DE INVESTIGACIÓN.`,
+    86,
+    9.5,
+    13.5,
+    'F2'
+  );
+
+  y4 -= 18;
+  drawUnderlineTitle(p4, L, y4, 'VII.    DOCUMENTACIÓN QUE SE ADJUNTA: EN DIGITAL', 10.5);
+  y4 -= 18;
+  drawText(p4, L + 10, y4, '7.1 FUT S/N de solicitud de designación de asesor', 'F1', 9.5);
+  y4 -= 14;
+  drawText(p4, L + 10, y4, '7.2 Formato N° 01', 'F1', 9.5);
+  y4 -= 14;
+  drawText(p4, L + 10, y4, '7.3 Constancia de Verificación de No Duplicidad', 'F1', 9.5);
+  y4 -= 14;
+  drawText(p4, L + 10, y4, `7.4 Grado Académico de Bachiller — ${tesista}`, 'F1', 9.5);
+  y4 -= 22;
+
+  y4 = drawParagraph(
+    p4,
+    L,
+    y4,
+    'La documentación presentada por esta Unidad se ajusta a lo establecido en la normativa vigente.',
+    86,
+    9.5,
+    13.5
+  );
+
+  // Firma digital oficial
+  y4 -= 28;
+  drawCentered(p4, L, R, y4, 'Atentamente,', 'F1', 10);
+  y4 -= 62;
+  p4.push(`0.15 0.15 0.15 RG 0.8 w ${L + 135} ${y4} m ${R - 135} ${y4} l S`);
+  y4 -= 14;
+  drawCentered(p4, L, R, y4, directorUi.toUpperCase(), 'F2', 10);
+  y4 -= 13;
+  drawCentered(p4, L, R, y4, 'Director(a) de la Unidad de Investigación de la', 'F1', 9.5);
+  y4 -= 12;
+  drawCentered(p4, L, R, y4, 'Facultad de Ingeniería - UNDC', 'F1', 9.5);
+
+  return assembleMultiPagePdf([p1.join('\n'), p2.join('\n'), p3.join('\n'), p4.join('\n')], false, hasLogo);
+}

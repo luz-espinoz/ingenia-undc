@@ -18,6 +18,9 @@ import {
   saveGeneratedPdfToUploads,
   buildFormatoF1PdfSpec,
   buildFutDesignacionAsesorPdfSpec,
+  generarPdfFormato01EnBlancoBuffer,
+  generarPdfFutAsesorEnBlancoBuffer,
+  generarPdfInformeTecnicoAsesorBuffer,
   InstitutionalPdfSpec
 } from './utils/pdfGenerator';
 import { parseMultipartFormData, MAX_UPLOAD_BYTES } from './utils/uploadHelper';
@@ -638,9 +641,9 @@ app.get('/api/state', async (_req: Request, res: Response) => {
            ORDER BY fecha_solicitud DESC`
         ),
         client.query(
-          `SELECT id, codigo_proyecto_institucional, codigo_tramite_std_externo, fecha_ingreso_std_externo,
+          `SELECT id, etapa_actual, codigo_proyecto_institucional, codigo_tramite_std_externo, fecha_ingreso_std_externo,
                   estado_std_etapa1, turno_rol, turno_descripcion, estado_eleccion_jurado,
-                  formato_f1_url, fut_designacion_url, datos_adicionales
+                  formato_f1_url, fut_designacion_url, updated_at, datos_adicionales
            FROM expedientes_titulacion
            ORDER BY created_at ASC`
         ),
@@ -764,6 +767,8 @@ app.get('/api/state', async (_req: Request, res: Response) => {
             estado_eleccion_jurado: r.estado_eleccion_jurado || base.estado_eleccion_jurado || 'NO_INICIADO',
             formato_f1_url: r.formato_f1_url || base.formato_f1_url || undefined,
             fut_designacion_url: r.fut_designacion_url || base.fut_designacion_url || undefined,
+            etapa_actual: r.etapa_actual || base.etapa_actual || 1,
+            _server_updated_at: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
             codigo_std: realStd || (base.requiere_checklist_etapa1 ? '' : base.codigo_std || '')
           };
         }),
@@ -1029,8 +1034,102 @@ async function upsertSingleCollectionItem(client: PoolClient, collection: string
     }
 
     case 'expedientes': {
-      const exp = item;
+      const exp = { ...item };
       if (!exp.id) return false;
+      // Blindaje contra regresiones por sincronización delta con caché vieja del navegador
+      // (tanto entre etapas como intra-etapa: Mesa de Partes, UI, Comité, Decanato)
+      const prevExpRes = await client.query(
+        `SELECT etapa_actual, estado_std_etapa1, estado_eleccion_jurado, turno_rol, turno_descripcion,
+                ciclo_intento_tema, resolucion_asesor_nro, resolucion_jurado_nro,
+                resolucion_aprobacion_proyecto, resolucion_sustentacion_nro, updated_at, datos_adicionales
+         FROM expedientes_titulacion
+         WHERE id = $1
+         LIMIT 1`,
+        [exp.id]
+      );
+      if (prevExpRes.rows[0]) {
+        const prev = prevExpRes.rows[0];
+        const prevData = prev.datos_adicionales || {};
+        const prevCiclo = Number(prev.ciclo_intento_tema || prevData.ciclo_intento_tema || 1);
+        const nextCiclo = Number(exp.ciclo_intento_tema || 1);
+        const isNewCycle = nextCiclo > prevCiclo;
+
+        // 1. Protección monotónica entre etapas (evita que un delta atrasado retroceda etapa/turno)
+        const prevEtapa = Number(prev.etapa_actual || 1);
+        const nextEtapa = Number(exp.etapa_actual || 1);
+        if (!isNewCycle && prevEtapa > nextEtapa) {
+          exp.etapa_actual = prevEtapa;
+          if (prev.estado_std_etapa1) exp.estado_std_etapa1 = prev.estado_std_etapa1;
+          if (prev.estado_eleccion_jurado) exp.estado_eleccion_jurado = prev.estado_eleccion_jurado;
+          if (prev.turno_rol) exp.turno_rol = prev.turno_rol;
+          if (prev.turno_descripcion) exp.turno_descripcion = prev.turno_descripcion;
+        }
+
+        // 2. Protección monotónica intra-etapa (Etapa 1 STD y Etapa 2 Elección de Jurado)
+        if (!isNewCycle && Number(exp.etapa_actual || 1) === prevEtapa) {
+          const stdRank: Record<string, number> = {
+            PENDIENTE_MESA_PARTES: 0,
+            INGRESADO_STD: 1,
+            DERIVADO_A_UI: 2,
+            VERIFICADO_UI: 3
+          };
+          const prevStd = String(prev.estado_std_etapa1 || prevData.estado_std_etapa1 || '');
+          const nextStd = String(exp.estado_std_etapa1 || '');
+          if (
+            nextStd !== 'OBSERVADO_STD' &&
+            prevStd !== 'OBSERVADO_STD' &&
+            prevStd in stdRank &&
+            nextStd in stdRank &&
+            stdRank[prevStd] > stdRank[nextStd]
+          ) {
+            exp.estado_std_etapa1 = prevStd;
+            if (prev.turno_rol) exp.turno_rol = prev.turno_rol;
+            if (prev.turno_descripcion) exp.turno_descripcion = prev.turno_descripcion;
+          }
+
+          const jurRank: Record<string, number> = {
+            NO_INICIADO: 0,
+            EN_MESA_PARTES: 1,
+            EN_UI: 2,
+            EN_COMITE_INVESTIGACION: 3,
+            EN_DECANATO_RD: 4,
+            JURADO_DESIGNADO: 5
+          };
+          const prevJur = String(prev.estado_eleccion_jurado || prevData.estado_eleccion_jurado || '');
+          const nextJur = String(exp.estado_eleccion_jurado || '');
+          const isObsToTesista =
+            exp.turno_rol === 'Tesista' && /observad|subsanar/i.test(String(exp.turno_descripcion || ''));
+          if (
+            !isObsToTesista &&
+            prevJur in jurRank &&
+            nextJur in jurRank &&
+            jurRank[prevJur] > jurRank[nextJur]
+          ) {
+            exp.estado_eleccion_jurado = prevJur;
+            if (prev.turno_rol) exp.turno_rol = prev.turno_rol;
+            if (prev.turno_descripcion) exp.turno_descripcion = prev.turno_descripcion;
+          }
+        }
+
+        // 4. Nunca borrar resoluciones o PDF de anteproyecto ya registrados por un delta viejo
+        if (!isNewCycle) {
+          if (prev.resolucion_asesor_nro && !exp.resolucion_asesor_nro) {
+            exp.resolucion_asesor_nro = prev.resolucion_asesor_nro;
+          }
+          if (prev.resolucion_jurado_nro && !exp.resolucion_jurado_nro) {
+            exp.resolucion_jurado_nro = prev.resolucion_jurado_nro;
+          }
+          if (prev.resolucion_aprobacion_proyecto && !exp.resolucion_aprobacion_proyecto) {
+            exp.resolucion_aprobacion_proyecto = prev.resolucion_aprobacion_proyecto;
+          }
+          if (prev.resolucion_sustentacion_nro && !exp.resolucion_sustentacion_nro) {
+            exp.resolucion_sustentacion_nro = prev.resolucion_sustentacion_nro;
+          }
+          if (prevData.proyecto_url && !exp.proyecto_url) {
+            exp.proyecto_url = prevData.proyecto_url;
+          }
+        }
+      }
       await client.query(
         `INSERT INTO expedientes_titulacion (
            id, codigo_expediente, tesista_id, asesor_id, coasesor_id, titulo_tesis,
@@ -1317,6 +1416,52 @@ async function upsertSingleCollectionItem(client: PoolClient, collection: string
           JSON.stringify({ ...r, id: resId, stepId: pasoId, expedienteId: expId })
         ]
       );
+      // Si la UI recepciona la RD de Designación de Asesor (paso-d1), asegurar avance consistente a Etapa 2 (Fase 2)
+      if (expId && pasoId === 'paso-d1' && Boolean(r.recepcionadoUi || r.recepcionado_ui)) {
+        const rdNro = r.codigoResolucion || r.numero_resolucion || 'RD-2026-UNDC';
+        await client.query(
+          `UPDATE expedientes_titulacion
+           SET etapa_actual = GREATEST(COALESCE(etapa_actual, 1), 2),
+               estado_std_etapa1 = 'VERIFICADO_UI',
+               resolucion_asesor_nro = COALESCE(NULLIF(resolucion_asesor_nro, ''), $2),
+               turno_rol = CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Tesista' ELSE turno_rol END,
+               turno_descripcion = CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Subir y enviar oficialmente el Anteproyecto de Tesis en PDF.' ELSE turno_descripcion END,
+               datos_adicionales = datos_adicionales || jsonb_build_object(
+                 'etapa_actual', GREATEST(COALESCE(etapa_actual, 1), 2),
+                 'estado_std_etapa1', 'VERIFICADO_UI',
+                 'resolucion_asesor_nro', $2::text,
+                 'turno_rol', CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Tesista' ELSE COALESCE(turno_rol, 'Tesista') END,
+                 'turno_descripcion', CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Subir y enviar oficialmente el Anteproyecto de Tesis en PDF.' ELSE COALESCE(turno_descripcion, '') END
+               ),
+               updated_at = NOW()
+           WHERE id = $1`,
+          [expId, rdNro]
+        );
+        await client.query(
+          `UPDATE historial_fases_expediente
+           SET estado_fase = 'APROBADO', fecha_cierre = COALESCE(fecha_cierre, NOW()), archivo_bloqueado = TRUE
+           WHERE expediente_id = $1 AND codigo_fase = 'VERIFICAR_REQUISITOS' AND estado_fase <> 'APROBADO'`,
+          [expId]
+        );
+        await client.query(
+          `UPDATE historial_fases_expediente
+           SET estado_fase = 'EN_PROCESO', fecha_inicio = COALESCE(fecha_inicio, NOW())
+           WHERE expediente_id = $1 AND codigo_fase = 'PRESENTACION_ANTEPROYECTO' AND estado_fase = 'PENDIENTE'`,
+          [expId]
+        );
+        await client.query(
+          `UPDATE proyecto_fases
+           SET estado_fase = 'APROBADO', fecha_cierre = COALESCE(fecha_cierre, NOW())
+           WHERE proyecto_id = $1 AND codigo_fase = 'VERIFICAR_REQUISITOS' AND estado_fase <> 'APROBADO'`,
+          [expId]
+        ).catch(() => {});
+        await client.query(
+          `UPDATE proyecto_fases
+           SET estado_fase = 'EN_PROCESO', fecha_registro = COALESCE(fecha_registro, NOW())
+           WHERE proyecto_id = $1 AND codigo_fase = 'PRESENTACION_ANTEPROYECTO' AND estado_fase = 'PENDIENTE'`,
+          [expId]
+        ).catch(() => {});
+      }
       return true;
     }
 
@@ -1741,7 +1886,11 @@ export function validarPermisoYPrecondicion(
     case 'E1_EMITIR_RD_ASESOR': {
       const denied = allow(['Decanato'], 'emitir RD de Designación de Asesor');
       if (denied) return denied;
-      if (!exp?.informe_tecnico_data && !['INFORME_TECNICO_EMITIDO', 'PENDIENTE_RD_ASESOR', 'RESOLUCION_EMITIDA', 'RD_ASESOR_DERIVADA_UI', 'RD_ASESOR_RECEPCIONADA_UI'].includes(exp?.subactividad_etapa1)) {
+      if (
+        !exp?.informe_tecnico_data &&
+        exp?.estado_std_etapa1 !== 'VERIFICADO_UI' &&
+        !['INFORME_TECNICO_EMITIDO', 'PENDIENTE_RD_ASESOR', 'RESOLUCION_EMITIDA', 'RD_ASESOR_DERIVADA_UI', 'RD_ASESOR_RECEPCIONADA_UI'].includes(exp?.subactividad_etapa1)
+      ) {
         return { permitido: false, rolEsperado: 'Unidad de Investigación', motivo: 'Candado Etapa 1: Requiere Informe Técnico previo de la Unidad de Investigación.' };
       }
       if (exp?.informe_tecnico_data?.pronunciamiento && exp.informe_tecnico_data.pronunciamiento !== 'PROCEDENTE') {
@@ -3699,6 +3848,205 @@ app.get('/api/docentes', async (_req: Request, res: Response) => {
   try {
     const docentes = await buildEnrichedDocentesCatalog(pool);
     return res.json({ ok: true, database: TARGET_DB_NAME, count: docentes.length, docentes });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Plantillas oficiales UNDC (Formato N° 1 autollenado con datos disponibles + F.U.T. Designación de Asesor)
+app.get('/api/plantillas/formato-01-blanco', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    let f01Data: Record<string, string | undefined> = {};
+
+    if (expId) {
+      const expQ = await pool.query(
+        `SELECT e.id, e.codigo_expediente, e.codigo_proyecto_institucional, e.titulo_tesis,
+                e.linea_investigacion, e.escuela_profesional, e.modalidad, e.datos_adicionales,
+                u.nombres_apellidos AS tesista_nombre, u.email AS tesista_email,
+                u.codigo_dni AS tesista_dni, u.datos_adicionales AS user_extra
+         FROM expedientes_titulacion e
+         LEFT JOIN usuarios u ON u.id = e.tesista_id
+         WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
+         LIMIT 1`,
+        [expId]
+      );
+      if (expQ.rows[0]) {
+        const r = expQ.rows[0];
+        const d = r.datos_adicionales || {};
+        const uExtra = r.user_extra || {};
+        const a1 = d.formato_a1_data || {};
+        f01Data = {
+          codigoAlumno: uExtra.codigo_universitario || a1.tesista_codigo || r.tesista_dni || '',
+          apellidosNombres: r.tesista_nombre || d.tesista_nombre || '',
+          emailAlumno: r.tesista_email || uExtra.email || '',
+          modalidad: d.modalidad_titulacion || d.tipo_proyecto_nombre || r.modalidad || 'Tesis',
+          universidad: 'UNIVERSIDAD NACIONAL DE CAÑETE',
+          facultad: d.facultad || 'FACULTAD DE INGENIERIA',
+          escuelaProfesional: r.escuela_profesional || d.escuela_profesional || '',
+          asesor: d.asesor_nombre || '',
+          tituloProyecto: r.titulo_tesis || d.titulo || '',
+          codigoProyecto: r.codigo_proyecto_institucional || r.codigo_expediente || '',
+          resumen: d.resumen || a1.resumen_proyecto || '',
+          objetivoGeneral: d.objetivo_general || a1.objetivo_general || '',
+          objetivosEspecificos: d.objetivos_especificos || a1.objetivos_especificos || '',
+          areaInvestigacion: d.area_investigacion_nombre || d.area_investigacion || '',
+          lineaInvestigacion: r.linea_investigacion || d.linea_investigacion || ''
+        };
+      }
+    }
+
+    const pdfBuffer = generarPdfFormato01EnBlancoBuffer(f01Data);
+    const filename = f01Data.codigoProyecto
+      ? `Formato_N01_${f01Data.codigoProyecto}.pdf`
+      : 'Formato_N01_UNDC_En_Blanco.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/plantillas/fut-designacion-asesor-blanco', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    let futData: Record<string, string | undefined> = {};
+    let codigoProy = '';
+
+    if (expId) {
+      const expQ = await pool.query(
+        `SELECT e.id, e.codigo_expediente, e.codigo_proyecto_institucional, e.titulo_tesis,
+                e.datos_adicionales, u.nombres_apellidos AS tesista_nombre, u.email AS tesista_email,
+                u.codigo_dni AS tesista_dni, u.datos_adicionales AS user_extra
+         FROM expedientes_titulacion e
+         LEFT JOIN usuarios u ON u.id = e.tesista_id
+         WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
+         LIMIT 1`,
+        [expId]
+      );
+      if (expQ.rows[0]) {
+        const r = expQ.rows[0];
+        const d = r.datos_adicionales || {};
+        const uExtra = r.user_extra || {};
+        codigoProy = r.codigo_proyecto_institucional || r.codigo_expediente || '';
+        futData = {
+          nombreCompleto: r.tesista_nombre || d.tesista_nombre || '',
+          dni: uExtra.dni || r.tesista_dni || '',
+          domicilio: uExtra.domicilio || uExtra.direccion || '',
+          distrito: uExtra.distrito || 'San Vicente',
+          provincia: uExtra.provincia || 'Cañete',
+          departamento: uExtra.departamento || 'Lima',
+          email: r.tesista_email || uExtra.email || '',
+          telefono: uExtra.telefono || '',
+          celular: uExtra.celular || '',
+          asesorNombre: d.asesor_nombre || '',
+          tituloProyecto: r.titulo_tesis || d.titulo || '',
+          facultad: d.facultad || 'FACULTAD DE INGENIERÍA'
+        };
+      }
+    }
+
+    const pdfBuffer = generarPdfFutAsesorEnBlancoBuffer(futData);
+    const filename = codigoProy
+      ? `FUT_Designacion_Asesor_${codigoProy}.pdf`
+      : 'FUT_Solicitud_Designacion_Asesor_En_Blanco.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/plantillas/informe-tecnico-asesor', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    const ahora = new Date();
+    const mesesEs = [
+      'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+      'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+    ];
+    const fechaLarga = `${String(ahora.getDate()).padStart(2, '0')} de ${mesesEs[ahora.getMonth()]} del ${ahora.getFullYear()}`;
+
+    const rolesQ = await pool.query(
+      `SELECT rol, nombres_apellidos FROM usuarios WHERE rol IN ('Decanato', 'Unidad de Investigación')`
+    );
+    const decanoNombre =
+      rolesQ.rows.find((u: any) => u.rol === 'Decanato')?.nombres_apellidos ||
+      'Dr. Fernando Morales Bustamante';
+    const directorUiNombre =
+      rolesQ.rows.find((u: any) => u.rol === 'Unidad de Investigación')?.nombres_apellidos ||
+      'Dra. Elizabeth Ramos Huamán';
+
+    let payload = {
+      numeroInforme: `INFORME TÉCNICO N° 051-${ahora.getFullYear()}-UNDC/VRA/DFI/UIFI`,
+      decanoNombre,
+      directorUiNombre,
+      expedienteAdmin: 'STD-2026-00001',
+      fechaFutStr: fechaLarga,
+      fechaInformeStr: fechaLarga,
+      codigoGedipi: 'IS-2026-0001',
+      tesistaNombre: 'Bachiller UNDC',
+      programaEstudios: 'Ingeniería de Sistemas',
+      tituloProyecto: 'PROYECTO DE INVESTIGACIÓN UNDC',
+      asesorNombre: 'Docente Asesor UNDC',
+      coasesorNombre: undefined as string | undefined,
+      cargaAsesor: 1,
+      constanciaDuplicidadNro: `001-${ahora.getFullYear()}`
+    };
+
+    if (expId) {
+      const expQ = await pool.query(
+        `SELECT e.id, e.codigo_expediente, e.codigo_proyecto_institucional, e.codigo_tramite_std_externo,
+                e.titulo_tesis, e.escuela_profesional, e.asesor_id, e.datos_adicionales,
+                u.nombres_apellidos AS tesista_nombre
+         FROM expedientes_titulacion e
+         LEFT JOIN usuarios u ON u.id = e.tesista_id
+         WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
+         LIMIT 1`,
+        [expId]
+      );
+      if (expQ.rows[0]) {
+        const r = expQ.rows[0];
+        const d = r.datos_adicionales || {};
+        const cod = r.codigo_proyecto_institucional || r.codigo_expediente || r.id;
+        const docentes = await buildEnrichedDocentesCatalog(pool);
+        const docMatch = docentes.find(
+          (doc: any) =>
+            doc.id === r.asesor_id ||
+            doc.usuario_id === r.asesor_id ||
+            (d.asesor_nombre && String(doc.nombre).toLowerCase() === String(d.asesor_nombre).toLowerCase())
+        );
+        payload = {
+          numeroInforme:
+            d.informe_tecnico_data?.numero_informe ||
+            `INFORME TÉCNICO N° 051-${ahora.getFullYear()}-UNDC/VRA/DFI/UIFI`,
+          decanoNombre,
+          directorUiNombre,
+          expedienteAdmin: r.codigo_tramite_std_externo || d.codigo_tramite_std_externo || cod,
+          fechaFutStr: fechaLarga,
+          fechaInformeStr: fechaLarga,
+          codigoGedipi: cod,
+          tesistaNombre: r.tesista_nombre || d.tesista_nombre || 'Bachiller UNDC',
+          programaEstudios: r.escuela_profesional || d.escuela_profesional || 'Ingeniería de Sistemas',
+          tituloProyecto: r.titulo_tesis || d.titulo || 'PROYECTO DE INVESTIGACIÓN UNDC',
+          asesorNombre: d.asesor_nombre || docMatch?.nombre || 'Docente Asesor UNDC',
+          coasesorNombre: d.coasesor_nombre || undefined,
+          cargaAsesor: Number(docMatch?.asesorias_activas || 1),
+          constanciaDuplicidadNro: `032-${ahora.getFullYear()}`
+        };
+      }
+    }
+
+    const pdfBuffer = generarPdfInformeTecnicoAsesorBuffer(payload);
+    const filename = `Informe_Tecnico_Asesor_${String(payload.codigoGedipi).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
   } catch (err: any) {
     return res.status(500).json({ ok: false, error: err.message });
   }

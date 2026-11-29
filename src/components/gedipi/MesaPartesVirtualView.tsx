@@ -202,11 +202,16 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
     pdfNombre: string;
   }>({ isOpen: false, pdfUrl: '', pdfNombre: '' });
 
+  const expedientesRef = React.useRef<ExpedienteTitulacion[]>(expedientes);
+  expedientesRef.current = expedientes;
+  const expedienteIdRef = React.useRef<string>(expedienteId);
+  expedienteIdRef.current = expedienteId;
+
   const openSubsanarMode = useCallback((tramite: TramiteMesaPartesItem, expList?: ExpedienteTitulacion[]) => {
     setTramiteSubsanando(tramite);
     setRecibo(null);
     setErrorMsg(null);
-    const sourceExps = expList || expedientes;
+    const sourceExps = expList || expedientesRef.current;
     const expMatch = sourceExps.find(e => e.id === tramite.expediente_id);
     const reqs = getRequisitosPorTramite(tramite.tipo_tramite, expMatch?.es_asesor_externo);
     const existingArchivos = Array.isArray(tramite.archivos_json) ? tramite.archivos_json : [];
@@ -221,7 +226,7 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
         };
       })
     );
-  }, [expedientes]);
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoadingBandeja(true);
@@ -237,7 +242,7 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
       const listToUse = propios.length > 0 ? propios : allExps;
       setExpedientes(listToUse);
 
-      if (!expedienteId && listToUse.length > 0) {
+      if (!expedienteIdRef.current && listToUse.length > 0) {
         const firstExp = initialExpedienteId
           ? listToUse.find(x => x.id === initialExpedienteId) || listToUse[0]
           : listToUse[0];
@@ -264,7 +269,7 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
     } finally {
       setLoadingBandeja(false);
     }
-  }, [currentUser.id, currentUser.nombre, currentUser.rol, expedienteId, initialExpedienteId, initialTipoTramite, initialTramiteId, openSubsanarMode]);
+  }, [currentUser.id, currentUser.nombre, currentUser.rol, initialExpedienteId, initialTipoTramite, initialTramiteId, openSubsanarMode]);
 
   useEffect(() => {
     void loadData();

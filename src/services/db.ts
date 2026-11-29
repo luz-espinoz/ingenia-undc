@@ -474,6 +474,7 @@ export function validarPermisoYPrecondicion(
       const s1 = exp.subactividad_etapa1;
       const hasInforme =
         Boolean(exp.informe_tecnico_data) ||
+        exp.estado_std_etapa1 === 'VERIFICADO_UI' ||
         s1 === 'INFORME_TECNICO_EMITIDO' ||
         s1 === 'PENDIENTE_RD_ASESOR' ||
         Boolean(rdAsesor);
@@ -1625,8 +1626,10 @@ class DBService {
             headers: this.getAuthHeaders(),
             body: JSON.stringify(item.payload)
           });
-          if (res.ok || res.status === 409) {
+          if (res.ok) {
             flushed++;
+          } else if (res.status >= 400 && res.status < 500) {
+            // Descartar rechazos definitivos (400/401/403/404/409) para evitar bucles infinitos de reintento
           } else {
             remaining.push({ ...item, attempts: item.attempts + 1 });
           }
@@ -2186,33 +2189,38 @@ class DBService {
 
       if (Array.isArray(state.users) && state.users.length > 0) {
         this.safeSetItem(STORAGE_KEYS.USERS, JSON.stringify(state.users));
+        const cur = this.safeParse<Usuario | null>(STORAGE_KEYS.CURRENT_USER, null);
+        if (!cur || !state.users.some((u: Usuario) => u.id === cur.id)) {
+          const sameRole = cur ? state.users.find((u: Usuario) => u.rol === cur.rol) : null;
+          this.safeSetItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(sameRole || state.users[0]));
+        }
         changed = true;
       }
-      if (Array.isArray(state.expedientes) && state.expedientes.length > 0) {
+      if (Array.isArray(state.expedientes)) {
         this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(state.expedientes));
         changed = true;
       }
-      if (Array.isArray(state.jurados) && state.jurados.length > 0) {
+      if (Array.isArray(state.jurados)) {
         this.safeSetItem(STORAGE_KEYS.JURADOS, JSON.stringify(state.jurados));
         changed = true;
       }
-      if (Array.isArray(state.informes) && state.informes.length > 0) {
+      if (Array.isArray(state.informes)) {
         this.safeSetItem(STORAGE_KEYS.INFORMES, JSON.stringify(state.informes));
         changed = true;
       }
-      if (Array.isArray(state.sustentaciones) && state.sustentaciones.length > 0) {
+      if (Array.isArray(state.sustentaciones)) {
         this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(state.sustentaciones));
         changed = true;
       }
-      if (Array.isArray(state.notificaciones) && state.notificaciones.length > 0) {
+      if (Array.isArray(state.notificaciones)) {
         this.safeSetItem(STORAGE_KEYS.NOTIFICACIONES, JSON.stringify(state.notificaciones));
         changed = true;
       }
-      if (Array.isArray(state.ferias) && state.ferias.length > 0) {
+      if (Array.isArray(state.ferias)) {
         this.safeSetItem(STORAGE_KEYS.FERIAS, JSON.stringify(state.ferias));
         changed = true;
       }
-      if (Array.isArray(state.solicitudes) && state.solicitudes.length > 0) {
+      if (Array.isArray(state.solicitudes)) {
         this.safeSetItem(STORAGE_KEYS.SOLICITUDES_USUARIO, JSON.stringify(state.solicitudes));
         changed = true;
       }
@@ -2220,19 +2228,19 @@ class DBService {
         this.safeSetItem(STORAGE_KEYS.DECANATO_RESOLUCIONES_FIRMADAS, JSON.stringify(state.resoluciones));
         changed = true;
       }
-      if (Array.isArray(state.radar) && state.radar.length > 0) {
+      if (Array.isArray(state.radar)) {
         this.safeSetItem(STORAGE_KEYS.RADAR_PERTINENCIA, JSON.stringify(state.radar));
         changed = true;
       }
-      if (Array.isArray(state.proyectosDocentes) && state.proyectosDocentes.length > 0) {
+      if (Array.isArray(state.proyectosDocentes)) {
         this.safeSetItem(STORAGE_KEYS.PROYECTOS_DOCENTES, JSON.stringify(state.proyectosDocentes));
         changed = true;
       }
-      if (Array.isArray(state.tramitesEspeciales) && state.tramitesEspeciales.length > 0) {
+      if (Array.isArray(state.tramitesEspeciales)) {
         this.safeSetItem(STORAGE_KEYS.TRAMITES_ESPECIALES, JSON.stringify(state.tramitesEspeciales));
         changed = true;
       }
-      if (Array.isArray(state.gobernanzaSimilitud) && state.gobernanzaSimilitud.length > 0) {
+      if (Array.isArray(state.gobernanzaSimilitud)) {
         this.safeSetItem(STORAGE_KEYS.GOBERNANZA_SIMILITUD, JSON.stringify(state.gobernanzaSimilitud));
         changed = true;
       }
@@ -2273,47 +2281,43 @@ class DBService {
 
   public initDatabase(forceReset = false) {
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.USERS)) {
-      this.safeSetItem(STORAGE_KEYS.USERS, INITIAL_USERS);
-    }
-    if (forceReset || !localStorage.getItem(STORAGE_KEYS.CURRENT_USER)) {
-      // Default initial role: Tesista
-      this.safeSetItem(STORAGE_KEYS.CURRENT_USER, INITIAL_USERS[0]);
+      this.safeSetItem(STORAGE_KEYS.USERS, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.EXPEDIENTES)) {
-      this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, INITIAL_EXPEDIENTES);
+      this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.JURADOS)) {
-      this.safeSetItem(STORAGE_KEYS.JURADOS, INITIAL_JURADOS);
+      this.safeSetItem(STORAGE_KEYS.JURADOS, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.INFORMES)) {
-      this.safeSetItem(STORAGE_KEYS.INFORMES, INITIAL_INFORMES_PARCIALES);
+      this.safeSetItem(STORAGE_KEYS.INFORMES, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.SUSTENTACIONES)) {
-      this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, INITIAL_SUSTENTACIONES);
+      this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.NOTIFICACIONES)) {
-      this.safeSetItem(STORAGE_KEYS.NOTIFICACIONES, INITIAL_STD_NOTIFICACIONES);
+      this.safeSetItem(STORAGE_KEYS.NOTIFICACIONES, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.FERIAS)) {
-      this.safeSetItem(STORAGE_KEYS.FERIAS, INITIAL_FERIAS_FINFO);
+      this.safeSetItem(STORAGE_KEYS.FERIAS, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.SOLICITUDES_USUARIO)) {
-      this.safeSetItem(STORAGE_KEYS.SOLICITUDES_USUARIO, INITIAL_SOLICITUDES_USUARIO);
+      this.safeSetItem(STORAGE_KEYS.SOLICITUDES_USUARIO, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.RADAR_PERTINENCIA)) {
-      this.safeSetItem(STORAGE_KEYS.RADAR_PERTINENCIA, INITIAL_RADAR_PERTINENCIA);
+      this.safeSetItem(STORAGE_KEYS.RADAR_PERTINENCIA, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.PROYECTOS_DOCENTES)) {
-      this.safeSetItem(STORAGE_KEYS.PROYECTOS_DOCENTES, INITIAL_PROYECTOS_DOCENTES);
+      this.safeSetItem(STORAGE_KEYS.PROYECTOS_DOCENTES, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.TRAMITES_ESPECIALES)) {
-      this.safeSetItem(STORAGE_KEYS.TRAMITES_ESPECIALES, INITIAL_TRAMITES_ESPECIALES);
+      this.safeSetItem(STORAGE_KEYS.TRAMITES_ESPECIALES, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.GOBERNANZA_SIMILITUD)) {
-      this.safeSetItem(STORAGE_KEYS.GOBERNANZA_SIMILITUD, INITIAL_EXCEDENCIAS_SIMILITUD);
+      this.safeSetItem(STORAGE_KEYS.GOBERNANZA_SIMILITUD, []);
     }
     if (forceReset || !localStorage.getItem(STORAGE_KEYS.DOCENTES)) {
-      this.safeSetItem(STORAGE_KEYS.DOCENTES, CATALOGO_DOCENTES_UNDC);
+      this.safeSetItem(STORAGE_KEYS.DOCENTES, []);
     }
     if (forceReset) {
       localStorage.removeItem(STORAGE_KEYS.DOCUMENTOS_EXPEDIENTE);
@@ -2851,7 +2855,7 @@ class DBService {
 
   // --- Expedientes ---
   public getExpedientes(): ExpedienteTitulacion[] {
-    return this.safeParse<ExpedienteTitulacion[]>(STORAGE_KEYS.EXPEDIENTES, INITIAL_EXPEDIENTES);
+    return this.safeParse<ExpedienteTitulacion[]>(STORAGE_KEYS.EXPEDIENTES, []);
   }
 
   public getExpedienteById(id: string): ExpedienteTitulacion | undefined {
@@ -3077,7 +3081,7 @@ class DBService {
 
   // --- Jurados ---
   public getJurados(): JuradosAsignados[] {
-    return this.safeParse<JuradosAsignados[]>(STORAGE_KEYS.JURADOS, INITIAL_JURADOS);
+    return this.safeParse<JuradosAsignados[]>(STORAGE_KEYS.JURADOS, []);
   }
 
   public getJuradoByExpedienteId(expedienteId: string): JuradosAsignados | undefined {
@@ -3098,7 +3102,7 @@ class DBService {
 
   // --- Informes Parciales ---
   public getInformes(): InformeParcial[] {
-    return this.safeParse<InformeParcial[]>(STORAGE_KEYS.INFORMES, INITIAL_INFORMES_PARCIALES);
+    return this.safeParse<InformeParcial[]>(STORAGE_KEYS.INFORMES, []);
   }
 
   public getInformesByExpediente(expedienteId: string): InformeParcial[] {
@@ -3169,7 +3173,7 @@ class DBService {
 
   // --- Sustentaciones & Cierre ---
   public getSustentaciones(): SustentacionesYCierre[] {
-    return this.safeParse<SustentacionesYCierre[]>(STORAGE_KEYS.SUSTENTACIONES, INITIAL_SUSTENTACIONES);
+    return this.safeParse<SustentacionesYCierre[]>(STORAGE_KEYS.SUSTENTACIONES, []);
   }
 
   public getSustentacionByExpediente(expedienteId: string): SustentacionesYCierre | undefined {
@@ -3414,7 +3418,7 @@ class DBService {
 
   // --- Ferias FINFO ---
   public getFeriasFinfo(): FeriaFinfoLogistica[] {
-    return this.safeParse<FeriaFinfoLogistica[]>(STORAGE_KEYS.FERIAS, INITIAL_FERIAS_FINFO);
+    return this.safeParse<FeriaFinfoLogistica[]>(STORAGE_KEYS.FERIAS, []);
   }
 
   public updateFeriaFinfo(feria: FeriaFinfoLogistica) {
@@ -3809,7 +3813,7 @@ class DBService {
   }
   // --- Solicitudes de Usuario GEDIPI (Actividad 1) ---
   public getSolicitudesUsuario(): SolicitudUsuarioGEDIPI[] {
-    return this.safeParse<SolicitudUsuarioGEDIPI[]>(STORAGE_KEYS.SOLICITUDES_USUARIO, INITIAL_SOLICITUDES_USUARIO);
+    return this.safeParse<SolicitudUsuarioGEDIPI[]>(STORAGE_KEYS.SOLICITUDES_USUARIO, []);
   }
 
   public crearSolicitudUsuario(solicitud: Omit<SolicitudUsuarioGEDIPI, 'id' | 'fecha_solicitud' | 'estado'>): SolicitudUsuarioGEDIPI {

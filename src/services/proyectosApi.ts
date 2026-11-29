@@ -832,6 +832,55 @@ export const proyectosApi = {
     return res;
   },
 
+  getDocentesDisponibilidad: async () => {
+    const res = await apiFetchJson<{
+      ok: boolean;
+      count: number;
+      docentes: Array<{
+        id: string;
+        usuario_id?: string | null;
+        nombre: string;
+        especialidad?: string;
+        escuela?: string;
+        categoria?: string;
+        grado_academico?: string;
+        orcid?: string;
+        codigo_renacyt?: string;
+        es_renacyt?: boolean;
+        email?: string;
+        asesorias_activas: number;
+        carga_asesorias: number;
+        tope_asesorias: number;
+        disponible: boolean;
+        disponible_asesoria: boolean;
+        motivo_indisponibilidad?: string | null;
+      }>;
+    }>('/docentes', { method: 'GET' });
+    return res.docentes || [];
+  },
+
+  asignarAsesorUI: async (expedienteId: string, asesorId: string) => {
+    const res = await apiFetchJson<{
+      ok: boolean;
+      expediente_id: string;
+      asesor: {
+        id: string;
+        catalogo_id: string;
+        nombre: string;
+        especialidad: string;
+        orcid: string;
+        asesorias_activas: number;
+        tope_asesorias: number;
+      };
+    }>(`/expedientes/${encodeURIComponent(expedienteId)}/asignar-asesor`, {
+      method: 'POST',
+      body: JSON.stringify({ asesor_id: asesorId })
+    });
+    await dbService.syncFromPostgres().catch(() => {});
+    notifyProyectosUpdated();
+    return res;
+  },
+
   // =========================================================================
   // AUTENTICACIÓN INSTITUCIONAL, ACCESO CON GOOGLE Y SOLICITUDES DE USUARIO
   // =========================================================================

@@ -483,13 +483,36 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
           </button>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* IZQUIERDA (60%): Vista previa embebida del PDF de la Resolución Decanal con sello y QR */}
+            {/* IZQUIERDA (60%): Vista previa embebida del Informe Técnico UI + Borrador de Resolución Decanal */}
             <div className="lg:col-span-7">
-              <EmbeddedPdfPreview
-                url={draftPdfPreviewUrl}
-                filename={`${numeroResolucionInput || selectedItem.codigoSugerido}.pdf`}
-                heightClass="h-[68vh]"
-              />
+              {selectedItem.stepId === 'paso-d1' ? (
+                <EmbeddedPdfPreview
+                  tabs={[
+                    {
+                      id: 'informe-tecnico-ui',
+                      label: 'Informe Técnico UI (Asignación de Asesor)',
+                      url:
+                        (selectedItem.expediente as any).informe_tecnico_pdf_url ||
+                        (selectedItem.expediente.informe_tecnico_data as any)?.archivo_pdf_url ||
+                        `/api/plantillas/informe-tecnico-asesor?expedienteId=${encodeURIComponent(selectedItem.expediente.id)}`,
+                      filename: `Informe_Tecnico_Asesor_${selectedItem.codigoProyecto}.pdf`
+                    },
+                    {
+                      id: 'borrador-rd',
+                      label: 'Borrador Resolución Decanal',
+                      url: draftPdfPreviewUrl,
+                      filename: `${numeroResolucionInput || selectedItem.codigoSugerido}.pdf`
+                    }
+                  ]}
+                  heightClass="h-[68vh]"
+                />
+              ) : (
+                <EmbeddedPdfPreview
+                  url={draftPdfPreviewUrl}
+                  filename={`${numeroResolucionInput || selectedItem.codigoSugerido}.pdf`}
+                  heightClass="h-[68vh]"
+                />
+              )}
             </div>
 
             {/* DERECHA (40%): Tarjeta limpia "Detalle para Firma" */}
