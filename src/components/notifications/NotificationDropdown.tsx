@@ -50,11 +50,12 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
   // Separate received vs sent based strictly on current user's role and identity
   const notificacionesRecibidas = dbService.getNotificacionesRecibidas(currentUserRole, currentUserId);
   const notificacionesEnviadas = dbService.getNotificacionesEnviadas(currentUserRole, currentUserId);
+  const alertasPendientesRol = dbService.getAlertasPendientesParaRol(currentUserRole, currentUserId);
 
-  // Dynamic real count of unread incoming notifications
-  const unreadIncomingCount = notificacionesRecibidas.filter(
-    n => !(n.leidoPorDestino ?? n.leido)
-  ).length;
+  // Dynamic real count of unread incoming notifications + live pending trámites for THIS role only
+  const unreadIncomingCount =
+    notificacionesRecibidas.filter(n => !(n.leidoPorDestino ?? n.leido)).length +
+    alertasPendientesRol.length;
 
   const currentList = mainTab === 'RECIBIDOS' ? notificacionesRecibidas : notificacionesEnviadas;
 
@@ -220,6 +221,49 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Alertas en vivo de trámites pendientes exclusivos de este rol */}
+            {mainTab === 'RECIBIDOS' && alertasPendientesRol.length > 0 && (
+              <div className="bg-amber-50/90 border-b border-amber-200 px-3 py-2 space-y-1.5 max-h-44 overflow-y-auto">
+                <div className="text-[10px] font-black uppercase tracking-wide text-amber-800 flex items-center justify-between">
+                  <span>Trámites pendientes de {currentUserRole}</span>
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-200 text-amber-950">
+                    {alertasPendientesRol.length}
+                  </span>
+                </div>
+                {alertasPendientesRol.map(alerta => (
+                  <button
+                    key={alerta.id}
+                    type="button"
+                    onClick={() => {
+                      if (alerta.expediente_id && onSelectExpediente) {
+                        onSelectExpediente(alerta.expediente_id);
+                      }
+                      setIsOpen(false);
+                    }}
+                    className="w-full text-left p-2 rounded-lg bg-white hover:bg-amber-100/60 border border-amber-200/80 transition-colors flex items-start justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-1.5 py-0.5 rounded bg-undc-primary text-white text-[9px] font-black">
+                          {alerta.etapaLabel}
+                        </span>
+                        <span className="font-mono text-[10px] font-bold text-undc-primary truncate">
+                          {alerta.codigo}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-bold text-slate-900 line-clamp-1 mt-0.5">
+                        {alerta.titulo}
+                      </p>
+                      <p className="text-[10px] text-slate-600 line-clamp-2">
+                        {alerta.detalle}
+                      </p>
+                    </div>
+                    <ArrowRight className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-1" />
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Subfiltros Rápidos */}
             <div className="bg-slate-50 px-3 py-1.5 border-b border-slate-200 flex gap-1 text-[11px] overflow-x-auto">

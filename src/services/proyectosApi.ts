@@ -881,6 +881,22 @@ export const proyectosApi = {
     return res;
   },
 
+  limpiarTodosLosProcesos: async () => {
+    const res = await apiFetchJson<{ ok: boolean; message: string }>('/dev/limpiar-procesos', {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
+    try {
+      localStorage.removeItem('gedipi_sync_outbox');
+      localStorage.removeItem('gedipi_active_exp_id');
+    } catch {
+      // ignore
+    }
+    await dbService.syncFromPostgres().catch(() => {});
+    notifyProyectosUpdated();
+    return res;
+  },
+
   // =========================================================================
   // AUTENTICACIÓN INSTITUCIONAL, ACCESO CON GOOGLE Y SOLICITUDES DE USUARIO
   // =========================================================================

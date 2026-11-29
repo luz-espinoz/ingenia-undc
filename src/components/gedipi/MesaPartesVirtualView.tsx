@@ -907,6 +907,40 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
                 />
               </div>
 
+              {/* Descarga directa del FUT oficial prellenado */}
+              {(tipoTramite === 'FUT_DESIGNACION_JURADO' || tipoTramite === 'FUT_DESIGNACION_ASESOR') && (
+                <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="font-bold text-[#0b5394] dark:text-sky-300">
+                      {tipoTramite === 'FUT_DESIGNACION_JURADO'
+                        ? 'Plantilla oficial: F.U.T. de Solicitud de Jurado Evaluador'
+                        : 'Plantilla oficial: F.U.T. de Designación de Asesor'}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Descarga el F.U.T. prellenado con los datos de tu proyecto, fírmalo y adjúntalo abajo en PDF.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const endpoint =
+                        tipoTramite === 'FUT_DESIGNACION_JURADO'
+                          ? `/api/plantillas/fut-designacion-jurado-blanco${expedienteId ? `?expedienteId=${encodeURIComponent(expedienteId)}` : ''}`
+                          : `/api/plantillas/fut-designacion-asesor-blanco${expedienteId ? `?expedienteId=${encodeURIComponent(expedienteId)}` : ''}`;
+                      const nombre =
+                        tipoTramite === 'FUT_DESIGNACION_JURADO'
+                          ? `FUT_Designacion_Jurado_${selectedExp?.codigo_proyecto_institucional || selectedExp?.codigo_std || 'UNDC'}.pdf`
+                          : `FUT_Designacion_Asesor_${selectedExp?.codigo_proyecto_institucional || selectedExp?.codigo_std || 'UNDC'}.pdf`;
+                      void downloadRealPdf(endpoint, nombre);
+                    }}
+                    className="px-3.5 py-2 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Descargar F.U.T. (PDF)</span>
+                  </button>
+                </div>
+              )}
+
               {/* Filas limpias de Adjuntar PDF */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">

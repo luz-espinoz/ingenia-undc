@@ -34,11 +34,13 @@ import { isRealPdfUrl, downloadRealPdf, getPdfDisplayName } from '../../utils/pd
 interface STDBandejaViewProps {
   currentUser: Usuario;
   onSelectExpediente?: (expedienteId: string) => void;
+  onOpenBandejaIngresos?: () => void;
 }
 
 export const STDBandejaView: React.FC<STDBandejaViewProps> = ({
   currentUser,
-  onSelectExpediente
+  onSelectExpediente,
+  onOpenBandejaIngresos
 }) => {
   const [tabFlujo, setTabFlujo] = useState<'RECIBIDOS' | 'ENVIADOS' | 'TODOS'>('RECIBIDOS');
   const [searchTerm, setSearchTerm] = useState('');
@@ -132,6 +134,55 @@ export const STDBandejaView: React.FC<STDBandejaViewProps> = ({
 
     return true;
   });
+
+  const resolveExpedienteIdForNotif = (notif: TramiteSTDNotificacion): string | null => {
+    const expedientes = dbService.getExpedientes();
+    const codigo = (notif.codigo_std || '').trim();
+    const text = `${notif.asunto || ''} ${notif.mensaje || ''}`;
+
+    const directMatch = expedientes.find(
+      e =>
+        (codigo && (e.codigo_std === codigo || e.codigo_proyecto_institucional === codigo || e.id === codigo)) ||
+        (e.codigo_std && text.includes(e.codigo_std)) ||
+        (e.codigo_proyecto_institucional && text.includes(e.codigo_proyecto_institucional))
+    );
+    if (directMatch) return directMatch.id;
+
+    const tramitesMp = dbService.getTramitesMesaPartes();
+    const mpMatch = tramitesMp.find(
+      t =>
+        (codigo && t.codigo_std === codigo) ||
+        (t.codigo_std && text.includes(t.codigo_std))
+    );
+    if (mpMatch?.expediente_id) return mpMatch.expediente_id;
+
+    return expedientes[0]?.id || null;
+  };
+
+  const handleCardClick = (notif: TramiteSTDNotificacion) => {
+    setSelectedNotif(notif);
+    if (onSelectExpediente) {
+      const targetExpId = resolveExpedienteIdForNotif(notif);
+      if (targetExpId) {
+        onSelectExpediente(targetExpId);
+      }
+    }
+  };
+
+  const handleOpenDerivarParaNotif = (notif: TramiteSTDNotificacion) => {
+    setSelectedNotif(notif);
+    setNuevoCodigoStd(notif.codigo_std || 'STD-2026-00001');
+    setNuevoAsunto(
+      notif.asunto.startsWith('Derivación:') ? notif.asunto : `Derivación: ${notif.asunto}`
+    );
+    setNuevoMensaje(
+      `Se deriva el trámite ${notif.codigo_std} para su atención y evaluación correspondiente. Referencia: ${notif.mensaje}`
+    );
+    setNuevoDestino(
+      currentUser.rol === 'Mesa de Partes (STD)' ? 'Unidad de Investigación' : 'Decanato'
+    );
+    setShowDerivarModal(true);
+  };
 
   const handleCrearProveido = (e: React.FormEvent) => {
     e.preventDefault();
@@ -411,7 +462,7 @@ export const STDBandejaView: React.FC<STDBandejaViewProps> = ({
               return (
                 <div
                   key={notif.id}
-                  onClick={() => setSelectedNotif(notif)}
+                  onClick={() => handleCardClick(notif)}
                   className={`bg-white rounded-2xl border transition-all cursor-pointer p-4 shadow-sm hover:shadow-md ${
                     isSelected
                       ? 'border-undc-primary ring-2 ring-undc-primary/30 bg-blue-50/20'
@@ -473,6 +524,16 @@ export const STDBandejaView: React.FC<STDBandejaViewProps> = ({
                           <span>Ver PDF</span>
                         </button>
                       )}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenDerivarParaNotif(notif);
+                        }}
+                        className="px-2.5 py-1 bg-undc-primary hover:bg-undc-primaryDark text-white font-bold rounded-lg text-[10px] flex items-center gap-1 shadow-sm transition-colors"
+                      >
+                        <Send className="w-3 h-3" />
+                        <span>Derivar</span>
+                      </button>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -568,6 +629,24 @@ export const STDBandejaView: React.FC<STDBandejaViewProps> = ({
                     <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-500 text-center">
                       Proveído electrónico sin archivo PDF binario adjunto.
                     </div>
+                  )}
+
+                  <button
+                    onClick={() => handleOpenDerivarParaNotif(selectedNotif)}
+                    className="w-full py-2 bg-undc-primary hover:bg-undc-primaryDark text-white font-bold rounded-xl text-xs shadow flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Derivar este Trámite (Proveído STD)</span>
+                  </button>
+
+                  {onOpenBandejaIngresos && (
+                    <button
+                      onClick={onOpenBandejaIngresos}
+                      className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Inbox className="w-3.5 h-3.5" />
+                      <span>Atender PDFs y Derivar a UI</span>
+                    </button>
                   )}
 
                   <button

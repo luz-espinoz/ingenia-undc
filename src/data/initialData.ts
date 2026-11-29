@@ -171,19 +171,6 @@ export const INITIAL_USERS: Usuario[] = [
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'
   },
   {
-    id: 'user-tesista-2',
-    nombre: 'Bach. Fiorella Stephany Quispe Lévano',
-    email: 'fiorella.quispe@undc.edu.pe',
-    rol: 'Tesista',
-    facultad: 'Facultad de Ingeniería',
-    escuela_profesional: 'Ingeniería de Sistemas e Informática',
-    codigo_universitario: '202020311',
-    dni: '75896321',
-    estado_gedipi: 'ACTIVO',
-    cargo_especifico: 'Tesista Graduando (Sustentado)',
-    avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150&auto=format&fit=crop&q=80'
-  },
-  {
     id: 'user-unidad-1',
     nombre: 'Dra. Elizabeth Ramos Huamán',
     email: 'unidad.investigacion@undc.edu.pe',

@@ -17,7 +17,8 @@ import {
   AlertTriangle,
   Send,
   Clock,
-  BookOpen
+  BookOpen,
+  ArrowRightLeft
 } from 'lucide-react';
 import { RolUsuario, EtapaTitulacion, SolicitudUsuarioApiItem, TramiteMesaPartesItem } from '../../types';
 import {
@@ -570,11 +571,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
     const activeMpId =
       activeStepId && activeStepId.startsWith('mp-') ? activeStepId : 'mp-ingresos';
+    const derivacionStdCount = dbService.getNotificacionesVisiblesUsuario(currentUserRole).length;
 
     return renderExclusiveSidebar(
       'MESA DE PARTES',
       [
         { id: 'mp-ingresos', label: 'Bandeja de Ingresos', count: ingresosCount, icon: Inbox },
+        { id: 'mp-derivacion-std', label: 'Módulo de Derivación', count: derivacionStdCount, icon: ArrowRightLeft },
         { id: 'mp-derivados', label: 'Derivados a UI', count: derivadosCount, icon: Send },
         { id: 'mp-observados', label: 'Observados', count: observadosCount, icon: AlertTriangle }
       ],

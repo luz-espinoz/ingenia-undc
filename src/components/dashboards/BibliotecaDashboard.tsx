@@ -143,7 +143,16 @@ export const BibliotecaDashboard: React.FC<BibliotecaDashboardProps> = ({
         dbService.updateExpediente({
           ...activeExp,
           constancia_repositorio_data: constanciaObj,
-          estado_expediente: 'CONCLUIDO' as any
+          turno_rol: 'Unidad de Investigación',
+          turno_descripcion: 'Emitir Constancia de Entrega de Informe Final y dar por concluido el trámite de titulación.'
+        });
+      }
+      const expPostBib = dbService.getExpedienteById(activeExp.id);
+      if (expPostBib && expPostBib.estado_expediente !== 'CONCLUIDO') {
+        dbService.updateExpediente({
+          ...expPostBib,
+          turno_rol: 'Unidad de Investigación',
+          turno_descripcion: 'Emitir Constancia de Entrega de Informe Final y dar por concluido el trámite de titulación.'
         });
       }
 

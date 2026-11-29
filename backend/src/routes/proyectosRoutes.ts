@@ -2570,7 +2570,14 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
 
       let nextCodigo = 'CONCLUIDO';
       let activo = false;
-      if (nextRes.rows[0]) {
+      const isFase1PendienteDecanato = codigoFase === 'VERIFICAR_REQUISITOS';
+      if (isFase1PendienteDecanato) {
+        // Según flujo oficial UNDC: tras aprobar requisitos y emitir Informe Técnico en UI,
+        // el expediente pasa a Decanato (RD de Asesor) y luego vuelve a UI (Notificar RD)
+        // antes de habilitar Etapa 2 (Presentación de Anteproyecto).
+        nextCodigo = 'VERIFICAR_REQUISITOS';
+        activo = true;
+      } else if (nextRes.rows[0]) {
         const nf = nextRes.rows[0];
         nextCodigo = nf.codigo_fase;
         activo = true;
@@ -2588,28 +2595,28 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
         ).catch(() => {});
       }
 
-      const nextEtapa = mapFaseToEtapa(nextCodigo);
+      const nextEtapa = isFase1PendienteDecanato ? 1 : mapFaseToEtapa(nextCodigo);
       const nextEstadoGeneral = nextCodigo === 'CONCLUIDO' ? 'CONCLUIDO' : 'EN_TRAMITE';
       const nextTurnoRol =
-        codigoFase === 'VERIFICAR_REQUISITOS'
-          ? 'Tesista'
+        isFase1PendienteDecanato
+          ? 'Decanato'
           : nextCodigo === 'CONCLUIDO'
           ? 'Concluido'
           : undefined;
       const nextTurnoDesc =
-        codigoFase === 'VERIFICAR_REQUISITOS'
-          ? 'Subir y enviar oficialmente el Anteproyecto de Tesis en PDF.'
+        isFase1PendienteDecanato
+          ? 'Emitir y firmar Resolución Decanal de Designación de Asesor y remitirla a la Unidad de Investigación.'
           : nextCodigo === 'CONCLUIDO'
           ? 'Trámite concluido en Repositorio Institucional.'
           : undefined;
       const extraMetaApprove =
-        codigoFase === 'VERIFICAR_REQUISITOS'
+        isFase1PendienteDecanato
           ? {
-              etapa_actual: nextEtapa,
+              etapa_actual: 1,
               estado_expediente: nextEstadoGeneral,
               estado_std_etapa1: 'VERIFICADO_UI',
-              subactividad_etapa1: 'EN_EVALUACION_ASESOR_UI',
-              turno_rol: 'Tesista',
+              subactividad_etapa1: 'INFORME_TECNICO_EMITIDO',
+              turno_rol: 'Decanato',
               turno_descripcion: nextTurnoDesc
             }
           : {
@@ -2823,6 +2830,202 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
           JSON.stringify({ id: docExpId, expediente_id: expId, tipo_documento: tipoDocumento, nombre_archivo: nombreArchivo, archivo_url: archivoUrl, hash_sha256: hashSha256, tamano_bytes: sizeBytes, estado_verificacion: 'PRESENTADO' })
         ]
       );
+
+      if (codigoFase === 'PRESENTACION_ANTEPROYECTO') {
+        const nowIso = new Date().toISOString();
+        const turnoDescAsesor = 'Revisar el Anteproyecto PDF cargado por el tesista y otorgar Visto Bueno (V°B°).';
+        const expInfoRes = await client.query(
+          'SELECT asesor_id, codigo_expediente, codigo_proyecto_institucional, titulo_tesis FROM expedientes_titulacion WHERE id = $1 LIMIT 1',
+          [expId]
+        );
+        const expInfo = expInfoRes.rows[0] || {};
+        const codProy = expInfo.codigo_proyecto_institucional || expInfo.codigo_expediente || expId;
+
+        await client.query(
+          `UPDATE expedientes_titulacion
+           SET turno_rol = 'Asesor / Coasesor',
+               turno_descripcion = $2,
+               datos_adicionales = COALESCE(datos_adicionales, '{}'::jsonb) || jsonb_build_object(
+                 'proyecto_url', $3::text,
+                 'proyecto_nombre', $4::text,
+                 'proyecto_hash_sha256', $5::text,
+                 'proyecto_fecha_subida', $6::text,
+                 'subactividad_etapa2', 'REVISION_VBO_ASESOR',
+                 'turno_rol', 'Asesor / Coasesor',
+                 'turno_descripcion', $2::text
+               ),
+               updated_at = NOW()
+           WHERE id = $1`,
+          [expId, turnoDescAsesor, archivoUrl, nombreArchivo, hashSha256, nowIso]
+        );
+
+        const notifId = `std-ant-${expId}-${Date.now()}`;
+        const notifObj = {
+          id: notifId,
+          expediente_id: expId,
+          codigo_std: codProy,
+          origen_rol: 'Tesista',
+          origenRol: 'Tesista',
+          origen_nombre: actor.email || 'Tesista UNDC',
+          destino_rol: 'Asesor / Coasesor',
+          destinoRol: 'Asesor / Coasesor',
+          destinatario_usuario_id: expInfo.asesor_id || undefined,
+          tipo_documento: 'PROYECTO',
+          canal: 'STD',
+          asunto: `Anteproyecto cargado para V°B° (${codProy})`,
+          mensaje: `El tesista cargó el Anteproyecto PDF ("${nombreArchivo}"). Por favor, revíselo en su bandeja Por Revisar y otorgue el Visto Bueno (V°B°).`,
+          documento_url: archivoUrl,
+          fecha: nowIso,
+          leido: false,
+          leidoPorDestino: false,
+          prioridad: 'ALTA'
+        };
+        await client.query(
+          `INSERT INTO tramites_std_notificaciones (
+             id, expediente_id, codigo_tramite_std, asunto, mensaje, remitente_rol, destinatario_rol, destinatario_usuario_id, leido, datos_adicionales
+           ) VALUES ($1, $2, $3, $4, $5, 'Tesista', 'Asesor / Coasesor', $6, FALSE, $7::jsonb)`,
+          [notifId, expId, codProy, notifObj.asunto, notifObj.mensaje, expInfo.asesor_id || null, JSON.stringify(notifObj)]
+        );
+      } else if (codigoFase === 'INFORMES_PARCIALES') {
+        const nowIso = new Date().toISOString();
+        const expInfoRes = await client.query(
+          'SELECT asesor_id, codigo_expediente, codigo_proyecto_institucional FROM expedientes_titulacion WHERE id = $1 LIMIT 1',
+          [expId]
+        );
+        const expInfo = expInfoRes.rows[0] || {};
+        const codProy = expInfo.codigo_proyecto_institucional || expInfo.codigo_expediente || expId;
+
+        const infsRes = await client.query(
+          `SELECT id, numero_entrega, estado_asesor, datos_adicionales
+           FROM informes_parciales
+           WHERE expediente_id = $1
+           ORDER BY numero_entrega ASC`,
+          [expId]
+        );
+        const targetInf =
+          infsRes.rows.find((r: any) => String(r.estado_asesor || 'PENDIENTE').toUpperCase() !== 'APROBADO') ||
+          infsRes.rows[0];
+        const numEntrega = Number(targetInf?.numero_entrega || 1);
+        const infId = targetInf?.id || `inf-${expId}-${numEntrega}`;
+        const avancePct = numEntrega === 1 ? 35 : numEntrega === 2 ? 70 : 100;
+        const infPatch = {
+          ...(targetInf?.datos_adicionales || {}),
+          id: infId,
+          expediente_id: expId,
+          numero_informe: numEntrega,
+          plazo_dias: numEntrega * 90,
+          archivo_url: archivoUrl,
+          nombre_archivo: nombreArchivo,
+          fecha_entrega: nowIso.slice(0, 10),
+          avance_porcentaje: avancePct,
+          estado_envio: 'ENVIADO',
+          conformidad_asesor: 'PENDIENTE'
+        };
+
+        await client.query(
+          `INSERT INTO informes_parciales (id, expediente_id, numero_entrega, fecha_programada, estado_asesor, aprobado_unidad_inv, datos_adicionales)
+           VALUES ($1, $2, $3::int, NOW() + ($3::int * interval '90 days'), 'PENDIENTE', FALSE, $4::jsonb)
+           ON CONFLICT (id) DO UPDATE SET
+             estado_asesor = 'PENDIENTE',
+             datos_adicionales = COALESCE(informes_parciales.datos_adicionales, '{}'::jsonb) || $4::jsonb`,
+          [infId, expId, numEntrega, JSON.stringify(infPatch)]
+        );
+
+        const turnoDescPar = `Revisar y dar conformidad al Informe Parcial N° ${numEntrega} (${numEntrega * 90} días) cargado por el tesista.`;
+        await client.query(
+          `UPDATE expedientes_titulacion
+           SET turno_rol = 'Asesor / Coasesor',
+               turno_descripcion = $2,
+               datos_adicionales = COALESCE(datos_adicionales, '{}'::jsonb) || jsonb_build_object(
+                 'turno_rol', 'Asesor / Coasesor',
+                 'turno_descripcion', $2::text
+               ),
+               updated_at = NOW()
+           WHERE id = $1`,
+          [expId, turnoDescPar]
+        );
+
+        const notifId = `std-par-${expId}-${numEntrega}-${Date.now()}`;
+        const notifObj = {
+          id: notifId,
+          expediente_id: expId,
+          codigo_std: codProy,
+          origen_rol: 'Tesista',
+          origenRol: 'Tesista',
+          origen_nombre: actor.email || 'Tesista UNDC',
+          destino_rol: 'Asesor / Coasesor',
+          destinoRol: 'Asesor / Coasesor',
+          destinatario_usuario_id: expInfo.asesor_id || undefined,
+          tipo_documento: 'INFORME_PARCIAL',
+          canal: 'STD',
+          asunto: `Informe Parcial N° ${numEntrega} cargado para conformidad (${codProy})`,
+          mensaje: `El tesista registró el Informe Parcial N° ${numEntrega} ("${nombreArchivo}"). Por favor, revíselo en Por Revisar y otorgue su conformidad.`,
+          documento_url: archivoUrl,
+          fecha: nowIso,
+          leido: false,
+          leidoPorDestino: false,
+          prioridad: 'ALTA'
+        };
+        await client.query(
+          `INSERT INTO tramites_std_notificaciones (
+             id, expediente_id, codigo_tramite_std, asunto, mensaje, remitente_rol, destinatario_rol, destinatario_usuario_id, leido, datos_adicionales
+           ) VALUES ($1, $2, $3, $4, $5, 'Tesista', 'Asesor / Coasesor', $6, FALSE, $7::jsonb)`,
+          [notifId, expId, codProy, notifObj.asunto, notifObj.mensaje, expInfo.asesor_id || null, JSON.stringify(notifObj)]
+        );
+      } else if (codigoFase === 'INFORME_FINAL') {
+        const nowIso = new Date().toISOString();
+        const expInfoRes = await client.query(
+          'SELECT asesor_id, codigo_expediente, codigo_proyecto_institucional FROM expedientes_titulacion WHERE id = $1 LIMIT 1',
+          [expId]
+        );
+        const expInfo = expInfoRes.rows[0] || {};
+        const codProy = expInfo.codigo_proyecto_institucional || expInfo.codigo_expediente || expId;
+        const turnoDescFin = 'Revisar el Informe Final de Tesis cargado por el tesista y otorgar Visto Bueno (V°B°).';
+
+        await client.query(
+          `UPDATE expedientes_titulacion
+           SET turno_rol = 'Asesor / Coasesor',
+               turno_descripcion = $2,
+               datos_adicionales = COALESCE(datos_adicionales, '{}'::jsonb) || jsonb_build_object(
+                 'informe_final_url', $3::text,
+                 'informe_final_nombre', $4::text,
+                 'informe_final_hash_sha256', $5::text,
+                 'turno_rol', 'Asesor / Coasesor',
+                 'turno_descripcion', $2::text
+               ),
+               updated_at = NOW()
+           WHERE id = $1`,
+          [expId, turnoDescFin, archivoUrl, nombreArchivo, hashSha256]
+        );
+
+        const notifId = `std-fin-${expId}-${Date.now()}`;
+        const notifObj = {
+          id: notifId,
+          expediente_id: expId,
+          codigo_std: codProy,
+          origen_rol: 'Tesista',
+          origenRol: 'Tesista',
+          origen_nombre: actor.email || 'Tesista UNDC',
+          destino_rol: 'Asesor / Coasesor',
+          destinoRol: 'Asesor / Coasesor',
+          destinatario_usuario_id: expInfo.asesor_id || undefined,
+          tipo_documento: 'INFORME_FINAL',
+          canal: 'STD',
+          asunto: `Informe Final de Tesis cargado para V°B° (${codProy})`,
+          mensaje: `El tesista cargó el Informe Final de Tesis ("${nombreArchivo}"). Por favor, revíselo en Por Revisar y otorgue su Visto Bueno (V°B°).`,
+          documento_url: archivoUrl,
+          fecha: nowIso,
+          leido: false,
+          leidoPorDestino: false,
+          prioridad: 'ALTA'
+        };
+        await client.query(
+          `INSERT INTO tramites_std_notificaciones (
+             id, expediente_id, codigo_tramite_std, asunto, mensaje, remitente_rol, destinatario_rol, destinatario_usuario_id, leido, datos_adicionales
+           ) VALUES ($1, $2, $3, $4, $5, 'Tesista', 'Asesor / Coasesor', $6, FALSE, $7::jsonb)`,
+          [notifId, expId, codProy, notifObj.asunto, notifObj.mensaje, expInfo.asesor_id || null, JSON.stringify(notifObj)]
+        );
+      }
 
       await client.query('COMMIT');
       return res.json({

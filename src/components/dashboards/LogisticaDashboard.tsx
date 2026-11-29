@@ -69,15 +69,30 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
   onSelectStepId
 }) => {
   const [ferias, setFerias] = useState<FeriaFinfoLogistica[]>(() => dbService.getFeriasFinfo());
+  const [expedientes, setExpedientes] = useState(() => dbService.getExpedientes());
+  const [sustentaciones, setSustentaciones] = useState(() => dbService.getSustentaciones());
   const [observarFeriaId, setObservarFeriaId] = useState<string | null>(null);
   const [motivoObservacion, setMotivoObservacion] = useState('');
 
   useEffect(() => {
     const unsub = dbService.subscribe(() => {
       setFerias(dbService.getFeriasFinfo());
+      setExpedientes(dbService.getExpedientes());
+      setSustentaciones(dbService.getSustentaciones());
     });
     return () => unsub();
   }, []);
+
+  const pagosTupaPendientes = useMemo(() => {
+    if (currentUser.rol !== 'Contabilidad / Tesorería') return [];
+    return sustentaciones
+      .filter(s => Boolean(s.comprobante_pago) && !s.pago_tasas_validado)
+      .map(s => ({
+        sust: s,
+        exp: expedientes.find(e => e.id === s.expediente_id)
+      }))
+      .filter(it => Boolean(it.exp));
+  }, [currentUser.rol, sustentaciones, expedientes]);
 
   const headerInfo = getRoleHeaderCopy(currentUser.rol);
   const myStep = headerInfo.activeStep;
@@ -100,8 +115,14 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
         porAtender += 1;
       }
     }
+
+    if (currentUser.rol === 'Contabilidad / Tesorería') {
+      porAtender += pagosTupaPendientes.length;
+      aprobados += sustentaciones.filter(s => Boolean(s.pago_tasas_validado)).length;
+    }
+
     return { porAtender, aprobados, observados };
-  }, [ferias, myStep]);
+  }, [ferias, myStep, currentUser.rol, pagosTupaPendientes.length, sustentaciones]);
 
   const feriasFiltradas = useMemo(() => {
     if (activeStepId === 'finfo-historial') {
@@ -242,6 +263,84 @@ export const LogisticaDashboard: React.FC<LogisticaDashboardProps> = ({
           {headerInfo.subtitle}
         </p>
       </div>
+
+      {/* Validación de Pagos TUPA N° 401 de Titulación (solo Contabilidad / Tesorería) */}
+      {currentUser.rol === 'Contabilidad / Tesorería' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
+          <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                Validación de Pagos TUPA N° 401 (Derecho de Sustentación)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Apruebe el voucher de pago del tesista para habilitarle la Solicitud de Sustentación.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-blue-50 text-[#0b5394] border border-blue-200 font-bold text-xs">
+              {pagosTupaPendientes.length} pendiente(s)
+            </span>
+          </div>
+
+          {pagosTupaPendientes.length === 0 ? (
+            <div className="px-6 py-5 text-xs text-slate-500 dark:text-slate-400">
+              No hay vouchers de sustentación pendientes de aprobación.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {pagosTupaPendientes.map(({ sust, exp }) => (
+                <div key={sust.expediente_id} className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-bold text-[#0b5394] bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                        {exp!.codigo_proyecto_institucional || exp!.codigo_std}
+                      </span>
+                      <span className="font-bold text-slate-900 dark:text-white">{exp!.tesista_nombre}</span>
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-300">
+                      Voucher Op. N° <strong className="font-mono">{sust.comprobante_pago?.numero_operacion}</strong> • Monto: <strong>S/. {sust.comprobante_pago?.monto?.toFixed(2) || '450.00'}</strong> • Fecha: {sust.comprobante_pago?.fecha_pago}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = dbService.aprobarPagoTasasTesoreria(sust.expediente_id, true);
+                        if (res.ok) {
+                          emitAppToast({
+                            title: 'Pago TUPA aprobado',
+                            message: `Se aprobó el pago de ${exp!.tesista_nombre}. Ya puede enviar su Solicitud de Sustentación.`,
+                            variant: 'success'
+                          });
+                        }
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Aprobar Pago
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const motivo = window.prompt('Motivo de observación del voucher:', 'Número de operación no encontrado en estado de cuenta.');
+                        if (!motivo) return;
+                        dbService.aprobarPagoTasasTesoreria(sust.expediente_id, false, motivo);
+                        emitAppToast({
+                          title: 'Voucher observado',
+                          message: 'Se notificó al tesista para corregir el comprobante.',
+                          variant: 'warning'
+                        });
+                      }}
+                      className="px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs"
+                    >
+                      Observar
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 3 Tarjetas KPI arriba */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">

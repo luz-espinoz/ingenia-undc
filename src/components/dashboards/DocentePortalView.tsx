@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { ExpedienteTitulacion, Usuario } from '../../types';
 import { dbService, validarPermisoYPrecondicion } from '../../services/db';
+import { proyectosApi } from '../../services/proyectosApi';
 import { EmbeddedPdfPreview } from '../common/EmbeddedPdfPreview';
 import { ExpedienteSeguimientoView } from '../gedipi/ExpedienteSeguimientoView';
 import { emitAppToast } from '../common/ToastContainer';
@@ -31,7 +32,8 @@ interface EvaluacionItem {
     | 'E5_VBO_FINAL'
     | 'E3_DICTAMEN_PROYECTO'
     | 'E5_APTITUD_JURADO'
-    | 'E6_SUSTENTACION';
+    | 'E6_SUSTENTACION'
+    | 'E6_HOJA_CONFORMIDAD';
   etiquetaFase: string;
   numeroInforme?: 1 | 2 | 3;
   pdfUrl: string;
@@ -71,6 +73,10 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
   const [selectedExpSeguimiento, setSelectedExpSeguimiento] = useState<ExpedienteTitulacion | null>(null);
 
   const esJuradoRol = currentUser.rol === 'Jurado Evaluador';
+  const esModoJuradoUnico = useMemo(
+    () => esJuradoRol && dbService.getUsers().filter(u => u.rol === 'Jurado Evaluador').length <= 1,
+    [esJuradoRol, expedientes]
+  );
 
   const section: DocenteMenuSection = useMemo(() => {
     if (activeSection === 'doc-mis-asesorados' || activeSection === 'doc-estudiantes-cargo') {
@@ -113,14 +119,16 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
       .map(exp => {
         const jur = dbService.getJuradoByExpedienteId(exp.id);
         const esAsesor = dbService.esAsesorDelExpediente(currentUser, exp);
-        const cargoJurado = dbService.obtenerCargoJuradoUsuario(currentUser, exp, jur);
+        const cargoJurado =
+          dbService.obtenerCargoJuradoUsuario(currentUser, exp, jur) ||
+          (esModoJuradoUnico && (jur || exp.resolucion_jurado_nro) ? 'Presidente' : null);
         const funciones: string[] = [];
         if (esAsesor) funciones.push('Asesor');
         if (cargoJurado) funciones.push(`Jurado (${cargoJurado})`);
         return { expediente: exp, jurado: jur, esAsesor, cargoJurado, funciones };
       })
       .filter(it => (esJuradoRol ? Boolean(it.cargoJurado && it.cargoJurado !== 'Accesitario') : it.esAsesor || Boolean(it.cargoJurado)));
-  }, [expedientes, currentUser, esJuradoRol]);
+  }, [expedientes, currentUser, esJuradoRol, esModoJuradoUnico]);
 
   const pendientesEvaluacion = useMemo<EvaluacionItem[]>(() => {
     const out: EvaluacionItem[] = [];
@@ -162,7 +170,7 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
         const permFinal = validarPermisoYPrecondicion('E5_VBO_ASESOR_INFORME_FINAL', currentUser.rol, exp, {
           informes: infs
         });
-        if (permFinal.permitido && exp.informe_final_url && sust?.aptitud_jurado !== 'APTO') {
+        if (permFinal.permitido && exp.informe_final_url && !exp.vbo_asesor_informe_final?.emitido && sust?.aptitud_jurado !== 'APTO') {
           out.push({
             key: `${exp.id}::E5_VBO_FINAL`,
             expediente: exp,
@@ -173,20 +181,34 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
           });
         }
       } else {
-        const miCargo = dbService.obtenerCargoJuradoUsuario(currentUser, exp, jur);
-        if (!miCargo || miCargo === 'Accesitario') continue;
+        const cargoDirecto = dbService.obtenerCargoJuradoUsuario(currentUser, exp, jur);
+        const miCargo =
+          cargoDirecto && cargoDirecto !== 'Accesitario'
+            ? cargoDirecto
+            : esModoJuradoUnico && (jur || exp.resolucion_jurado_nro)
+            ? 'Presidente'
+            : null;
+        if (!miCargo) continue;
 
         const permDict = validarPermisoYPrecondicion('E3_EMITIR_DICTAMEN_JURADO', currentUser.rol, exp, {
           jurado: jur
         });
+        const vPres = exp.dictamenes_detallados?.presidente?.sentido || jur?.dictamen_presidente || 'PENDIENTE';
+        const vSec = exp.dictamenes_detallados?.secretario?.sentido || jur?.dictamen_secretario || 'PENDIENTE';
+        const vVoc = exp.dictamenes_detallados?.vocal?.sentido || jur?.dictamen_vocal || 'PENDIENTE';
         const miVotoActual =
-          miCargo === 'Presidente'
-            ? exp.dictamenes_detallados?.presidente?.sentido || jur?.dictamen_presidente || 'PENDIENTE'
-            : miCargo === 'Secretario'
-            ? exp.dictamenes_detallados?.secretario?.sentido || jur?.dictamen_secretario || 'PENDIENTE'
-            : exp.dictamenes_detallados?.vocal?.sentido || jur?.dictamen_vocal || 'PENDIENTE';
+          miCargo === 'Presidente' ? vPres : miCargo === 'Secretario' ? vSec : vVoc;
+        const algunPendiente = vPres === 'PENDIENTE' || vSec === 'PENDIENTE' || vVoc === 'PENDIENTE';
+        const cargoPendienteActual: 'Presidente' | 'Secretario' | 'Vocal' =
+          esModoJuradoUnico
+            ? vPres === 'PENDIENTE'
+              ? 'Presidente'
+              : vSec === 'PENDIENTE'
+              ? 'Secretario'
+              : 'Vocal'
+            : miCargo;
 
-        if (permDict.permitido && miVotoActual === 'PENDIENTE') {
+        if (permDict.permitido && (esModoJuradoUnico ? algunPendiente : miVotoActual === 'PENDIENTE')) {
           out.push({
             key: `${exp.id}::E3_DICTAMEN`,
             expediente: exp,
@@ -194,7 +216,7 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
             etiquetaFase: 'Evaluación de Anteproyecto',
             pdfUrl: exp.proyecto_subsanado_url || exp.proyecto_url || '',
             archivoBloqueado: true,
-            miCargoJurado: miCargo
+            miCargoJurado: cargoPendienteActual
           });
         }
 
@@ -212,12 +234,25 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
         }
 
         const permSust = validarPermisoYPrecondicion('E6_CALIFICAR_SUSTENTACION', currentUser.rol, exp, { sust });
-        if (permSust.permitido && !sust?.acta_sustentacion_data && !sust?.nota_acta) {
+        if (permSust.permitido && !sust?.acta_sustentacion_data && !exp.acta_sustentacion_data) {
           out.push({
             key: `${exp.id}::E6_SUSTENTACION`,
             expediente: exp,
             tipoEvaluacion: 'E6_SUSTENTACION',
             etiquetaFase: 'Calificación de Sustentación Pública',
+            pdfUrl: exp.informe_final_url || '',
+            archivoBloqueado: true,
+            miCargoJurado: miCargo
+          });
+        }
+
+        const permHc = validarPermisoYPrecondicion('E6_FIRMAR_HOJA_CONFORMIDAD', currentUser.rol, exp, { sust });
+        if (permHc.permitido && !sust?.hoja_conformidad_firmada && !exp.hoja_conformidad_data) {
+          out.push({
+            key: `${exp.id}::E6_HOJA_CONFORMIDAD`,
+            expediente: exp,
+            tipoEvaluacion: 'E6_HOJA_CONFORMIDAD',
+            etiquetaFase: 'Firma de Hoja de Conformidad (Post-Sustentación)',
             pdfUrl: exp.informe_final_url || '',
             archivoBloqueado: true,
             miCargoJurado: miCargo
@@ -310,7 +345,7 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
     [pendientesEvaluacion, selectedEvalKey]
   );
 
-  const handleRegistrarDecision = (aprobado: boolean) => {
+  const handleRegistrarDecision = (aprobado: boolean, aprobarTodosJurados: boolean = false) => {
     if (!activeEvalItem) return;
     const { expediente, tipoEvaluacion, numeroInforme } = activeEvalItem;
     const comentarioLimpio = comentarioInput.trim();
@@ -333,6 +368,9 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
     try {
       if (tipoEvaluacion === 'E2_VBO_PROYECTO') {
         dbService.emitirVboAsesorProyecto(expediente.id, textoEfectivo, aprobado);
+        if (aprobado) {
+          void proyectosApi.confirmarEnvioAnteproyecto(expediente.id).catch(() => {});
+        }
       } else if (tipoEvaluacion === 'E4_INFORME_PARCIAL') {
         dbService.evaluarInformeParcialAsesor(
           expediente.id,
@@ -343,24 +381,51 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
       } else if (tipoEvaluacion === 'E5_VBO_FINAL') {
         dbService.emitirVboAsesorInformeFinal(expediente.id, textoEfectivo, aprobado);
       } else if (tipoEvaluacion === 'E3_DICTAMEN_PROYECTO') {
-        const cargoAsignado = dbService.obtenerCargoJuradoUsuario(currentUser, expediente);
-        if (!cargoAsignado || cargoAsignado === 'Accesitario') {
-          throw new Error('Su usuario no registra cargo titular de jurado en este proyecto.');
-        }
-        dbService.emitirDictamenIndividualJurado(
-          expediente.id,
-          cargoAsignado,
-          aprobado ? 'APROBADO' : 'OBSERVADO',
-          aprobado ? [] : [textoEfectivo],
-          {
-            coherencia_titulo_problema: aprobado,
-            metodologia_adecuada: aprobado,
-            viabilidad_recursos: true,
-            referencias_actualizadas: true
+        const criterios = {
+          coherencia_titulo_problema: aprobado,
+          metodologia_adecuada: aprobado,
+          viabilidad_recursos: true,
+          referencias_actualizadas: true
+        };
+        if (esModoJuradoUnico && aprobarTodosJurados) {
+          const jurActual = dbService.getJuradoByExpedienteId(expediente.id);
+          const cargos: Array<'Presidente' | 'Secretario' | 'Vocal'> = ['Presidente', 'Secretario', 'Vocal'];
+          for (const c of cargos) {
+            const votoPrev =
+              c === 'Presidente'
+                ? expediente.dictamenes_detallados?.presidente?.sentido || jurActual?.dictamen_presidente
+                : c === 'Secretario'
+                ? expediente.dictamenes_detallados?.secretario?.sentido || jurActual?.dictamen_secretario
+                : expediente.dictamenes_detallados?.vocal?.sentido || jurActual?.dictamen_vocal;
+            if (votoPrev !== 'APROBADO') {
+              dbService.emitirDictamenIndividualJurado(
+                expediente.id,
+                c,
+                'APROBADO',
+                [],
+                criterios
+              );
+            }
           }
-        );
+        } else {
+          const cargoAsignado =
+            (esModoJuradoUnico ? activeEvalItem.miCargoJurado : dbService.obtenerCargoJuradoUsuario(currentUser, expediente)) ||
+            (esModoJuradoUnico ? 'Presidente' : null);
+          if (!cargoAsignado || cargoAsignado === 'Accesitario') {
+            throw new Error('Su usuario no registra cargo titular de jurado en este proyecto.');
+          }
+          dbService.emitirDictamenIndividualJurado(
+            expediente.id,
+            cargoAsignado,
+            aprobado ? 'APROBADO' : 'OBSERVADO',
+            aprobado ? [] : [textoEfectivo],
+            criterios
+          );
+        }
       } else if (tipoEvaluacion === 'E5_APTITUD_JURADO') {
-        const cargoAsignado = dbService.obtenerCargoJuradoUsuario(currentUser, expediente);
+        const cargoAsignado =
+          dbService.obtenerCargoJuradoUsuario(currentUser, expediente) ||
+          (esModoJuradoUnico ? 'Presidente' : null);
         if (!cargoAsignado || cargoAsignado === 'Accesitario') {
           throw new Error('Su usuario no registra cargo titular de jurado en este proyecto.');
         }
@@ -388,6 +453,8 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
           numeroActa: `ACTA-SUST-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`,
           acuerdos: [textoEfectivo]
         });
+      } else if (tipoEvaluacion === 'E6_HOJA_CONFORMIDAD') {
+        dbService.firmarHojaConformidadJurados(expediente.id, textoEfectivo);
       }
 
       emitAppToast({
@@ -633,14 +700,15 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
 
               {/* 2 botones claros según rol */}
               {esJuradoRol ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => handleRegistrarDecision(true)}
-                    className="py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors"
-                  >
+                <div className="space-y-2.5 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleRegistrarDecision(true)}
+                      className="py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                    >
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Aprobar</span>
+                    <span>Aprobar ({activeEvalItem.miCargoJurado || 'Presidente'})</span>
                   </button>
                   <button
                     type="button"
@@ -650,6 +718,17 @@ export const DocentePortalView: React.FC<DocentePortalViewProps> = ({
                     <AlertTriangle className="w-4 h-4" />
                     <span>Enviar Observaciones</span>
                   </button>
+                  </div>
+                  {esModoJuradoUnico && activeEvalItem.tipoEvaluacion === 'E3_DICTAMEN_PROYECTO' && (
+                    <button
+                      type="button"
+                      onClick={() => handleRegistrarDecision(true, true)}
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Aprobar por los 3 Jurados (Presidente, Secretario y Vocal)</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">

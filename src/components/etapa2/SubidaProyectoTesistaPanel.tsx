@@ -247,7 +247,20 @@ export const SubidaProyectoTesistaPanel: React.FC<SubidaProyectoTesistaPanelProp
         {!permisoSubir.permitido && <CandadoAccionAlert permiso={permisoSubir} />}
 
         {/* Alerta de V°B° de Asesor */}
-        {!tieneVbo ? (
+        {!tieneProyecto ? (
+          <div className="bg-blue-50 border-l-4 border-[#0b5394] p-4 rounded-r-xl flex items-start gap-3">
+            <UploadCloud className="w-5 h-5 text-[#0b5394] flex-shrink-0 mt-0.5" />
+            <div className="text-xs text-slate-800 space-y-1">
+              <p className="font-bold text-sm text-[#0b5394]">Paso 1 de Etapa 2: Subir Anteproyecto (Proyecto de Tesis en PDF)</p>
+              <p>
+                Inicia sesión como <strong>Tesista ({expediente.tesista_nombre})</strong> y carga el PDF del Proyecto de Tesis desde esta zona o desde el menú lateral <strong>Presentar Proyecto</strong>.
+              </p>
+              <p className="text-slate-600 font-semibold pt-1">
+                Al subir el PDF, el expediente aparecerá automáticamente en la bandeja <strong>Por Revisar</strong> de <strong>{expediente.asesor_nombre} (Asesor / Coasesor)</strong> para otorgar su V°B°.
+              </p>
+            </div>
+          </div>
+        ) : !tieneVbo ? (
           <div className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-r-xl flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
             <div className="text-xs text-amber-900 space-y-1">

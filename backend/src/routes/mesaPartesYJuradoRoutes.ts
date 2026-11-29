@@ -1,10 +1,13 @@
 import { Request, Response, NextFunction, Router } from 'express';
 import { Pool, PoolClient } from 'pg';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { generarCodigoStdInternoTransaccional } from '../services/proyectosService';
 import {
   buildCargoMesaPartesPdfSpec,
   saveGeneratedPdfToUploads,
+  generarPdfResolucionJuradoOficialBuffer,
   InstitutionalPdfSpec
 } from '../utils/pdfGenerator';
 import { validateAndSavePdfBuffer } from '../utils/uploadHelper';
@@ -1793,42 +1796,44 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
         const firmante = String(body.firmante || 'Dr. Fernando Morales Bustamante — Decano de la Facultad de Ingeniería');
         const nowIso = new Date().toISOString();
 
-        const rdSpec: InstitutionalPdfSpec = {
-          bannerTitle: 'UNIVERSIDAD NACIONAL DE CAÑETE',
-          bannerSubtitle: 'FACULTAD DE INGENIERÍA — DESPACHO DECANAL',
-          documentBadge: `RESOLUCIÓN DECANAL ${numeroResolucion}`,
-          title: 'DESIGNACIÓN OFICIAL DE JURADO EVALUADOR DE PROYECTO DE TESIS',
-          dateLine: `San Vicente de Cañete, ${new Date().toLocaleDateString('es-PE', { day: '2-digit', month: 'long', year: 'numeric' })}`,
-          metadataRows: [
-            { label: 'N° de Resolución', value: numeroResolucion },
-            { label: 'Código de Proyecto', value: codigoProy },
-            { label: 'Tesista', value: meta.tesista_nombre || 'Tesista UNDC' },
-            { label: 'Presidente', value: jd.presidente_nombre || jurRow.presidente_id },
-            { label: 'Secretario', value: jd.secretario_nombre || jurRow.secretario_id },
-            { label: 'Vocal', value: jd.vocal_nombre || jurRow.vocal_id }
-          ],
-          sections: [
-            {
-              heading: 'VISTO Y CONSIDERANDO:',
-              paragraphs: [
-                `La propuesta de terna aprobada por el Comité de Investigación (${jd.numero_acta_comite || 'Acta de Comité'}) para el proyecto "${expRow.titulo_tesis}" (${codigoProy}), verificando el cumplimiento del Reglamento General de Grados y Títulos UNDC.`
-              ]
-            },
-            {
-              heading: 'SE RESUELVE:',
-              paragraphs: [
-                `ARTÍCULO PRIMERO.- DESIGNAR al Jurado Evaluador del Proyecto de Tesis ${codigoProy}, conformado por: Presidente: ${jd.presidente_nombre || jurRow.presidente_id}; Secretario: ${jd.secretario_nombre || jurRow.secretario_id}; Vocal: ${jd.vocal_nombre || jurRow.vocal_id}.`,
-                'ARTÍCULO SEGUNDO.- OTORGAR el plazo reglamentario de quince (15) días hábiles para la emisión de los dictámenes correspondientes.'
-              ]
-            }
-          ],
-          signerName: firmante,
-          signerRole: 'Decano de la Facultad de Ingeniería — UNDC',
-          verificationCode: `QR-RD-JUR-${numeroResolucion}`
-        };
+        const ahoraRd = new Date();
+        const mesesEsRd = [
+          'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+          'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+        ];
+        const fechaLargaRd = `${String(ahoraRd.getDate()).padStart(2, '0')} de ${mesesEsRd[ahoraRd.getMonth()]} de ${ahoraRd.getFullYear()}`;
+        const decanoLimpio = firmante.split('—')[0].trim() || 'Dr. Carlos Alcides Almidón Ortiz';
+
+        const pdfBufferRd = generarPdfResolucionJuradoOficialBuffer({
+          numeroResolucion,
+          fechaResolucionStr: fechaLargaRd,
+          decanoNombre: decanoLimpio,
+          informeTecnicoNro: meta?.informe_tecnico_asesor?.numero || `084-${anio}-UNDC/VRA/DFI/UIFI`,
+          fechaInformeTecnicoStr: fechaLargaRd,
+          informeComiteNro: jd.numero_acta_comite || `028-${anio}-UNDC/VRA/DFI/UIFI-CI`,
+          fechaInformeComiteStr: fechaLargaRd,
+          rdAsesorNro: expRow.resolucion_asesor_nro || meta?.resolucion_asesor_nro || `078-${anio}-UNDC/VRA/DFI`,
+          fechaRdAsesorStr: fechaLargaRd,
+          asesorNombre: meta.asesor_nombre || 'Docente Asesor UNDC',
+          coasesorNombre: meta.coasesor_nombre || undefined,
+          tituloProyecto: expRow.titulo_tesis || meta.titulo || 'Proyecto de Investigación UNDC',
+          autoresTexto: meta.coautor_nombre
+            ? `${meta.tesista_nombre || 'Tesista UNDC'} y ${meta.coautor_nombre}`
+            : (meta.tesista_nombre || 'Tesista UNDC'),
+          programaEstudios: expRow.escuela_profesional || meta.escuela_profesional || 'Ingeniería de Sistemas',
+          presidente: jd.presidente_nombre || jurRow.presidente_id || 'Presidente Designado',
+          secretario: jd.secretario_nombre || jurRow.secretario_id || 'Secretario Designado',
+          vocal: jd.vocal_nombre || jurRow.vocal_id || 'Vocal Designado',
+          accesitario1: jd.accesitario_nombre || jd.accesitario1_nombre || 'Accesitario 1 Designado',
+          accesitario2: jd.accesitario2_nombre || 'Accesitario 2 Designado'
+        });
 
         const safeBase = `RD_Jurado_${numeroResolucion.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-        const savedRd = saveGeneratedPdfToUploads(uploadsDir, safeBase, rdSpec);
+        const rdFilename = `${Date.now()}_${safeBase}.pdf`;
+        if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+        fs.writeFileSync(path.join(uploadsDir, rdFilename), pdfBufferRd);
+        const rdSha256 = crypto.createHash('sha256').update(pdfBufferRd).digest('hex');
+        const savedRd = { filename: rdFilename, sha256: rdSha256, buffer: pdfBufferRd };
         const hostHeader = req.get('host') || `localhost:${port}`;
         const protocol = req.protocol || 'http';
         const rdUrl = `${protocol}://${hostHeader}/api/files/${encodeURIComponent(savedRd.filename)}`;
@@ -1896,28 +1901,29 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
           hash_sha256: savedRd.sha256,
           firmado_por: firmante
         };
+        const turnoDescUi = `Recepcionar la ${numeroResolucion} emitida por Decanato y remitir de oficio el proyecto a los 3 Jurados Evaluadores (Etapa 3).`;
         const expPatch = {
           resolucion_jurado_nro: numeroResolucion,
           resolucion_jurados_data: rdData,
           estado_eleccion_jurado: 'JURADO_DESIGNADO',
-          turno_rol: 'Jurado Evaluador',
-          turno_descripcion: turnoDesc,
-          etapa_actual: 3,
-          subactividad_etapa3: 'EVALUACION_JURADOS_15_DIAS',
-          comentarios_recientes: `Resolución Decanal ${numeroResolucion} emitida y firmada. Turno asignado al Jurado Evaluador.`
+          turno_rol: 'Unidad de Investigación',
+          turno_descripcion: turnoDescUi,
+          etapa_actual: 2,
+          subactividad_etapa2: 'NOTIFICACION_JURADOS_ETAPA3',
+          comentarios_recientes: `Resolución Decanal ${numeroResolucion} emitida por Decanato y remitida a la Unidad de Investigación para recepción y envío de oficio a los jurados.`
         };
 
         await client.query(
           `UPDATE expedientes_titulacion
            SET resolucion_jurado_nro = $2,
                estado_eleccion_jurado = 'JURADO_DESIGNADO',
-               turno_rol = 'Jurado Evaluador',
+               turno_rol = 'Unidad de Investigación',
                turno_descripcion = $3,
-               etapa_actual = GREATEST(COALESCE(etapa_actual, 3), 3),
+               etapa_actual = GREATEST(COALESCE(etapa_actual, 2), 2),
                datos_adicionales = datos_adicionales || $4::jsonb,
                updated_at = NOW()
            WHERE id = $1`,
-          [expId, numeroResolucion, turnoDesc, JSON.stringify(expPatch)]
+          [expId, numeroResolucion, turnoDescUi, JSON.stringify(expPatch)]
         );
 
         const notifId = `std-rd-jur-${expId}-${Date.now()}`;
@@ -1928,12 +1934,12 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
           origen_rol: 'Decanato',
           origenRol: 'Decanato',
           origen_nombre: firmante,
-          destino_rol: 'Jurado Evaluador',
-          destinoRol: 'Jurado Evaluador',
+          destino_rol: 'Unidad de Investigación',
+          destinoRol: 'Unidad de Investigación',
           tipo_documento: 'RESOLUCION',
-          canal: 'Ambos',
+          canal: 'STD',
           asunto: `${numeroResolucion} — Designación de Jurado Evaluador (${codigoProy})`,
-          mensaje: `Decanato emitió la ${numeroResolucion} designando al Jurado Evaluador del proyecto ${codigoProy}. Queda habilitada la evaluación por los 3 miembros del jurado.`,
+          mensaje: `Decanato emitió la ${numeroResolucion} oficializando a los 3 Jurados Evaluadores del proyecto ${codigoProy}. La Unidad de Investigación debe recepcionarla y remitir de oficio el proyecto a los jurados.`,
           fecha: nowIso,
           leido: false,
           leidoPorDestino: false,
@@ -1942,7 +1948,7 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
         await client.query(
           `INSERT INTO tramites_std_notificaciones (
              id, expediente_id, codigo_tramite_std, asunto, mensaje, remitente_rol, destinatario_rol, leido, datos_adicionales
-           ) VALUES ($1, $2, $3, $4, $5, 'Decanato', 'Jurado Evaluador', FALSE, $6::jsonb)`,
+           ) VALUES ($1, $2, $3, $4, $5, 'Decanato', 'Unidad de Investigación', FALSE, $6::jsonb)`,
           [notifId, expId, codigoProy, notifObj.asunto, notifObj.mensaje, JSON.stringify(notifObj)]
         );
 
@@ -1954,7 +1960,7 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
             actor.rol,
             resRowId,
             savedRd.sha256,
-            JSON.stringify({ expediente_id: expId, numero_resolucion: numeroResolucion, rd_url: rdUrl, turno_rol: 'Jurado Evaluador' })
+            JSON.stringify({ expediente_id: expId, numero_resolucion: numeroResolucion, rd_url: rdUrl, turno_rol: 'Unidad de Investigación' })
           ]
         );
 

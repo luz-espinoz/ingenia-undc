@@ -688,6 +688,45 @@ export async function upsertFasesInicialesParaProyecto(
       ]
     ).catch(() => {});
   }
+
+  // Sincronización monotónica de estado de fases cuando el expediente avanza de etapa (ej. 3 -> 4 -> 5 -> 6 -> 7)
+  if (activeOrden > 1) {
+    const nowSyncIso = new Date().toISOString();
+    await client.query(
+      `UPDATE historial_fases_expediente
+       SET estado_fase = 'APROBADO',
+           fecha_cierre = COALESCE(fecha_cierre, $2::timestamptz),
+           archivo_bloqueado = CASE WHEN orden <= 3 THEN TRUE ELSE archivo_bloqueado END,
+           fecha_bloqueo = CASE WHEN orden <= 3 AND fecha_bloqueo IS NULL THEN $2::timestamptz ELSE fecha_bloqueo END
+       WHERE expediente_id = $1 AND orden < $3 AND estado_fase <> 'APROBADO'`,
+      [expedienteId, nowSyncIso, activeOrden]
+    );
+    await client.query(
+      `UPDATE proyecto_fases
+       SET estado_fase = 'APROBADO',
+           fecha_cierre = COALESCE(fecha_cierre, $2::timestamptz),
+           archivo_bloqueado = CASE WHEN orden <= 3 THEN TRUE ELSE archivo_bloqueado END
+       WHERE proyecto_id = $1 AND orden < $3 AND estado_fase <> 'APROBADO'`,
+      [expedienteId, nowSyncIso, activeOrden]
+    ).catch(() => {});
+  }
+  if (activeOrden >= 1 && activeOrden <= 7) {
+    const nowSyncIso = new Date().toISOString();
+    await client.query(
+      `UPDATE historial_fases_expediente
+       SET estado_fase = 'EN_PROCESO',
+           fecha_inicio = COALESCE(fecha_inicio, $2::timestamptz)
+       WHERE expediente_id = $1 AND orden = $3 AND estado_fase = 'PENDIENTE'`,
+      [expedienteId, nowSyncIso, activeOrden]
+    );
+    await client.query(
+      `UPDATE proyecto_fases
+       SET estado_fase = 'EN_PROCESO',
+           fecha_registro = COALESCE(fecha_registro, $2::timestamptz)
+       WHERE proyecto_id = $1 AND orden = $3 AND estado_fase = 'PENDIENTE'`,
+      [expedienteId, nowSyncIso, activeOrden]
+    ).catch(() => {});
+  }
 }
 
 export async function syncExpedienteRowToProyecto(

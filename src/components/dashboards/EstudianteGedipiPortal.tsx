@@ -14,7 +14,8 @@ import {
   Loader2,
   UploadCloud,
   ExternalLink,
-  ShieldCheck
+  ShieldCheck,
+  Trash2
 } from 'lucide-react';
 import {
   ExpedienteTitulacion,
@@ -84,6 +85,7 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
   const [soloActivos, setSoloActivos] = useState(true);
   const [apiProyectos, setApiProyectos] = useState<ProyectoResumenRow[] | null>(null);
   const [loadingProyectos, setLoadingProyectos] = useState(false);
+  const [isCleaningProcesos, setIsCleaningProcesos] = useState(false);
   const [selectedExpForVer, setSelectedExpForVer] = useState<ExpedienteTitulacion | null>(null);
   const [mpContext, setMpContext] = useState<{
     expedienteId?: string;
@@ -443,6 +445,32 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
     );
   }
 
+  const handleLimpiarTodosProcesos = async () => {
+    const confirmed = window.confirm(
+      '¿Seguro que deseas eliminar TODOS los procesos, expedientes, trámites y notificaciones de prueba? (Los 12 usuarios y catálogos se conservarán intactos).'
+    );
+    if (!confirmed) return;
+    setIsCleaningProcesos(true);
+    try {
+      await proyectosApi.limpiarTodosLosProcesos();
+      setSelectedExpForVer(null);
+      setApiProyectos([]);
+      emitAppToast({
+        title: 'Procesos eliminados',
+        message: 'La base de datos quedó limpia para continuar tus pruebas desde cero.',
+        variant: 'success'
+      });
+    } catch (err: any) {
+      emitAppToast({
+        title: 'No se pudo limpiar la base de datos',
+        message: err?.message || 'Verifique que el servidor backend esté activo.',
+        variant: 'warning'
+      });
+    } finally {
+      setIsCleaningProcesos(false);
+    }
+  };
+
   // =========================================================================
   // SECCIÓN 1: MIS PROYECTOS (BANDEJA LIMPIA + SWITCH ACTIVOS/TODOS)
   // =========================================================================
@@ -511,26 +539,39 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
               <span>MIS PROYECTOS</span>
             </h2>
 
-            {/* Switch Solo los activos / Todos los proyectos */}
-            <div className="inline-flex rounded-lg bg-white/15 p-0.5 text-[11px] font-bold">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setSoloActivos(true)}
-                className={`px-3.5 py-1.5 rounded-md transition-colors ${
-                  soloActivos ? 'bg-white text-[#0b5394] shadow-xs' : 'text-white/90 hover:bg-white/10'
-                }`}
+                disabled={isCleaningProcesos}
+                onClick={() => void handleLimpiarTodosProcesos()}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors"
+                title="Elimina todos los procesos y expedientes de prueba manteniendo usuarios y catálogos"
               >
-                Solo los activos
+                {isCleaningProcesos ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                <span>{isCleaningProcesos ? 'Limpiando...' : 'Eliminar todos los procesos'}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setSoloActivos(false)}
-                className={`px-3.5 py-1.5 rounded-md transition-colors ${
-                  !soloActivos ? 'bg-white text-[#0b5394] shadow-xs' : 'text-white/90 hover:bg-white/10'
-                }`}
-              >
-                Todos los proyectos
-              </button>
+
+              {/* Switch Solo los activos / Todos los proyectos */}
+              <div className="inline-flex rounded-lg bg-white/15 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setSoloActivos(true)}
+                  className={`px-3.5 py-1.5 rounded-md transition-colors ${
+                    soloActivos ? 'bg-white text-[#0b5394] shadow-xs' : 'text-white/90 hover:bg-white/10'
+                  }`}
+                >
+                  Solo los activos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSoloActivos(false)}
+                  className={`px-3.5 py-1.5 rounded-md transition-colors ${
+                    !soloActivos ? 'bg-white text-[#0b5394] shadow-xs' : 'text-white/90 hover:bg-white/10'
+                  }`}
+                >
+                  Todos los proyectos
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1770,7 +1811,6 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
           file: selectedUploadFile,
           tipo_documento: 'ANTEPROYECTO'
         });
-        await proyectosApi.confirmarEnvioAnteproyecto(expediente.id);
         dbService.subirProyectoTesista(expediente.id, cleanFileName, Number(Math.max(0.01, selectedUploadFile.size / (1024 * 1024)).toFixed(2)), {
           url: upFase.documento.archivo_url,
           hashSha256: upFase.documento.hash_sha256 || undefined,
@@ -1779,8 +1819,8 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
           notificarAsesor: true
         });
         emitAppToast({
-          title: 'Anteproyecto Enviado y Bloqueado',
-          message: `"${cleanFileName}" cargado e inmovilizado para revisión del jurado.`,
+          title: 'Anteproyecto Enviado al Asesor',
+          message: `"${cleanFileName}" cargado correctamente. Ahora pasa a revisión de tu Asesor para otorgar el Visto Bueno (V°B°).`,
           variant: 'success'
         });
       } else {

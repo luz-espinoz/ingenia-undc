@@ -21,6 +21,11 @@ import {
   generarPdfFormato01EnBlancoBuffer,
   generarPdfFutAsesorEnBlancoBuffer,
   generarPdfInformeTecnicoAsesorBuffer,
+  generarPdfResolucionAsesorOficialBuffer,
+  generarPdfResolucionJuradoOficialBuffer,
+  generarPdfResolucionAprobacionProyectoOficialBuffer,
+  generarPdfResolucionSustentacionOficialBuffer,
+  FutOficialUndcData,
   InstitutionalPdfSpec
 } from './utils/pdfGenerator';
 import { parseMultipartFormData, MAX_UPLOAD_BYTES } from './utils/uploadHelper';
@@ -1416,51 +1421,73 @@ async function upsertSingleCollectionItem(client: PoolClient, collection: string
           JSON.stringify({ ...r, id: resId, stepId: pasoId, expedienteId: expId })
         ]
       );
-      // Si la UI recepciona la RD de Designación de Asesor (paso-d1), asegurar avance consistente a Etapa 2 (Fase 2)
-      if (expId && pasoId === 'paso-d1' && Boolean(r.recepcionadoUi || r.recepcionado_ui)) {
+      // Flujo oficial Etapa 1: Decanato emite RD Asesor -> UI recibe y notifica a Asesor y Tesista -> Habilita Etapa 2
+      if (expId && pasoId === 'paso-d1') {
         const rdNro = r.codigoResolucion || r.numero_resolucion || 'RD-2026-UNDC';
-        await client.query(
-          `UPDATE expedientes_titulacion
-           SET etapa_actual = GREATEST(COALESCE(etapa_actual, 1), 2),
-               estado_std_etapa1 = 'VERIFICADO_UI',
-               resolucion_asesor_nro = COALESCE(NULLIF(resolucion_asesor_nro, ''), $2),
-               turno_rol = CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Tesista' ELSE turno_rol END,
-               turno_descripcion = CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Subir y enviar oficialmente el Anteproyecto de Tesis en PDF.' ELSE turno_descripcion END,
-               datos_adicionales = datos_adicionales || jsonb_build_object(
-                 'etapa_actual', GREATEST(COALESCE(etapa_actual, 1), 2),
-                 'estado_std_etapa1', 'VERIFICADO_UI',
-                 'resolucion_asesor_nro', $2::text,
-                 'turno_rol', CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Tesista' ELSE COALESCE(turno_rol, 'Tesista') END,
-                 'turno_descripcion', CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Subir y enviar oficialmente el Anteproyecto de Tesis en PDF.' ELSE COALESCE(turno_descripcion, '') END
-               ),
-               updated_at = NOW()
-           WHERE id = $1`,
-          [expId, rdNro]
-        );
-        await client.query(
-          `UPDATE historial_fases_expediente
-           SET estado_fase = 'APROBADO', fecha_cierre = COALESCE(fecha_cierre, NOW()), archivo_bloqueado = TRUE
-           WHERE expediente_id = $1 AND codigo_fase = 'VERIFICAR_REQUISITOS' AND estado_fase <> 'APROBADO'`,
-          [expId]
-        );
-        await client.query(
-          `UPDATE historial_fases_expediente
-           SET estado_fase = 'EN_PROCESO', fecha_inicio = COALESCE(fecha_inicio, NOW())
-           WHERE expediente_id = $1 AND codigo_fase = 'PRESENTACION_ANTEPROYECTO' AND estado_fase = 'PENDIENTE'`,
-          [expId]
-        );
-        await client.query(
-          `UPDATE proyecto_fases
-           SET estado_fase = 'APROBADO', fecha_cierre = COALESCE(fecha_cierre, NOW())
-           WHERE proyecto_id = $1 AND codigo_fase = 'VERIFICAR_REQUISITOS' AND estado_fase <> 'APROBADO'`,
-          [expId]
-        ).catch(() => {});
-        await client.query(
-          `UPDATE proyecto_fases
-           SET estado_fase = 'EN_PROCESO', fecha_registro = COALESCE(fecha_registro, NOW())
-           WHERE proyecto_id = $1 AND codigo_fase = 'PRESENTACION_ANTEPROYECTO' AND estado_fase = 'PENDIENTE'`,
-          [expId]
-        ).catch(() => {});
+        const isRecepcionadoUi = Boolean(r.recepcionadoUi || r.recepcionado_ui);
+        if (!isRecepcionadoUi) {
+          // Decanato emitió RD y la deriva a Unidad de Investigación (sigue en Etapa 1 hasta que UI notifique)
+          await client.query(
+            `UPDATE expedientes_titulacion
+             SET resolucion_asesor_nro = COALESCE(NULLIF(resolucion_asesor_nro, ''), $2),
+                 turno_rol = CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Unidad de Investigación' ELSE turno_rol END,
+                 turno_descripcion = CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Recibir Resolución Decanal de Asesor y notificar al asesor y al tesista.' ELSE turno_descripcion END,
+                 datos_adicionales = datos_adicionales || jsonb_build_object(
+                   'resolucion_asesor_nro', $2::text,
+                   'subactividad_etapa1', 'RD_ASESOR_DERIVADA_UI',
+                   'turno_rol', CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Unidad de Investigación' ELSE COALESCE(turno_rol, 'Tesista') END,
+                   'turno_descripcion', CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Recibir Resolución Decanal de Asesor y notificar al asesor y al tesista.' ELSE COALESCE(turno_descripcion, '') END
+                 ),
+                 updated_at = NOW()
+             WHERE id = $1`,
+            [expId, rdNro]
+          );
+        } else {
+          // UI recepcionó y notificó RD -> ahora sí habilita Etapa 2 (Presentación de Anteproyecto) para Tesista
+          await client.query(
+            `UPDATE expedientes_titulacion
+             SET etapa_actual = GREATEST(COALESCE(etapa_actual, 1), 2),
+                 estado_std_etapa1 = 'VERIFICADO_UI',
+                 resolucion_asesor_nro = COALESCE(NULLIF(resolucion_asesor_nro, ''), $2),
+                 turno_rol = CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Tesista' ELSE turno_rol END,
+                 turno_descripcion = CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Subir y enviar oficialmente el Anteproyecto de Tesis en PDF.' ELSE turno_descripcion END,
+                 datos_adicionales = datos_adicionales || jsonb_build_object(
+                   'etapa_actual', GREATEST(COALESCE(etapa_actual, 1), 2),
+                   'estado_std_etapa1', 'VERIFICADO_UI',
+                   'subactividad_etapa1', 'RD_ASESOR_RECEPCIONADA_UI',
+                   'resolucion_asesor_nro', $2::text,
+                   'turno_rol', CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Tesista' ELSE COALESCE(turno_rol, 'Tesista') END,
+                   'turno_descripcion', CASE WHEN COALESCE(etapa_actual, 1) <= 1 THEN 'Subir y enviar oficialmente el Anteproyecto de Tesis en PDF.' ELSE COALESCE(turno_descripcion, '') END
+                 ),
+                 updated_at = NOW()
+             WHERE id = $1`,
+            [expId, rdNro]
+          );
+          await client.query(
+            `UPDATE historial_fases_expediente
+             SET estado_fase = 'APROBADO', fecha_cierre = COALESCE(fecha_cierre, NOW()), archivo_bloqueado = TRUE
+             WHERE expediente_id = $1 AND codigo_fase = 'VERIFICAR_REQUISITOS' AND estado_fase <> 'APROBADO'`,
+            [expId]
+          );
+          await client.query(
+            `UPDATE historial_fases_expediente
+             SET estado_fase = 'EN_PROCESO', fecha_inicio = COALESCE(fecha_inicio, NOW())
+             WHERE expediente_id = $1 AND codigo_fase = 'PRESENTACION_ANTEPROYECTO' AND estado_fase = 'PENDIENTE'`,
+            [expId]
+          );
+          await client.query(
+            `UPDATE proyecto_fases
+             SET estado_fase = 'APROBADO', fecha_cierre = COALESCE(fecha_cierre, NOW())
+             WHERE proyecto_id = $1 AND codigo_fase = 'VERIFICAR_REQUISITOS' AND estado_fase <> 'APROBADO'`,
+            [expId]
+          ).catch(() => {});
+          await client.query(
+            `UPDATE proyecto_fases
+             SET estado_fase = 'EN_PROCESO', fecha_registro = COALESCE(fecha_registro, NOW())
+             WHERE proyecto_id = $1 AND codigo_fase = 'PRESENTACION_ANTEPROYECTO' AND estado_fase = 'PENDIENTE'`,
+            [expId]
+          ).catch(() => {});
+        }
       }
       return true;
     }
@@ -2212,6 +2239,12 @@ async function actorMatchesAssignedJuradoSlot(
 ): Promise<boolean> {
   if (!actorUserId) return false;
   if (slotId && slotId === actorUserId) return true;
+  const jurCountRes = await client.query(
+    `SELECT COUNT(*)::int AS total FROM usuarios WHERE rol = 'Jurado Evaluador'`
+  );
+  if ((jurCountRes.rows[0]?.total ?? 0) <= 1) {
+    return true;
+  }
   const [userRes, docRes] = await Promise.all([
     client.query('SELECT id, nombres_apellidos, codigo_dni, email FROM usuarios WHERE id = $1 LIMIT 1', [actorUserId]),
     client.query('SELECT id, usuario_id, nombre, dni, email FROM catalogo_docentes_undc WHERE usuario_id = $1 OR id = $1 LIMIT 1', [actorUserId])
@@ -2656,49 +2689,61 @@ app.patch('/api/sync/:collection/:id', verifyMutationAuthMiddleware, async (req:
     return res.status(400).json({ ok: false, error: 'Registro individual requerido para sincronización delta O(1).' });
   }
 
+  const MAX_DEADLOCK_RETRIES = 3;
   const client = await pool.connect();
   try {
-    await client.query('BEGIN');
-    const permCheck = await validarTransicionEnPostgres(client, collection, record, actor.rol, actor.usuarioId);
-    if (!permCheck.ok) {
-      await client.query('ROLLBACK');
-      return res.status(403).json({
-        ok: false,
-        error: permCheck.error || 'Operación denegada por control de rol y flujo UNDC.',
-        rolEsperado: permCheck.rolEsperado
-      });
+    for (let attempt = 1; attempt <= MAX_DEADLOCK_RETRIES; attempt++) {
+      try {
+        await client.query('BEGIN');
+        // Serializar sincronizaciones concurrentes sobre el mismo registro para evitar deadlocks (40P01)
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`sync:${collection}:${id}`]);
+
+        const permCheck = await validarTransicionEnPostgres(client, collection, record, actor.rol, actor.usuarioId);
+        if (!permCheck.ok) {
+          await client.query('ROLLBACK');
+          return res.status(403).json({
+            ok: false,
+            error: permCheck.error || 'Operación denegada por control de rol y flujo UNDC.',
+            rolEsperado: permCheck.rolEsperado
+          });
+        }
+        const upserted = await upsertSingleCollectionItem(client, collection, record);
+
+        const hash = calcularHashIntegridad({ mode: 'DELTA_O1', collection, id, timestamp: Date.now() });
+        await client.query(
+          `INSERT INTO bitacora_auditoria_oti (usuario_id, rol_activo, accion, entidad_afectada, registro_id, hash_integridad, detalles)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            actor.usuarioId,
+            actor.rol,
+            `SINCRONIZAR_DELTA_${collection.toUpperCase()}`,
+            collection,
+            id,
+            hash,
+            JSON.stringify({ mode: 'DELTA_O1', syncedItems: upserted ? 1 : 0, tokenVerified: actor.tokenVerified, timestamp: new Date().toISOString() })
+          ]
+        );
+
+        await client.query('COMMIT');
+        return res.json({
+          ok: true,
+          mode: 'DELTA_O1',
+          database: TARGET_DB_NAME,
+          collection,
+          id,
+          syncedItems: upserted ? 1 : 0,
+          hash
+        });
+      } catch (err: any) {
+        await client.query('ROLLBACK').catch(() => {});
+        if (err?.code === '40P01' && attempt < MAX_DEADLOCK_RETRIES) {
+          await new Promise(resolve => setTimeout(resolve, 60 * attempt));
+          continue;
+        }
+        console.error(`[PATCH /api/sync/${collection}/${id}] Error en transacción delta:`, err);
+        return res.status(500).json({ ok: false, error: err.message });
+      }
     }
-    const upserted = await upsertSingleCollectionItem(client, collection, record);
-
-    const hash = calcularHashIntegridad({ mode: 'DELTA_O1', collection, id, timestamp: Date.now() });
-    await client.query(
-      `INSERT INTO bitacora_auditoria_oti (usuario_id, rol_activo, accion, entidad_afectada, registro_id, hash_integridad, detalles)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [
-        actor.usuarioId,
-        actor.rol,
-        `SINCRONIZAR_DELTA_${collection.toUpperCase()}`,
-        collection,
-        id,
-        hash,
-        JSON.stringify({ mode: 'DELTA_O1', syncedItems: upserted ? 1 : 0, tokenVerified: actor.tokenVerified, timestamp: new Date().toISOString() })
-      ]
-    );
-
-    await client.query('COMMIT');
-    return res.json({
-      ok: true,
-      mode: 'DELTA_O1',
-      database: TARGET_DB_NAME,
-      collection,
-      id,
-      syncedItems: upserted ? 1 : 0,
-      hash
-    });
-  } catch (err: any) {
-    await client.query('ROLLBACK');
-    console.error(`[PATCH /api/sync/${collection}/${id}] Error en transacción delta:`, err);
-    return res.status(500).json({ ok: false, error: err.message });
   } finally {
     client.release();
   }
@@ -3090,6 +3135,171 @@ async function canActorAccessStoredFile(safeName: string, actor: SignedTokenPayl
 }
 
 // 4.C Generación de PDF binario real para Resolución Decanal (A3: soporte cuando no se sube PDF externo)
+async function buildOfficialRdBufferFromDb(params: {
+  expedienteId?: string;
+  codigoStd?: string;
+  stepId: string;
+  numeroResolucion: string;
+  fallbackTesista?: string;
+  fallbackAsesor?: string;
+  fallbackTitulo?: string;
+}): Promise<Buffer | null> {
+  const isAsesor = params.stepId === 'paso-d1';
+  const isJurado = params.stepId === 'paso-d2';
+  const isAprobacionProyecto = params.stepId === 'paso-d3';
+  const isSustentacion = params.stepId === 'paso-d4';
+  if (!isAsesor && !isJurado && !isAprobacionProyecto && !isSustentacion) return null;
+
+  const ahora = new Date();
+  const mesesEs = [
+    'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+  ];
+  const fechaLarga = `${String(ahora.getDate()).padStart(2, '0')} de ${mesesEs[ahora.getMonth()]} de ${ahora.getFullYear()}`;
+
+  const rolesQ = await pool.query(
+    `SELECT rol, nombres_apellidos FROM usuarios WHERE rol IN ('Decanato', 'Unidad de Investigación')`
+  );
+  const decanoNombre =
+    rolesQ.rows.find((u: any) => u.rol === 'Decanato')?.nombres_apellidos || 'Dr. Fernando Morales Bustamante';
+  const directorUiNombre =
+    rolesQ.rows.find((u: any) => u.rol === 'Unidad de Investigación')?.nombres_apellidos || 'Dra. Elizabeth Ramos Huamán';
+
+  let expRow: any = null;
+  if (params.expedienteId || params.codigoStd) {
+    const q = await pool.query(
+      `SELECT e.id, e.codigo_expediente, e.codigo_proyecto_institucional, e.titulo_tesis,
+              e.escuela_profesional, e.resolucion_asesor_nro, e.datos_adicionales,
+              u.nombres_apellidos AS tesista_nombre
+       FROM expedientes_titulacion e
+       LEFT JOIN usuarios u ON u.id = e.tesista_id
+       WHERE e.id = $1 OR e.codigo_proyecto_institucional = $2 OR e.codigo_expediente = $2
+       LIMIT 1`,
+      [params.expedienteId || '', params.codigoStd || params.expedienteId || '']
+    );
+    expRow = q.rows[0] || null;
+  }
+
+  const d = expRow?.datos_adicionales || {};
+  const tesistaNombre = expRow?.tesista_nombre || d.tesista_nombre || params.fallbackTesista || 'Bachiller UNDC';
+  const asesorNombre = d.asesor_nombre || params.fallbackAsesor || 'Docente Asesor UNDC';
+  const coasesorNombre = String(d.coasesor_nombre || '').trim() || undefined;
+  const tituloProyecto = expRow?.titulo_tesis || d.titulo || params.fallbackTitulo || 'Proyecto de Investigación UNDC';
+  const escuelaProfesional = expRow?.escuela_profesional || d.escuela_profesional || 'Ingeniería de Sistemas';
+  const informeTecnicoNro =
+    d.informe_tecnico_data?.numero_informe || `INFORME TÉCNICO N° 051-${ahora.getFullYear()}-UNDC/VRA/DFI/UIFI`;
+
+  if (isSustentacion) {
+    let juradosTexto = 'Presidente, Secretario y Vocal del Jurado Evaluador';
+    let sustExtra: any = {};
+    if (expRow?.id) {
+      const [jurQ, sustQ] = await Promise.all([
+        pool.query('SELECT datos_adicionales FROM jurados_asignados WHERE expediente_id = $1 LIMIT 1', [expRow.id]),
+        pool.query('SELECT datos_adicionales FROM sustentaciones_y_cierre WHERE expediente_id = $1 LIMIT 1', [expRow.id])
+      ]);
+      const jd = jurQ.rows[0]?.datos_adicionales || {};
+      if (jd.presidente_nombre || jd.secretario_nombre || jd.vocal_nombre) {
+        juradosTexto = `${jd.presidente_nombre || 'Presidente'} (Presidente), ${jd.secretario_nombre || 'Secretario'} (Secretario) y ${jd.vocal_nombre || 'Vocal'} (Vocal)`;
+      }
+      sustExtra = sustQ.rows[0]?.datos_adicionales || {};
+    }
+    return generarPdfResolucionSustentacionOficialBuffer({
+      numeroResolucion: params.numeroResolucion,
+      fechaStr: fechaLarga,
+      decanoNombre,
+      tituloProyecto,
+      tesistaNombre,
+      asesorNombre,
+      escuelaProfesional,
+      juradosTexto,
+      fechaDefensa: sustExtra.fecha_defensa || undefined,
+      horaDefensa: sustExtra.hora_defensa || undefined,
+      lugarDefensa: sustExtra.lugar_defensa || undefined,
+      modalidadDefensa: sustExtra.modalidad_defensa || undefined,
+      voucherNumero: sustExtra.comprobante_pago?.numero_operacion
+        ? `Op. N° ${sustExtra.comprobante_pago.numero_operacion} — TUPA N° 401`
+        : undefined
+    });
+  }
+
+  if (isAprobacionProyecto) {
+    let juradosTexto = 'Presidente, Secretario y Vocal del Jurado Evaluador';
+    if (expRow?.id) {
+      const jurQ = await pool.query(
+        'SELECT datos_adicionales FROM jurados_asignados WHERE expediente_id = $1 LIMIT 1',
+        [expRow.id]
+      );
+      const jd = jurQ.rows[0]?.datos_adicionales || {};
+      if (jd.presidente_nombre || jd.secretario_nombre || jd.vocal_nombre) {
+        juradosTexto = `${jd.presidente_nombre || 'Presidente'} (Presidente), ${jd.secretario_nombre || 'Secretario'} (Secretario) y ${jd.vocal_nombre || 'Vocal'} (Vocal)`;
+      }
+    }
+    return generarPdfResolucionAprobacionProyectoOficialBuffer({
+      numeroResolucion: params.numeroResolucion,
+      fechaStr: fechaLarga,
+      decanoNombre,
+      rdAsesorNro: expRow?.resolucion_asesor_nro || d.resolucion_asesor_nro,
+      rdJuradoNro: d.resolucion_jurado_nro,
+      tituloProyecto,
+      tesistaNombre,
+      asesorNombre,
+      escuelaProfesional,
+      juradosTexto
+    });
+  }
+
+  if (isAsesor) {
+    return generarPdfResolucionAsesorOficialBuffer({
+      numeroResolucion: params.numeroResolucion,
+      fechaStr: fechaLarga,
+      decanoNombre,
+      directorUiNombre,
+      informeTecnicoNro,
+      fechaInformeStr: fechaLarga,
+      fechaFutStr: fechaLarga,
+      tesistaNombre,
+      asesorNombre,
+      coasesorNombre,
+      tituloProyecto,
+      escuelaProfesional
+    });
+  }
+
+  // RD de Jurado (4 páginas — RESOLUCION.pdf)
+  let jurData: any = {};
+  if (expRow?.id) {
+    const jq = await pool.query(
+      `SELECT presidente_id, secretario_id, vocal_id, accesitario_1_id, accesitario_2_id, datos_adicionales
+       FROM jurados_asignados
+       WHERE expediente_id = $1
+       LIMIT 1`,
+      [expRow.id]
+    );
+    jurData = jq.rows[0]?.datos_adicionales || {};
+  }
+
+  return generarPdfResolucionJuradoOficialBuffer({
+    numeroResolucion: params.numeroResolucion,
+    fechaStr: fechaLarga,
+    decanoNombre,
+    directorUiNombre,
+    informeTecnicoNro,
+    informeComiteNro: `INFORME N° 028-${ahora.getFullYear()}-UNDC/VRA/DFI/UIFI-CI`,
+    rdAsesorNro: expRow?.resolucion_asesor_nro || d.resolucion_asesor_nro || 'N° 007-2026-UNDC/VRA/DFI',
+    fechaRdAsesorStr: fechaLarga,
+    tesistaNombre,
+    asesorNombre,
+    coasesorNombre,
+    tituloProyecto,
+    escuelaProfesional,
+    presidenteNombre: jurData.presidente_nombre || 'Docente Presidente UNDC',
+    secretarioNombre: jurData.secretario_nombre || 'Docente Secretario UNDC',
+    vocalNombre: jurData.vocal_nombre || 'Docente Vocal UNDC',
+    accesitario1Nombre: jurData.accesitario_nombre || jurData.accesitario_1_nombre || 'Docente Accesitario 1 UNDC',
+    accesitario2Nombre: jurData.accesitario_2_nombre || undefined
+  });
+}
+
 app.post('/api/resoluciones/generar-pdf', verifyMutationAuthMiddleware, async (req: Request, res: Response) => {
   const actor = (req as any).auditActor;
   if (!backendMatchesRol('Decanato', actor.rol) && actor.rol !== 'SISTEMA') {
@@ -3178,7 +3388,28 @@ app.post('/api/resoluciones/generar-pdf', verifyMutationAuthMiddleware, async (r
     };
 
     const safeBase = `RD_${numeroResolucion.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-    const saved = saveGeneratedPdfToUploads(UPLOADS_DIR, safeBase, spec);
+    const officialBuf = await buildOfficialRdBufferFromDb({
+      expedienteId,
+      codigoStd,
+      stepId: isJuradoRd ? 'paso-d2' : pasoId,
+      numeroResolucion,
+      fallbackTesista: tesistaNombre,
+      fallbackAsesor: docentesAsignados,
+      fallbackTitulo: tituloTesis
+    });
+
+    let saved: { filename: string; sha256: string; sizeBytes: number };
+    if (officialBuf) {
+      if (!fs.existsSync(UPLOADS_DIR)) {
+        fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+      }
+      const filename = `${Date.now()}_${safeBase}.pdf`;
+      fs.writeFileSync(path.join(UPLOADS_DIR, filename), officialBuf);
+      const sha256 = crypto.createHash('sha256').update(officialBuf).digest('hex');
+      saved = { filename, sha256, sizeBytes: officialBuf.length };
+    } else {
+      saved = saveGeneratedPdfToUploads(UPLOADS_DIR, safeBase, spec);
+    }
     const hostHeader = req.get('host') || `localhost:${PORT}`;
     const protocol = req.protocol || 'http';
     const relativePath = `/api/files/${encodeURIComponent(saved.filename)}`;
@@ -3961,6 +4192,59 @@ app.get('/api/plantillas/fut-designacion-asesor-blanco', async (req: Request, re
   }
 });
 
+app.get('/api/plantillas/fut-designacion-jurado-blanco', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    let futData: FutOficialUndcData = { tipoFut: 'JURADO' };
+    let codigoProy = '';
+
+    if (expId) {
+      const expQ = await pool.query(
+        `SELECT e.id, e.codigo_expediente, e.codigo_proyecto_institucional, e.titulo_tesis,
+                e.datos_adicionales, u.nombres_apellidos AS tesista_nombre, u.email AS tesista_email,
+                u.codigo_dni AS tesista_dni, u.datos_adicionales AS user_extra
+         FROM expedientes_titulacion e
+         LEFT JOIN usuarios u ON u.id = e.tesista_id
+         WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
+         LIMIT 1`,
+        [expId]
+      );
+      if (expQ.rows[0]) {
+        const r = expQ.rows[0];
+        const d = r.datos_adicionales || {};
+        const uExtra = r.user_extra || {};
+        codigoProy = String(r.codigo_proyecto_institucional || r.codigo_expediente || '').replace(/[^a-zA-Z0-9_-]/g, '');
+        futData = {
+          tipoFut: 'JURADO',
+          nombreCompleto: r.tesista_nombre || d.tesista_nombre || '',
+          dni: uExtra.dni || r.tesista_dni || '',
+          domicilio: uExtra.domicilio || uExtra.direccion || '',
+          distrito: uExtra.distrito || 'San Vicente',
+          provincia: uExtra.provincia || 'Cañete',
+          departamento: uExtra.departamento || 'Lima',
+          email: r.tesista_email || uExtra.email || '',
+          telefono: uExtra.telefono || '',
+          celular: uExtra.celular || '',
+          asesorNombre: d.asesor_nombre || '',
+          tituloProyecto: r.titulo_tesis || d.titulo || '',
+          facultad: d.facultad || 'FACULTAD DE INGENIERÍA'
+        };
+      }
+    }
+
+    const pdfBuffer = generarPdfFutAsesorEnBlancoBuffer(futData);
+    const filename = codigoProy
+      ? `FUT_Designacion_Jurado_${codigoProy}.pdf`
+      : 'FUT_Solicitud_Designacion_Jurado_En_Blanco.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.get('/api/plantillas/informe-tecnico-asesor', async (req: Request, res: Response) => {
   try {
     const expId = String(req.query.expedienteId || '').trim();
@@ -4049,6 +4333,80 @@ app.get('/api/plantillas/informe-tecnico-asesor', async (req: Request, res: Resp
     return res.send(pdfBuffer);
   } catch (err: any) {
     return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/plantillas/resolucion-decanato-preview', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    const stepId = String(req.query.stepId || 'paso-d1').trim();
+    const numero = String(req.query.numero || '007-2026-UNDC/VRA/DFI').trim();
+    const pdfBuffer = await buildOfficialRdBufferFromDb({
+      expedienteId: expId,
+      codigoStd: expId,
+      stepId,
+      numeroResolucion: numero
+    });
+    if (!pdfBuffer) {
+      return res.status(400).json({ ok: false, error: 'stepId no soportado para vista previa oficial.' });
+    }
+    const safeName = `RD_${numero.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Endpoint de pruebas/desarrollo: limpia todos los procesos y expedientes manteniendo usuarios y catálogos
+app.post('/api/dev/limpiar-procesos', async (_req: Request, res: Response) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(403).json({ ok: false, error: 'Operación deshabilitada en entorno de producción.' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`
+      TRUNCATE TABLE
+        fase_documentos,
+        proyecto_fases,
+        proyecto_asesores,
+        proyecto_autores,
+        proyectos,
+        proyecto_correlativos,
+        historial_fases_expediente,
+        documentos_expediente,
+        tramites_mesa_partes,
+        jurados_asignados,
+        informes_parciales,
+        sustentaciones_y_cierre,
+        tramites_std_notificaciones,
+        resoluciones_firmadas_decanato,
+        ferias_finfo_logistica,
+        solicitudes_usuario_gedipi,
+        proyectos_investigacion_docente,
+        tramites_especiales_undc,
+        excedencias_similitud_anexo1,
+        bitacora_auditoria_oti,
+        expedientes_titulacion,
+        secuencias_codigo_expediente,
+        secuencias_std_interno
+      CASCADE
+    `);
+    await client.query('UPDATE catalogo_docentes_undc SET carga_asesorias = 0');
+    await client.query('COMMIT');
+    return res.json({
+      ok: true,
+      message: 'Todos los procesos y expedientes fueron eliminados. Usuarios y catálogos preservados.'
+    });
+  } catch (err: any) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('[POST /api/dev/limpiar-procesos] Error:', err);
+    return res.status(500).json({ ok: false, error: err.message || 'No se pudieron limpiar los procesos.' });
+  } finally {
+    client.release();
   }
 });
 

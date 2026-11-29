@@ -40,13 +40,14 @@ type DecanatoSection = 'dec-por-firmar' | 'dec-emitidas';
 
 interface SolicitudFirmaItem {
   key: string;
-  stepId: 'paso-d1' | 'paso-d2' | 'paso-d3' | 'paso-d4';
-  tipoCorto: 'RD de Asesor' | 'RD de Jurado' | 'RD de Proyecto' | 'RD de Sustentación';
+  stepId: 'paso-d1' | 'paso-d2' | 'paso-d3' | 'paso-d4' | 'paso-d5';
+  tipoCorto: 'RD de Asesor' | 'RD de Jurado' | 'RD de Proyecto' | 'RD de Sustentación' | 'RD de Feria FINFO';
   tipoResolucion: ResolucionDecanalData['tipo'];
   tipoDocOficial: TipoDocumentoOficial;
   tituloResolucion: string;
   codigoSugerido: string;
   expediente: ExpedienteTitulacion;
+  feriaId?: string;
   codigoProyecto: string;
   validadoPorTexto: string;
   asignacionLabel: string;
@@ -183,9 +184,13 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
         });
       }
 
-      // 4. RD de Sustentación
+      // 4. RD de Sustentación (solo cuando el pago TUPA fue aprobado por Tesorería y el tesista envió la solicitud)
+      const solicitudSustEnviada =
+        Boolean((sust as any)?.solicitud_sustentacion_enviada) ||
+        exp.subactividad_etapa5 === 'RESOLUCION_PROGRAMACION_SUSTENTACION';
       if (
         !sust?.resolucion_sustentacion &&
+        solicitudSustEnviada &&
         validarPermisoYPrecondicion('E5_EMITIR_RD_SUSTENTACION', 'Decanato', exp, { sust }).permitido
       ) {
         out.push({
@@ -203,6 +208,49 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
           asignacionDetalle: `${sust?.fecha_defensa || 'Próxima fecha hábil'} • ${sust?.lugar_defensa || 'Auditorio Central UNDC'}`,
           fundamentoTecnico:
             'Que, habiéndose declarado la aptitud del informe final y verificado los requisitos administrativos, corresponde fijar fecha y hora para el acto público de sustentación.'
+        });
+      }
+    }
+
+    // 5. RD de Feria de Investigación FINFO (Proceso 2.1 — tras aprobación presupuestal OPP/CEPLAN)
+    const ferias = dbService.getFeriasFinfo();
+    for (const f of ferias) {
+      const fAny = f as any;
+      const oppAprobado =
+        Boolean(fAny.certificacion_presupuestal_opp) ||
+        fAny.ceplan_data?.estado_evaluacion === 'APROBADO' ||
+        fAny.estado_ceplan === 'APROBADO';
+      const yaTieneRd = Boolean(fAny.resolucion_aprobacion_data?.numero_resolucion || fAny.resolucion_decanato_finfo || fAny.resolucion_finfo_data?.numero_resolucion);
+      if (oppAprobado && !yaTieneRd) {
+        const codFeria = String(fAny.codigo_feria || f.id);
+        const nombreEv = String(fAny.nombre_evento || fAny.nombre_feria || 'Feria de Investigación Científica FINFO UNDC');
+        const monto = Number(fAny.presupuesto_estimado || fAny.presupuesto_solicitado || fAny.plan_trabajo_detalle?.presupuesto_estimado || 0);
+        const fakeExp = {
+          id: f.id,
+          codigo_std: codFeria,
+          codigo_proyecto_institucional: codFeria,
+          tesista_nombre: 'Unidad de Investigación — FIA',
+          titulo: nombreEv,
+          escuela_profesional: 'Facultad de Ingeniería',
+          facultad: 'Facultad de Ingeniería',
+          etapa_actual: 1
+        } as ExpedienteTitulacion;
+        out.push({
+          key: `${f.id}::paso-d5`,
+          stepId: 'paso-d5',
+          tipoCorto: 'RD de Feria FINFO',
+          tipoResolucion: 'FINFO',
+          tipoDocOficial: 'RESOLUCION_FINFO',
+          tituloResolucion: 'Aprobar Plan de Trabajo y Presupuesto de Feria de Investigación FINFO',
+          codigoSugerido: `RD-FINFO-${codFeria.replace(/[^0-9]/g, '').slice(-4) || '001'}-2026-UNDC/FIA`,
+          expediente: fakeExp,
+          feriaId: f.id,
+          codigoProyecto: codFeria,
+          validadoPorTexto: 'Presupuesto validado por OPP / CEPLAN',
+          asignacionLabel: 'Evento y presupuesto',
+          asignacionDetalle: `${nombreEv} • S/ ${monto.toLocaleString('es-PE')}`,
+          fundamentoTecnico:
+            'Que, la Oficina de Planeamiento y Presupuesto (OPP) confirmó la disponibilidad presupuestal en CEPLAN/POI para la ejecución del Plan de Trabajo de la Feria FINFO.'
         });
       }
     }
@@ -231,6 +279,14 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
   const draftPdfPreviewUrl = useMemo(() => {
     if (!selectedItem) return null;
     const nro = numeroResolucionInput.trim() || selectedItem.codigoSugerido;
+    if (
+      selectedItem.stepId === 'paso-d1' ||
+      selectedItem.stepId === 'paso-d2' ||
+      selectedItem.stepId === 'paso-d3' ||
+      selectedItem.stepId === 'paso-d4'
+    ) {
+      return `/api/plantillas/resolucion-decanato-preview?expedienteId=${encodeURIComponent(selectedItem.expediente.id)}&stepId=${selectedItem.stepId}&numero=${encodeURIComponent(nro)}`;
+    }
     return buildResolucionDraftPdfDataUrl({
       numeroResolucion: nro,
       titulo: selectedItem.tituloResolucion,
@@ -351,9 +407,6 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
         } catch {
           // continuar
         }
-        await proyectosApi
-          .avanzarFase(targetExp.id, 'RESOLUCION_ASESOR', 'APROBAR', `Emitida ${nroResolucion}`)
-          .catch(() => {});
       } else if (selectedItem.stepId === 'paso-d2') {
         try {
           dbService.emitirResolucionJuradosDecanato(targetExp.id, resData);
@@ -364,6 +417,8 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
         dbService.emitirResolucionAprobacionProyecto(targetExp.id, resData);
       } else if (selectedItem.stepId === 'paso-d4') {
         dbService.emitirResolucionSustentacionDecanato(targetExp.id, resData);
+      } else if (selectedItem.stepId === 'paso-d5' && selectedItem.feriaId) {
+        dbService.emitirResolucionAprobacionFinfo(selectedItem.feriaId, resData);
       }
 
       dbService.guardarResolucionFirmadaDecanato(nuevoRegistro);
@@ -404,7 +459,7 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
       codigo_std: selectedItem.codigoProyecto,
       origen_rol: 'Decanato',
       origen_nombre: currentUser.nombre,
-      destino_rol: selectedItem.stepId === 'paso-d2' ? 'Comité de Investigación' : 'Unidad de Investigación',
+      destino_rol: 'Unidad de Investigación',
       tipo_documento: 'NOTIFICACION',
       canal: 'STD',
       asunto: `Devolución para subsanación — ${selectedItem.codigoProyecto}`,

@@ -1063,6 +1063,7 @@ export interface FutOficialUndcData {
   tituloProyecto?: string;
   facultad?: string;
   fechaStr?: string;
+  tipoFut?: 'ASESOR' | 'JURADO';
 }
 
 function splitNombreCompletoPeru(raw?: string): { paterno: string; materno: string; nombres: string } {
@@ -1178,7 +1179,11 @@ export function generarPdfFutAsesorEnBlancoBuffer(data: FutOficialUndcData = {})
   drawText(L + 5, y - 10, 'I. SOLICITO:', 'F2', 8);
   y -= 13;
   drawBox(L, y - 17, W, 17);
-  drawText(L + 5, y - 12, 'SOLICITO DESIGNACIÓN DE ASESOR DE TESIS PARA OBTENER EL GRADO DE TITULO PROFESIONAL', 'F1', 9);
+  const solicitoTxt =
+    data.tipoFut === 'JURADO'
+      ? 'SOLICITUD DE DESIGNACIÓN DE JURADOS PARA EL PROYECTO DE TESIS'
+      : 'SOLICITO DESIGNACIÓN DE ASESOR DE TESIS PARA OBTENER EL GRADO DE TITULO PROFESIONAL';
+  drawText(L + 5, y - 12, solicitoTxt, 'F1', 9);
   y -= 17;
 
   // II. DEPENDENCIA
@@ -1364,9 +1369,14 @@ export function generarPdfFutAsesorEnBlancoBuffer(data: FutOficialUndcData = {})
   drawBox(L, y - fundH, W, fundH);
   const asesorTxt = asesor || '__________________________________';
   const tituloTxt = titulo ? `"${titulo}"` : '"________________________________________________________________________"';
-  const p1Fund = `Mediante la presente, solicito la designación como asesor al ${asesorTxt} para el proyecto de tesis titulado ${tituloTxt}.`;
+  const p1Fund =
+    data.tipoFut === 'JURADO'
+      ? `- Solicitud para la Designación de Jurado Evaluador para continuar con el proceso de mi tesis titulada ${tituloTxt}.`
+      : `Mediante la presente, solicito la designación como asesor al ${asesorTxt} para el proyecto de tesis titulado ${tituloTxt}.`;
   const p2Fund =
-    'La presente solicitud tiene como finalidad contar con el asesoramiento académico correspondiente para el desarrollo de nuestro proyecto de tesis, como parte del proceso para la obtención del título profesional.';
+    data.tipoFut === 'JURADO'
+      ? `ASESOR Y/O COASESOR: ${asesorTxt}. El proyecto cuenta con el Visto Bueno (V°B°) y firma del asesor designado.`
+      : 'La presente solicitud tiene como finalidad contar con el asesoramiento académico correspondiente para el desarrollo de nuestro proyecto de tesis, como parte del proceso para la obtención del título profesional.';
 
   let fy = y - 14;
   for (const line of wrapText(p1Fund, 92).slice(0, 4)) {
@@ -1388,8 +1398,14 @@ export function generarPdfFutAsesorEnBlancoBuffer(data: FutOficialUndcData = {})
 
   const anexH = 68;
   drawBox(L, y - anexH, W, anexH);
-  drawText(L + 6, y - 14, '- Formato N°1', 'F1', 9.5);
-  drawText(L + 6, y - 28, '- Diploma de Bachiller', 'F1', 9.5);
+  if (data.tipoFut === 'JURADO') {
+    drawText(L + 6, y - 14, '1.- DNI', 'F1', 9.5);
+    drawText(L + 6, y - 28, '2.- Proyecto de Tesis (Anteproyecto PDF) con Visto Bueno y firma del Asesor', 'F1', 9);
+    drawText(L + 6, y - 42, '3.- Copia de Resolución de Decanato de Designación de Asesor', 'F1', 9);
+  } else {
+    drawText(L + 6, y - 14, '- Formato N°1', 'F1', 9.5);
+    drawText(L + 6, y - 28, '- Diploma de Bachiller', 'F1', 9.5);
+  }
   y -= anexH;
 
   // ==================== FIRMA Y OBSERVACIONES ====================
@@ -1845,4 +1861,866 @@ export function generarPdfInformeTecnicoAsesorBuffer(data: InformeTecnicoAsesorP
   drawCentered(p4, L, R, y4, 'Facultad de Ingeniería - UNDC', 'F1', 9.5);
 
   return assembleMultiPagePdf([p1.join('\n'), p2.join('\n'), p3.join('\n'), p4.join('\n')], false, hasLogo);
+}
+
+export interface ResolucionDecanatoAsesorPdfData {
+  numeroResolucion: string;
+  fechaStr: string;
+  decanoNombre: string;
+  directorUiNombre: string;
+  informeTecnicoNro: string;
+  fechaInformeStr: string;
+  fechaFutStr: string;
+  tesistaNombre: string;
+  asesorNombre: string;
+  coasesorNombre?: string;
+  tituloProyecto: string;
+  escuelaProfesional: string;
+}
+
+export interface ResolucionDecanatoJuradoPdfData {
+  numeroResolucion: string;
+  fechaStr: string;
+  decanoNombre: string;
+  directorUiNombre: string;
+  informeTecnicoNro: string;
+  informeComiteNro: string;
+  rdAsesorNro: string;
+  fechaRdAsesorStr: string;
+  tesistaNombre: string;
+  asesorNombre: string;
+  coasesorNombre?: string;
+  tituloProyecto: string;
+  escuelaProfesional: string;
+  presidenteNombre: string;
+  secretarioNombre: string;
+  vocalNombre: string;
+  accesitario1Nombre?: string;
+  accesitario2Nombre?: string;
+}
+
+function createDecanatoPageHelpers(hasLogo: boolean, numeroResolucion: string, totalPages: number) {
+  const PAGE_W = 595;
+  const L = 54;
+  const R = PAGE_W - 54;
+  const W = R - L; // 487pt
+
+  const drawText = (
+    ops: string[],
+    x: number,
+    y: number,
+    text: string,
+    font: 'F1' | 'F2' | 'F3',
+    size: number,
+    rgb = '0 0 0'
+  ) => {
+    ops.push(`BT /${font} ${size} Tf ${rgb} rg ${x} ${y} Td (${encodePdfText(text)}) Tj ET`);
+  };
+
+  const drawCentered = (
+    ops: string[],
+    x1: number,
+    x2: number,
+    y: number,
+    text: string,
+    font: 'F1' | 'F2' | 'F3',
+    size: number,
+    rgb = '0 0 0'
+  ) => {
+    const approxW = text.length * size * 0.48;
+    const x = Math.max(x1 + 2, Math.round(x1 + (x2 - x1 - approxW) / 2));
+    drawText(ops, x, y, text, font, size, rgb);
+  };
+
+  const drawParagraph = (
+    ops: string[],
+    x: number,
+    startY: number,
+    text: string,
+    maxChars = 88,
+    size = 9.2,
+    leading = 12.8,
+    font: 'F1' | 'F2' = 'F1'
+  ): number => {
+    let y = startY;
+    for (const line of wrapText(text, maxChars)) {
+      drawText(ops, x, y, line, font, size);
+      y -= leading;
+    }
+    return y;
+  };
+
+  // Banner oficial de 3 colores (Azul UNDC / Verde VRA / Rojo Decanato) + pie institucional + Página X de N
+  const drawHeaderAndFooter = (ops: string[], pageNum: number): number => {
+    const topY = 762;
+    const bannerH = 44;
+    if (hasLogo) {
+      ops.push(`q 42 0 0 42 ${L + 10} ${topY + 1} cm /ImLogo Do Q`);
+    }
+    const bx = L + 60;
+    const totalBarW = W - 95;
+    const bw = Math.floor(totalBarW / 3);
+    const bw3 = totalBarW - bw * 2;
+
+    // 1. Azul
+    ops.push(`0.067 0.298 0.580 rg ${bx} ${topY} ${bw} ${bannerH} re f`);
+    drawCentered(ops, bx, bx + bw, topY + 25, 'UNIVERSIDAD', 'F2', 8, '1 1 1');
+    drawCentered(ops, bx, bx + bw, topY + 14, 'NACIONAL DE CAÑETE', 'F2', 7.5, '1 1 1');
+
+    // 2. Verde
+    const bx2 = bx + bw;
+    ops.push(`0.118 0.576 0.259 rg ${bx2} ${topY} ${bw} ${bannerH} re f`);
+    drawCentered(ops, bx2, bx2 + bw, topY + 25, 'VICERRECTORADO', 'F2', 7.5, '1 1 1');
+    drawCentered(ops, bx2, bx2 + bw, topY + 14, 'ACADÉMICO', 'F2', 7.5, '1 1 1');
+
+    // 3. Rojo
+    const bx3 = bx2 + bw;
+    ops.push(`0.745 0.059 0.094 rg ${bx3} ${topY} ${bw3} ${bannerH} re f`);
+    drawCentered(ops, bx3, bx3 + bw3, topY + 19, 'DECANATO', 'F2', 8.5, '1 1 1');
+
+    drawCentered(
+      ops,
+      L,
+      R,
+      topY - 12,
+      '"Año de la Esperanza y el Fortalecimiento de la Democracia"',
+      'F3',
+      8.5,
+      '0.12 0.12 0.12'
+    );
+
+    // Título de Resolución en cada página
+    let y = topY - 34;
+    for (const tLine of wrapText(`RESOLUCIÓN DE DECANATO DE FACULTAD DE INGENIERÍA N° ${numeroResolucion}`, 68)) {
+      drawCentered(ops, L, R, y, tLine, 'F2', 10.5);
+      y -= 13;
+    }
+
+    // Pie de página oficial
+    ops.push(`0.15 0.15 0.15 RG 1.2 w ${L} 56 m ${R} 56 l S`);
+    ops.push(`0.15 0.15 0.15 RG 0.5 w ${L} 53.5 m ${R} 53.5 l S`);
+    drawCentered(ops, L, R, 42, 'Sede Académica: Casa de la Cultura Av. Mariscal Benavides S/N - Carretera a Imperial', 'F1', 8);
+    drawCentered(ops, L, R, 32, 'Distrito de San Vicente - Provincia de Cañete', 'F1', 8);
+    drawText(ops, R - 54, 64, `Página ${pageNum} de ${totalPages}`, 'F2', 8);
+
+    return y - 6;
+  };
+
+  return { PAGE_W, L, R, W, drawText, drawCentered, drawParagraph, drawHeaderAndFooter };
+}
+
+/**
+ * Genera la RESOLUCIÓN DE DECANATO DE DESIGNACIÓN DE ASESOR (3 páginas)
+ * replicando exactamente el modelo oficial RESOLUCION2.pdf.
+ */
+export function generarPdfResolucionAsesorOficialBuffer(data: ResolucionDecanatoAsesorPdfData): Buffer {
+  const hasLogo = Boolean(loadUndcLogoJpeg());
+  const numClean = String(data.numeroResolucion || '007-2026-UNDC/VRA/DFI')
+    .replace(/^RESOLUCIÓN DE DECANATO.*?N[°º]?\s*/i, '')
+    .trim();
+  const h = createDecanatoPageHelpers(hasLogo, numClean, 3);
+  const { L, R, drawText, drawCentered, drawParagraph, drawHeaderAndFooter } = h;
+
+  const decano = data.decanoNombre || 'Dr. Fernando Morales Bustamante';
+  const directorUi = data.directorUiNombre || 'Dra. Elizabeth Ramos Huamán';
+  const tesista = data.tesistaNombre || 'Bachiller UNDC';
+  const asesor = data.asesorNombre || 'Docente Asesor UNDC';
+  const coasesor = (data.coasesorNombre || '').trim();
+  const titulo = data.tituloProyecto || 'Proyecto de Investigación UNDC';
+  const escuela = data.escuelaProfesional || 'Ingeniería de Sistemas';
+  const infNro = data.informeTecnicoNro || 'INFORME TÉCNICO N° 051-2026-UNDC/VRA/DFI/UIFI';
+
+  // ==================== PÁGINA 1 ====================
+  const p1: string[] = [];
+  let y = drawHeaderAndFooter(p1, 1);
+
+  drawText(p1, R - 185, y, `San Vicente de Cañete, ${data.fechaStr}`, 'F1', 9.2);
+  y -= 20;
+  drawText(p1, L + 16, y, 'EL DECANO DE LA FACULTAD DE INGENIERÍA DE LA UNIVERSIDAD NACIONAL DE CAÑETE', 'F2', 9.2);
+  y -= 18;
+
+  drawText(p1, L + 34, y, 'VISTOS:', 'F2', 9.5);
+  y -= 14;
+  y = drawParagraph(
+    p1,
+    L,
+    y,
+    `El ${infNro} de fecha ${data.fechaInformeStr}, emitido por el/la Director(a) de la Unidad de Investigación de la Facultad de Ingeniería, FUT S/N de fecha ${data.fechaFutStr}, Resolución de Consejo Universitario N° 068-2026-CU/UNDC de fecha 14 de agosto de 2026; y,`,
+    88,
+    9.2,
+    12.5
+  );
+
+  y -= 8;
+  drawText(p1, L + 34, y, 'CONSIDERANDO:', 'F2', 9.5);
+  y -= 14;
+
+  const consP1 = [
+    'Que, la Constitución Política del Perú en su artículo 18° prevé que cada Universidad es autónoma en su régimen normativo, de gobierno, académico, administrativo y económico, y el artículo 8° de la Ley N° 30220, Ley Universitaria, establece que la referida autonomía inherente a las Universidades, se ejerce de conformidad con la Constitución y las Leyes de la República e implica las organizaciones de su sistema académico, económico y administrativo, así como la administración de sus bienes y rentas, elaborar su presupuesto y aplicar sus fondos con la responsabilidad que impone la Ley;',
+    'Que, de conformidad con la Ley N° 29488 de fecha 22/12/2009, se creó la Universidad Nacional de Cañete, la misma que fue modificada por la Ley N° 30515, cuyo artículo 1° dispone: "créase la Universidad Nacional de Cañete con domicilio en la provincia de Cañete, Departamento de Lima". Asimismo, a través de la Resolución del Consejo Directivo N° 116-2018-SUNEDU/CD, el Consejo Directivo de la SUNEDU le otorgó la Licencia Institucional a la Universidad Nacional de Cañete;',
+    'Que, la Universidad Nacional de Cañete se rige con la autonomía inherente a las Universidades y se ejerce de conformidad con lo establecido en la Constitución, la Ley y demás normativas aplicables, gozando de una autonomía administrativa que implica la potestad autodeterminativa para establecer principios, técnicas y prácticas de sistema de gestión, tendientes a facilitar la consecución de los fines de la institución universitaria;',
+    'Que, el artículo 41° del Estatuto de esta universidad aprobado con Resolución de Comisión Organizadora N° 143-2022-CO/UNDC señala que el decanato está representado por el Decano, quien es la máxima autoridad de gobierno de la Facultad, representa a la Facultad ante el Consejo Universitario y la Asamblea Universitaria conforme lo dispone la Ley Universitaria vigente (...);',
+    'Que, de acuerdo a la Ley Universitaria N° 30220, en el Artículo 68, el Decano es la máxima autoridad de gobierno de la Facultad, representa a la Facultad ante el Consejo Universitario y la Asamblea Universitaria conforme lo dispone la presente Ley. Es elegido por un periodo de cuatro (4) años y no hay reelección inmediata;',
+    `Que, mediante Resolución Rectoral N° 006-2026-R-UNDC de fecha 26 de junio de 2026, se OFICIALIZA la elección del ${decano} como Decano de la Facultad de Ingeniería de la Universidad Nacional de Cañete, por el periodo de cuatro (4) años.`
+  ];
+
+  for (const c of consP1) {
+    y = drawParagraph(p1, L, y, `     ${c}`, 88, 9, 12.2);
+    y -= 6;
+  }
+
+  // ==================== PÁGINA 2 ====================
+  const p2: string[] = [];
+  let y2 = drawHeaderAndFooter(p2, 2);
+
+  const consP2 = [
+    'Que, de conformidad con la Resolución de Consejo Universitario N° 068-2026-CU/UNDC, de fecha 14 de agosto de 2026, artículo 25 inciso "a": El (o los) interesado(s) presentará a la Facultad correspondiente un documento solicitando la designación del asesor de acuerdo a la propuesta del interesado con el respectivo registro del título de su proyecto de investigación, y es la facultad que deriva dicha solicitud a la unidad de investigación a través del sistema de registro virtual de proyectos de investigación (plataforma web) para verificar si existe duplicidad.',
+    `Que, mediante FUT S/N de fecha ${data.fechaFutStr}; el/la bachiller ${tesista}, solicita a la Unidad de Investigación de la Facultad de Ingeniería la designación de ${coasesor ? 'Asesor y Co-Asesor' : 'Asesor'} para el Proyecto de Investigación titulado: "${titulo}".`,
+    `Que, mediante ${infNro}, de fecha ${data.fechaInformeStr}, ${directorUi}, Director(a) de la Unidad de Investigación de la Facultad de Ingeniería de la Universidad Nacional de Cañete, solicita la emisión resolutiva aprobando la designación de ${asesor}${coasesor ? ` como Asesor y a ${coasesor} como Co-Asesor` : ' como Asesor'} del Proyecto de Investigación denominado: "${titulo}", cuyo autor es el/la bachiller ${tesista}, aspirante al título profesional de ${escuela}.`,
+    'Estando a las consideraciones que anteceden, y de conformidad con el artículo 18° de la Constitución Política del Perú; Ley N° 30220 - Ley Universitaria; Estatuto de la Universidad Nacional de Cañete aprobado mediante Resolución de Comisión Organizadora N° 505-2025-CO/UNDC;'
+  ];
+
+  for (const c of consP2) {
+    y2 = drawParagraph(p2, L, y2, `     ${c}`, 88, 9.2, 12.8);
+    y2 -= 8;
+  }
+
+  y2 -= 8;
+  drawCentered(p2, L, R, y2, 'El Decano de la Facultad de Ingeniería de la Universidad Nacional de Cañete', 'F1', 9.5);
+  y2 -= 18;
+  drawText(p2, L, y2, 'RESUELVE:', 'F2', 9.5);
+  y2 -= 18;
+
+  const artsP2 = [
+    `ARTÍCULO PRIMERO: DESIGNAR a ${asesor}, como Asesor${coasesor ? ` y a ${coasesor} como Co-Asesor` : ''} del Proyecto de Investigación denominado: "${titulo}", cuyo autor es el/la bachiller ${tesista}, aspirante al título profesional de ${escuela}.`,
+    `ARTÍCULO SEGUNDO: NOTIFICAR la presente Resolución al Vicerrectorado Académico, Departamento Académico de ${escuela}, Escuela Profesional de ${escuela}, Unidad de Investigación de la Facultad de Ingeniería y demás dependencias competentes, para conocimiento y fines correspondientes.`,
+    `ARTÍCULO TERCERO: HACER DE CONOCIMIENTO la presente Resolución de Decanatura de Facultad al/a la bachiller ${tesista} y al docente asesor designado, para su conocimiento y demás fines pertinentes.`
+  ];
+
+  for (const a of artsP2) {
+    y2 = drawParagraph(p2, L, y2, a, 88, 9.2, 12.8);
+    y2 -= 10;
+  }
+
+  // ==================== PÁGINA 3 ====================
+  const p3: string[] = [];
+  let y3 = drawHeaderAndFooter(p3, 3);
+
+  y3 = drawParagraph(
+    p3,
+    L,
+    y3,
+    'ARTÍCULO CUARTO: ENCÁRGUESE a la Oficina de Comunicaciones e Imagen Institucional y a la Oficina de Tecnologías de la Información la publicación de la presente resolución en el portal de transparencia de la Universidad Nacional de Cañete para su difusión y en la sección web de la Facultad de Ingeniería.',
+    88,
+    9.2,
+    13
+  );
+
+  y3 -= 28;
+  drawCentered(p3, L, R, y3, 'REGÍSTRESE, COMUNÍQUESE, CÚMPLASE Y ARCHÍVESE.', 'F2', 10);
+
+  y3 -= 82;
+  p3.push(`0.15 0.15 0.15 RG 0.8 w ${L + 135} ${y3} m ${R - 135} ${y3} l S`);
+  y3 -= 15;
+  drawCentered(p3, L, R, y3, decano.toUpperCase(), 'F2', 10);
+  y3 -= 13;
+  drawCentered(p3, L, R, y3, 'Decano de la Facultad de Ingeniería', 'F1', 9.5);
+  y3 -= 12;
+  drawCentered(p3, L, R, y3, 'Universidad Nacional de Cañete', 'F1', 9.5);
+
+  return assembleMultiPagePdf([p1.join('\n'), p2.join('\n'), p3.join('\n')], false, hasLogo);
+}
+
+/**
+ * Genera la RESOLUCIÓN DE DECANATO DE DESIGNACIÓN DE JURADO EVALUADOR (4 páginas)
+ * replicando exactamente el modelo oficial RESOLUCION.pdf (con tabla azul marino de Titulares y Accesitarios).
+ */
+export function generarPdfResolucionJuradoOficialBuffer(data: ResolucionDecanatoJuradoPdfData): Buffer {
+  const hasLogo = Boolean(loadUndcLogoJpeg());
+  const numClean = String(data.numeroResolucion || '112-2026-UNDC/VRA/DFI')
+    .replace(/^RESOLUCIÓN DE DECANATO.*?N[°º]?\s*/i, '')
+    .trim();
+  const h = createDecanatoPageHelpers(hasLogo, numClean, 4);
+  const { L, R, W, drawText, drawCentered, drawParagraph, drawHeaderAndFooter } = h;
+
+  const decano = data.decanoNombre || 'Dr. Fernando Morales Bustamante';
+  const directorUi = data.directorUiNombre || 'Dra. Elizabeth Ramos Huamán';
+  const tesista = data.tesistaNombre || 'Bachiller UNDC';
+  const asesor = data.asesorNombre || 'Docente Asesor UNDC';
+  const coasesor = (data.coasesorNombre || '').trim();
+  const titulo = data.tituloProyecto || 'Proyecto de Investigación UNDC';
+  const escuela = data.escuelaProfesional || 'Ingeniería de Sistemas';
+
+  const drawJuradoTable = (ops: string[], startY: number): number => {
+    let ty = startY;
+    const tc1 = 105;
+    const tc2 = 252;
+    const tc3 = W - tc1 - tc2; // 130pt
+    const tx1 = L;
+    const tx2 = L + tc1;
+    const tx3 = tx2 + tc2;
+
+    // Header azul marino
+    ops.push(`0.067 0.212 0.420 rg ${L} ${ty - 24} ${W} 24 re f`);
+    drawCentered(ops, tx1, tx2, ty - 15, 'MIEMBROS', 'F2', 9, '1 1 1');
+    drawCentered(ops, tx2, tx3, ty - 15, 'DATOS DE DOCENTE', 'F2', 9, '1 1 1');
+    drawCentered(ops, tx3, R, ty - 15, 'CONDICIÓN', 'F2', 9, '1 1 1');
+    ty -= 24;
+
+    const titulares = [
+      { nombre: data.presidenteNombre || 'Docente Presidente UNDC', cond: 'Presidente' },
+      { nombre: data.secretarioNombre || 'Docente Secretario UNDC', cond: 'Secretario' },
+      { nombre: data.vocalNombre || 'Docente Vocal UNDC', cond: 'Vocal' }
+    ];
+    const accesitarios = [
+      { nombre: data.accesitario1Nombre || 'Docente Accesitario 1 UNDC', cond: 'Accesitario 1' },
+      ...(data.accesitario2Nombre ? [{ nombre: data.accesitario2Nombre, cond: 'Accesitario 2' }] : [])
+    ];
+
+    const rowH = 22;
+    const titBlockH = titulares.length * rowH;
+    drawCentered(ops, tx1, tx2, ty - Math.round(titBlockH / 2) - 3, 'Titulares', 'F1', 9.5);
+    titulares.forEach((m, idx) => {
+      const ry = ty - idx * rowH;
+      drawText(ops, tx2 + 8, ry - 15, m.nombre, 'F1', 9.5);
+      drawText(ops, tx3 + 12, ry - 15, m.cond, 'F1', 9.5);
+      if (idx < titulares.length - 1) {
+        ops.push(`0.35 0.35 0.35 RG 0.5 w ${tx2} ${ry - rowH} m ${R} ${ry - rowH} l S`);
+      }
+    });
+    ty -= titBlockH;
+    ops.push(`0.15 0.15 0.15 RG 0.8 w ${L} ${ty} m ${R} ${ty} l S`);
+
+    const accBlockH = accesitarios.length * rowH;
+    drawCentered(ops, tx1, tx2, ty - Math.round(accBlockH / 2) - 3, 'Accesitarios', 'F1', 9.5);
+    accesitarios.forEach((m, idx) => {
+      const ry = ty - idx * rowH;
+      drawText(ops, tx2 + 8, ry - 15, m.nombre, 'F1', 9.5);
+      drawText(ops, tx3 + 12, ry - 15, m.cond, 'F1', 9.5);
+      if (idx < accesitarios.length - 1) {
+        ops.push(`0.35 0.35 0.35 RG 0.5 w ${tx2} ${ry - rowH} m ${R} ${ry - rowH} l S`);
+      }
+    });
+    ty -= accBlockH;
+    ops.push(`0.15 0.15 0.15 RG 0.8 w ${L} ${ty} m ${R} ${ty} l S`);
+    return ty - 14;
+  };
+
+  // ==================== PÁGINA 1 ====================
+  const p1: string[] = [];
+  let y = drawHeaderAndFooter(p1, 1);
+
+  drawText(p1, R - 185, y, `San Vicente de Cañete, ${data.fechaStr}`, 'F1', 9.2);
+  y -= 20;
+  drawText(p1, L + 16, y, 'EL DECANO DE LA FACULTAD DE INGENIERÍA DE LA UNIVERSIDAD NACIONAL DE CAÑETE', 'F2', 9.2);
+  y -= 18;
+
+  drawText(p1, L + 34, y, 'VISTOS:', 'F2', 9.5);
+  y -= 14;
+  y = drawParagraph(
+    p1,
+    L,
+    y,
+    `El ${data.informeTecnicoNro} de fecha ${data.fechaStr}, emitido por el/la Director(a) de la Unidad de Investigación de la Facultad de Ingeniería; ${data.informeComiteNro} emitido por el Comité Científico de la Unidad de Investigación de la Facultad de Ingeniería; RESOLUCIÓN DE DECANATO ${data.rdAsesorNro} de fecha ${data.fechaRdAsesorStr}; Resolución de Consejo Universitario N° 068-2026-CU/UNDC de fecha 14 de agosto de 2026; y,`,
+    88,
+    9.2,
+    12.5
+  );
+
+  y -= 8;
+  drawText(p1, L + 34, y, 'CONSIDERANDO:', 'F2', 9.5);
+  y -= 14;
+
+  const consP1 = [
+    'Que, la Constitución Política del Perú en su artículo 18° prevé que cada Universidad es autónoma en su régimen normativo, de gobierno, académico, administrativo y económico, y el artículo 8° de la Ley N° 30220, Ley Universitaria, establece que la referida autonomía inherente a las Universidades se ejerce de conformidad con la Constitución y las Leyes de la República;',
+    'Que, de conformidad con la Ley N° 29488 de fecha 22/12/2009, se creó la Universidad Nacional de Cañete, modificada por la Ley N° 30515, cuyo artículo 1° dispone: "créase la Universidad Nacional de Cañete con domicilio en la provincia de Cañete, Departamento de Lima". Asimismo, a través de la Resolución del Consejo Directivo N° 116-2018-SUNEDU/CD, la SUNEDU otorgó la Licencia Institucional a la Universidad Nacional de Cañete;',
+    'Que, el artículo 41° del Estatuto de esta universidad aprobado con Resolución de Comisión Organizadora N° 143-2022-CO/UNDC señala que el decanato está representado por el Decano, quien es la máxima autoridad de gobierno de la Facultad;',
+    'Que, de acuerdo a la Ley Universitaria N° 30220, Artículo 68, el Decano es la máxima autoridad de gobierno de la Facultad y representa a la Facultad ante el Consejo Universitario y la Asamblea Universitaria;',
+    `Que, mediante Resolución Rectoral N° 006-2026-R-UNDC de fecha 26 de junio de 2026, se OFICIALIZA la elección del ${decano} como Decano de la Facultad de Ingeniería de la Universidad Nacional de Cañete.`
+  ];
+  for (const c of consP1) {
+    y = drawParagraph(p1, L, y, `     ${c}`, 88, 9, 12.2);
+    y -= 6;
+  }
+
+  // ==================== PÁGINA 2 ====================
+  const p2: string[] = [];
+  let y2 = drawHeaderAndFooter(p2, 2);
+
+  const consP2 = [
+    'Que, mediante RESOLUCIÓN DE CONSEJO UNIVERSITARIO N° 059-2026-CU-UNDC de fecha 10 de agosto de 2026, se autoriza de manera excepcional y transitoria a los Decanos de las Facultades de la Universidad Nacional de Cañete para emitir resoluciones en los asuntos que correspondan al Consejo de Facultad;',
+    `Que, mediante RESOLUCIÓN DE DECANATO DE FACULTAD DE INGENIERÍA ${data.rdAsesorNro} de fecha ${data.fechaRdAsesorStr}, se designa a ${asesor}${coasesor ? ` como Asesor y a ${coasesor} como Co-Asesor` : ' como Asesor'} del Proyecto de Investigación denominado: "${titulo}", cuyo autor es el/la bachiller ${tesista}, aspirante al título profesional de ${escuela};`,
+    'Que, mediante RESOLUCIÓN DE DECANATO DE FACULTAD DE INGENIERÍA N° 016-2026-UNDC/VRA/DFI de fecha 10 de agosto de 2026, se aprobó reconformar el Comité Científico de la Unidad de Investigación de la Facultad de Ingeniería;',
+    `Que, mediante ${data.informeComiteNro} de fecha ${data.fechaStr}, emitido por el Comité Científico de la Unidad de Investigación de la Facultad de Ingeniería, notifica la DESIGNACIÓN DE JURADO EVALUADOR DEL PROYECTO DE INVESTIGACIÓN denominado: "${titulo}", cuyo autor es ${tesista}, de la siguiente manera:`
+  ];
+  for (const c of consP2) {
+    y2 = drawParagraph(p2, L, y2, `     ${c}`, 88, 9, 12.4);
+    y2 -= 7;
+  }
+  y2 -= 6;
+  drawJuradoTable(p2, y2);
+
+  // ==================== PÁGINA 3 ====================
+  const p3: string[] = [];
+  let y3 = drawHeaderAndFooter(p3, 3);
+
+  y3 = drawParagraph(
+    p3,
+    L,
+    y3,
+    `     Que, mediante ${data.informeTecnicoNro} de fecha ${data.fechaStr}, emitido por ${directorUi}, Director(a) de la Unidad de Investigación de la Facultad de Ingeniería, solicita emisión de acto resolutivo designando al jurado evaluador del Proyecto de Investigación denominado: "${titulo}", cuyo autor es ${tesista};`,
+    88,
+    9.2,
+    12.6
+  );
+  y3 -= 7;
+  y3 = drawParagraph(
+    p3,
+    L,
+    y3,
+    '     Que, del análisis de la documentación adjunta al presente expediente, se advierte que se cumple con lo establecido en el artículo 25° del Reglamento para otorgar el Grado Académico de Bachiller y Título Profesional en la Universidad Nacional de Cañete; por lo que corresponde emitir el acto resolutivo correspondiente;',
+    88,
+    9.2,
+    12.6
+  );
+  y3 -= 7;
+  y3 = drawParagraph(
+    p3,
+    L,
+    y3,
+    '     Estando a las consideraciones que anteceden, y de conformidad con el artículo 18° de la Constitución Política del Perú; Ley N° 30220 - Ley Universitaria; Estatuto de la Universidad Nacional de Cañete aprobado mediante Resolución de Comisión Organizadora N° 505-2025-CO/UNDC;',
+    88,
+    9.2,
+    12.6
+  );
+  y3 -= 10;
+  drawCentered(p3, L, R, y3, 'El Decano de la Facultad de Ingeniería de la Universidad Nacional de Cañete', 'F1', 9.5);
+  y3 -= 16;
+  drawText(p3, L, y3, 'RESUELVE:', 'F2', 9.5);
+  y3 -= 16;
+
+  y3 = drawParagraph(
+    p3,
+    L,
+    y3,
+    `ARTÍCULO PRIMERO: APROBAR la designación de Jurado Evaluador del proyecto de investigación denominado: "${titulo}", cuyo autor es ${tesista}, de la siguiente manera:`,
+    88,
+    9.2,
+    12.6
+  );
+  y3 -= 8;
+  y3 = drawJuradoTable(p3, y3);
+  y3 -= 4;
+  drawParagraph(
+    p3,
+    L,
+    y3,
+    `ARTÍCULO SEGUNDO: NOTIFICAR la presente Resolución al Vicerrectorado Académico, Departamento Académico de ${escuela}, Escuela Profesional de ${escuela}, Unidad de Investigación de la Facultad de Ingeniería y demás dependencias competentes, para conocimiento y fines correspondientes.`,
+    88,
+    9.2,
+    12.6
+  );
+
+  // ==================== PÁGINA 4 ====================
+  const p4: string[] = [];
+  let y4 = drawHeaderAndFooter(p4, 4);
+
+  y4 = drawParagraph(
+    p4,
+    L,
+    y4,
+    `ARTÍCULO TERCERO: HACER DE CONOCIMIENTO la presente Resolución de Decanatura de Facultad al/a la Bach. ${tesista} y a los miembros del Jurado Evaluador designados, para su conocimiento y demás fines pertinentes.`,
+    88,
+    9.2,
+    13
+  );
+  y4 -= 10;
+  y4 = drawParagraph(
+    p4,
+    L,
+    y4,
+    'ARTÍCULO CUARTO: ENCÁRGUESE a la Oficina de Tecnologías de la Información la publicación de la presente resolución en el portal de transparencia de la Universidad Nacional de Cañete para su difusión y la publicación de la presente Resolución en la sección web de la Facultad de Ingeniería.',
+    88,
+    9.2,
+    13
+  );
+
+  y4 -= 32;
+  drawCentered(p4, L, R, y4, 'REGÍSTRESE, COMUNÍQUESE, CÚMPLASE Y ARCHÍVESE.', 'F2', 10);
+
+  y4 -= 82;
+  p4.push(`0.15 0.15 0.15 RG 0.8 w ${L + 135} ${y4} m ${R - 135} ${y4} l S`);
+  y4 -= 15;
+  drawCentered(p4, L, R, y4, decano.toUpperCase(), 'F2', 10);
+  y4 -= 13;
+  drawCentered(p4, L, R, y4, 'Decano de la Facultad de Ingeniería', 'F1', 9.5);
+  y4 -= 12;
+  drawCentered(p4, L, R, y4, 'Universidad Nacional de Cañete', 'F1', 9.5);
+
+  return assembleMultiPagePdf([p1.join('\n'), p2.join('\n'), p3.join('\n'), p4.join('\n')], false, hasLogo);
+}
+
+export interface ResolucionAprobacionProyectoOficialData {
+  numeroResolucion?: string;
+  fechaStr?: string;
+  decanoNombre?: string;
+  rdAsesorNro?: string;
+  rdJuradoNro?: string;
+  tituloProyecto?: string;
+  tesistaNombre?: string;
+  asesorNombre?: string;
+  escuelaProfesional?: string;
+  juradosTexto?: string;
+}
+
+/**
+ * Genera una Resolución de Decanato de Aprobación de Proyecto de Tesis (RDFI — Paso D3)
+ * con membrete tricolor oficial UNDC mientras se proporciona la plantilla institucional definitiva.
+ */
+export function generarPdfResolucionAprobacionProyectoOficialBuffer(
+  data: ResolucionAprobacionProyectoOficialData = {}
+): Buffer {
+  const PAGE_W = 595;
+  const L = 58;
+  const R = PAGE_W - 58;
+  const W = R - L;
+  const hasLogo = Boolean(loadUndcLogoJpeg());
+
+  const numRd = String(data.numeroResolucion || '095-2026-UNDC/VRA/DFI').trim();
+  const fechaStr = String(data.fechaStr || '29 de noviembre de 2026').trim();
+  const decano = String(data.decanoNombre || 'Dr. Fernando Morales Bustamante').trim();
+  const rdAsesor = String(data.rdAsesorNro || 'RD de Designación de Asesor vigente').trim();
+  const rdJurado = String(data.rdJuradoNro || 'RD de Designación de Jurado Evaluador vigente').trim();
+  const titulo = String(data.tituloProyecto || 'PROYECTO DE INVESTIGACIÓN UNDC').trim();
+  const tesista = String(data.tesistaNombre || 'Bachiller UNDC').trim();
+  const asesor = String(data.asesorNombre || 'Docente Asesor UNDC').trim();
+  const escuela = String(data.escuelaProfesional || 'Ingeniería de Sistemas').trim();
+  const jurados = String(data.juradosTexto || 'Presidente, Secretario y Vocal del Jurado Evaluador').trim();
+
+  const drawText = (ops: string[], x: number, y: number, txt: string, font: 'F1' | 'F2', size: number, rgb = '0 0 0') => {
+    ops.push(`BT /${font} ${size} Tf ${rgb} rg ${x} ${y} Td (${encodePdfText(txt)}) Tj ET`);
+  };
+  const drawCentered = (ops: string[], x1: number, x2: number, y: number, txt: string, font: 'F1' | 'F2', size: number, rgb = '0 0 0') => {
+    const approxW = txt.length * size * 0.48;
+    const x = Math.max(x1, Math.round(x1 + (x2 - x1 - approxW) / 2));
+    drawText(ops, x, y, txt, font, size, rgb);
+  };
+  const drawPara = (ops: string[], x: number, y: number, txt: string, maxChars = 88, size = 9.5, lh = 13.2): number => {
+    let curY = y;
+    for (const line of wrapText(txt, maxChars)) {
+      drawText(ops, x, curY, line, 'F1', size, '0.1 0.1 0.1');
+      curY -= lh;
+    }
+    return curY;
+  };
+
+  const drawChrome = (ops: string[], pageNum: number): number => {
+    const bTop = 804;
+    const bH = 38;
+    const bx = hasLogo ? L + 44 : L;
+    const bw = R - bx;
+    const s1 = Math.round(bw * 0.36);
+    const s2 = Math.round(bw * 0.32);
+    const s3 = bw - s1 - s2;
+    if (hasLogo) {
+      ops.push(`q 38 0 0 38 ${L} ${bTop - bH} cm /ImLogo Do Q`);
+    }
+    ops.push(`0.06 0.30 0.56 rg ${bx} ${bTop - bH} ${s1} ${bH} re f`);
+    ops.push(`0.14 0.58 0.30 rg ${bx + s1} ${bTop - bH} ${s2} ${bH} re f`);
+    ops.push(`0.75 0.08 0.10 rg ${bx + s1 + s2} ${bTop - bH} ${s3} ${bH} re f`);
+
+    drawCentered(ops, bx, bx + s1, bTop - 16, 'UNIVERSIDAD', 'F2', 8.5, '1 1 1');
+    drawCentered(ops, bx, bx + s1, bTop - 28, 'NACIONAL DE CAÑETE', 'F2', 8.5, '1 1 1');
+    drawCentered(ops, bx + s1, bx + s1 + s2, bTop - 16, 'VICERRECTORADO', 'F2', 8.5, '1 1 1');
+    drawCentered(ops, bx + s1, bx + s1 + s2, bTop - 28, 'ACADÉMICO', 'F2', 8.5, '1 1 1');
+    drawCentered(ops, bx + s1 + s2, R, bTop - 22, 'DECANATO', 'F2', 9, '1 1 1');
+
+    drawCentered(ops, L, R, bTop - bH - 12, '«Año de la Esperanza y el Fortalecimiento de la Democracia»', 'F2', 8.5, '0.15 0.15 0.15');
+    drawCentered(ops, L, R, bTop - bH - 32, `RESOLUCIÓN DE DECANATO DE FACULTAD DE INGENIERÍA N° ${numRd}`, 'F2', 10.5, '0 0 0');
+
+    // Footer
+    ops.push(`0.15 0.15 0.15 RG 1.1 w ${L} 56 m ${R} 56 l S`);
+    drawCentered(ops, L, R, 44, 'Sede Académica: Casa de la Cultura Av. Mariscal Benavides S/N - Carretera a Imperial', 'F1', 7.8, '0.2 0.2 0.2');
+    drawCentered(ops, L, R, 34, `Distrito de San Vicente - Provincia de Cañete  |  Página ${pageNum} de 2`, 'F1', 7.8, '0.2 0.2 0.2');
+    return bTop - bH - 54;
+  };
+
+  // ==================== PÁGINA 1 ====================
+  const p1: string[] = [];
+  let y1 = drawChrome(p1, 1);
+
+  drawText(p1, R - 195, y1, `San Vicente de Cañete, ${fechaStr}`, 'F1', 9.2);
+  y1 -= 20;
+  drawText(p1, L, y1, 'EL DECANO DE LA FACULTAD DE INGENIERÍA DE LA UNIVERSIDAD NACIONAL DE CAÑETE', 'F2', 9.2);
+  y1 -= 20;
+
+  drawText(p1, L, y1, 'VISTOS:', 'F2', 9.5);
+  y1 -= 15;
+  y1 = drawPara(
+    p1,
+    L,
+    y1,
+    `Los dictámenes favorables emitidos por el Jurado Evaluador designado mediante ${rdJurado}, respecto al Proyecto de Tesis denominado "${titulo}", presentado por ${tesista}, asesorado por ${asesor} (designado mediante ${rdAsesor}), aspirante al Título Profesional en la Escuela Profesional de ${escuela}; y,`
+  );
+  y1 -= 10;
+
+  drawText(p1, L, y1, 'CONSIDERANDO:', 'F2', 9.5);
+  y1 -= 15;
+  y1 = drawPara(
+    p1,
+    L,
+    y1,
+    'Que, la Constitución Política del Perú en su artículo 18° y la Ley N° 30220, Ley Universitaria, reconocen la autonomía normativa, de gobierno, académica, administrativa y económica de las universidades públicas;'
+  );
+  y1 -= 8;
+  y1 = drawPara(
+    p1,
+    L,
+    y1,
+    'Que, de conformidad con el Reglamento General de Grados y Títulos de la Universidad Nacional de Cañete (RCU N° 068-2026-CU/UNDC), contando con los dictámenes aprobatorios del Jurado Evaluador designado para el Proyecto de Tesis, corresponde emitir la Resolución Decanal que formaliza su aprobación y autoriza el inicio de la etapa de ejecución e informes parciales;'
+  );
+  y1 -= 8;
+  y1 = drawPara(
+    p1,
+    L,
+    y1,
+    `Que, el Jurado Evaluador conformado por ${jurados}, ha revisado el Proyecto de Tesis "${titulo}" y ha emitido dictamen favorable por unanimidad, declarando conforme la estructura metodológica y científica del proyecto;`
+  );
+  y1 -= 8;
+  y1 = drawPara(
+    p1,
+    L,
+    y1,
+    'Estando a las consideraciones expuestas y en uso de las atribuciones conferidas al Decano de la Facultad de Ingeniería;'
+  );
+  y1 -= 12;
+
+  drawText(p1, L, y1, 'SE RESUELVE:', 'F2', 10);
+  y1 -= 16;
+  y1 = drawPara(
+    p1,
+    L,
+    y1,
+    `ARTÍCULO PRIMERO: APROBAR el Proyecto de Tesis denominado "${titulo}", presentado por el/la Bach. ${tesista}, de la Escuela Profesional de ${escuela}, con asesoría de ${asesor}, conforme a los dictámenes favorables emitidos por el Jurado Evaluador.`
+  );
+  y1 -= 8;
+  drawPara(
+    p1,
+    L,
+    y1,
+    'ARTÍCULO SEGUNDO: AUTORIZAR el inicio de la ejecución del Proyecto de Tesis y la presentación progresiva de los tres (03) Informes Parciales de Avance en la plataforma GEDIPI, estableciendo el plazo reglamentario de dos (02) años calendario para su culminación.'
+  );
+
+  // ==================== PÁGINA 2 ====================
+  const p2: string[] = [];
+  let y2 = drawChrome(p2, 2);
+
+  y2 = drawPara(
+    p2,
+    L,
+    y2,
+    `ARTÍCULO TERCERO: NOTIFICAR la presente Resolución a la Unidad de Investigación de la Facultad de Ingeniería, a la Escuela Profesional de ${escuela}, al Asesor designado (${asesor}), a los miembros del Jurado Evaluador y al/a la Bach. ${tesista}, para conocimiento y fines pertinentes.`
+  );
+  y2 -= 10;
+  y2 = drawPara(
+    p2,
+    L,
+    y2,
+    'ARTÍCULO CUARTO: ENCÁRGUESE a la Oficina de Tecnologías de la Información la publicación de la presente Resolución en el portal institucional de la Universidad Nacional de Cañete.'
+  );
+
+  y2 -= 36;
+  drawCentered(p2, L, R, y2, 'REGÍSTRESE, COMUNÍQUESE, CÚMPLASE Y ARCHÍVESE.', 'F2', 10);
+
+  y2 -= 84;
+  p2.push(`0.15 0.15 0.15 RG 0.8 w ${L + 135} ${y2} m ${R - 135} ${y2} l S`);
+  y2 -= 15;
+  drawCentered(p2, L, R, y2, decano.toUpperCase(), 'F2', 10);
+  y2 -= 13;
+  drawCentered(p2, L, R, y2, 'Decano de la Facultad de Ingeniería', 'F1', 9.5);
+  y2 -= 12;
+  drawCentered(p2, L, R, y2, 'Universidad Nacional de Cañete', 'F1', 9.5);
+
+  return assembleMultiPagePdf([p1.join('\n'), p2.join('\n')], false, hasLogo);
+}
+
+export interface ResolucionSustentacionOficialData {
+  numeroResolucion?: string;
+  fechaStr?: string;
+  decanoNombre?: string;
+  tituloProyecto?: string;
+  tesistaNombre?: string;
+  asesorNombre?: string;
+  escuelaProfesional?: string;
+  juradosTexto?: string;
+  fechaDefensa?: string;
+  horaDefensa?: string;
+  lugarDefensa?: string;
+  modalidadDefensa?: string;
+  voucherNumero?: string;
+}
+
+/**
+ * Genera una Resolución de Decanato de Aprobación de Informe Final y Autorización de Sustentación (RDFI — Paso D4)
+ * con membrete tricolor oficial UNDC mientras se proporciona el formato institucional definitivo.
+ */
+export function generarPdfResolucionSustentacionOficialBuffer(
+  data: ResolucionSustentacionOficialData = {}
+): Buffer {
+  const PAGE_W = 595;
+  const L = 58;
+  const R = PAGE_W - 58;
+  const hasLogo = Boolean(loadUndcLogoJpeg());
+
+  const numRd = String(data.numeroResolucion || '118-2026-UNDC/VRA/DFI').trim();
+  const fechaStr = String(data.fechaStr || '29 de noviembre de 2026').trim();
+  const decano = String(data.decanoNombre || 'Dr. Fernando Morales Bustamante').trim();
+  const titulo = String(data.tituloProyecto || 'INFORME FINAL DE TESIS UNDC').trim();
+  const tesista = String(data.tesistaNombre || 'Bachiller UNDC').trim();
+  const asesor = String(data.asesorNombre || 'Docente Asesor UNDC').trim();
+  const escuela = String(data.escuelaProfesional || 'Ingeniería de Sistemas').trim();
+  const jurados = String(data.juradosTexto || 'Presidente, Secretario y Vocal del Jurado Evaluador').trim();
+  const fechaDef = String(data.fechaDefensa || '05 de diciembre de 2026').trim();
+  const horaDef = String(data.horaDefensa || '10:00 AM').trim();
+  const lugarDef = String(data.lugarDefensa || 'Auditorio Central UNDC — Casa de la Cultura').trim();
+  const modalidadDef = String(data.modalidadDefensa || 'PRESENCIAL').trim();
+  const voucherNro = String(data.voucherNumero || 'TUPA N° 401 validado por Tesorería').trim();
+
+  const drawText = (ops: string[], x: number, y: number, txt: string, font: 'F1' | 'F2', size: number, rgb = '0 0 0') => {
+    ops.push(`BT /${font} ${size} Tf ${rgb} rg ${x} ${y} Td (${encodePdfText(txt)}) Tj ET`);
+  };
+  const drawCentered = (ops: string[], x1: number, x2: number, y: number, txt: string, font: 'F1' | 'F2', size: number, rgb = '0 0 0') => {
+    const approxW = txt.length * size * 0.48;
+    const x = Math.max(x1, Math.round(x1 + (x2 - x1 - approxW) / 2));
+    drawText(ops, x, y, txt, font, size, rgb);
+  };
+  const drawPara = (ops: string[], x: number, y: number, txt: string, maxChars = 88, size = 9.5, lh = 13.2): number => {
+    let curY = y;
+    for (const line of wrapText(txt, maxChars)) {
+      drawText(ops, x, curY, line, 'F1', size, '0.1 0.1 0.1');
+      curY -= lh;
+    }
+    return curY;
+  };
+
+  const drawChrome = (ops: string[], pageNum: number): number => {
+    const bTop = 804;
+    const bH = 38;
+    const bx = hasLogo ? L + 44 : L;
+    const bw = R - bx;
+    const s1 = Math.round(bw * 0.36);
+    const s2 = Math.round(bw * 0.32);
+    const s3 = bw - s1 - s2;
+    if (hasLogo) {
+      ops.push(`q 38 0 0 38 ${L} ${bTop - bH} cm /ImLogo Do Q`);
+    }
+    ops.push(`0.06 0.30 0.56 rg ${bx} ${bTop - bH} ${s1} ${bH} re f`);
+    ops.push(`0.14 0.58 0.30 rg ${bx + s1} ${bTop - bH} ${s2} ${bH} re f`);
+    ops.push(`0.75 0.08 0.10 rg ${bx + s1 + s2} ${bTop - bH} ${s3} ${bH} re f`);
+
+    drawCentered(ops, bx, bx + s1, bTop - 16, 'UNIVERSIDAD', 'F2', 8.5, '1 1 1');
+    drawCentered(ops, bx, bx + s1, bTop - 28, 'NACIONAL DE CAÑETE', 'F2', 8.5, '1 1 1');
+    drawCentered(ops, bx + s1, bx + s1 + s2, bTop - 16, 'VICERRECTORADO', 'F2', 8.5, '1 1 1');
+    drawCentered(ops, bx + s1, bx + s1 + s2, bTop - 28, 'ACADÉMICO', 'F2', 8.5, '1 1 1');
+    drawCentered(ops, bx + s1 + s2, R, bTop - 22, 'DECANATO', 'F2', 9, '1 1 1');
+
+    drawCentered(ops, L, R, bTop - bH - 12, '«Año de la Esperanza y el Fortalecimiento de la Democracia»', 'F2', 8.5, '0.15 0.15 0.15');
+    drawCentered(ops, L, R, bTop - bH - 32, `RESOLUCIÓN DE DECANATO DE FACULTAD DE INGENIERÍA N° ${numRd}`, 'F2', 10.5, '0 0 0');
+
+    ops.push(`0.15 0.15 0.15 RG 1.1 w ${L} 56 m ${R} 56 l S`);
+    drawCentered(ops, L, R, 44, 'Sede Académica: Casa de la Cultura Av. Mariscal Benavides S/N - Carretera a Imperial', 'F1', 7.8, '0.2 0.2 0.2');
+    drawCentered(ops, L, R, 34, `Distrito de San Vicente - Provincia de Cañete  |  Página ${pageNum} de 2`, 'F1', 7.8, '0.2 0.2 0.2');
+    return bTop - bH - 54;
+  };
+
+  // ==================== PÁGINA 1 ====================
+  const p1: string[] = [];
+  let y1 = drawChrome(p1, 1);
+
+  drawText(p1, R - 195, y1, `San Vicente de Cañete, ${fechaStr}`, 'F1', 9.2);
+  y1 -= 20;
+  drawText(p1, L, y1, 'EL DECANO DE LA FACULTAD DE INGENIERÍA DE LA UNIVERSIDAD NACIONAL DE CAÑETE', 'F2', 9.2);
+  y1 -= 20;
+
+  drawText(p1, L, y1, 'VISTOS:', 'F2', 9.5);
+  y1 -= 15;
+  y1 = drawPara(
+    p1,
+    L,
+    y1,
+    `El expediente consolidado por la Unidad de Investigación de la Facultad de Ingeniería, el Dictamen de Aptitud favorable emitido por el Jurado Evaluador, el comprobante de pago de derechos de sustentación (${voucherNro}) validado por Contabilidad y Tesorería, y la solicitud de programación de fecha y hora de sustentación presentada por el/la Bach. ${tesista}, respecto al Informe Final de Tesis denominado "${titulo}"; y,`
+  );
+  y1 -= 10;
+
+  drawText(p1, L, y1, 'CONSIDERANDO:', 'F2', 9.5);
+  y1 -= 15;
+  y1 = drawPara(
+    p1,
+    L,
+    y1,
+    'Que, de conformidad con la Constitución Política del Perú (Art. 18°), la Ley Universitaria N° 30220 y el Reglamento General de Grados y Títulos de la UNDC (RCU N° 068-2026-CU/UNDC), habiendo culminado los tres (03) informes parciales de avance y contando con el Visto Bueno del Asesor y Dictamen de Aptitud del Jurado Evaluador, corresponde autorizar el acto público de sustentación;'
+  );
+  y1 -= 8;
+  y1 = drawPara(
+    p1,
+    L,
+    y1,
+    `Que, el Jurado Evaluador conformado por ${jurados}, ha declarado APTA la tesis titulada "${titulo}", asesorada por ${asesor}, para la obtención del Título Profesional en la Escuela Profesional de ${escuela};`
+  );
+  y1 -= 8;
+  y1 = drawPara(
+    p1,
+    L,
+    y1,
+    'Estando a las consideraciones expuestas y en uso de las atribuciones conferidas al Decano de la Facultad de Ingeniería;'
+  );
+  y1 -= 12;
+
+  drawText(p1, L, y1, 'SE RESUELVE:', 'F2', 10);
+  y1 -= 16;
+  y1 = drawPara(
+    p1,
+    L,
+    y1,
+    `ARTÍCULO PRIMERO: APROBAR el Informe Final de Tesis denominado "${titulo}", presentado por el/la Bach. ${tesista}, de la Escuela Profesional de ${escuela}, y AUTORIZAR la realización del acto público de Sustentación para optar el Título Profesional.`
+  );
+  y1 -= 8;
+  drawPara(
+    p1,
+    L,
+    y1,
+    `ARTÍCULO SEGUNDO: PROGRAMAR el acto público de Sustentación conforme al siguiente detalle: Fecha: ${fechaDef} | Hora: ${horaDef} | Modalidad: ${modalidadDef} | Lugar: ${lugarDef}, ante el Jurado Evaluador conformado por ${jurados}.`
+  );
+
+  // ==================== PÁGINA 2 ====================
+  const p2: string[] = [];
+  let y2 = drawChrome(p2, 2);
+
+  y2 = drawPara(
+    p2,
+    L,
+    y2,
+    `ARTÍCULO TERCERO: NOTIFICAR la presente Resolución a la Unidad de Investigación de la Facultad de Ingeniería, a la Escuela Profesional de ${escuela}, al Asesor (${asesor}), a los miembros del Jurado Evaluador y al/a la Bach. ${tesista}, para su conocimiento y cumplimiento.`
+  );
+  y2 -= 10;
+  y2 = drawPara(
+    p2,
+    L,
+    y2,
+    'ARTÍCULO CUARTO: ENCÁRGUESE a la Oficina de Tecnologías de la Información la publicación de la presente Resolución en el portal institucional de la Universidad Nacional de Cañete.'
+  );
+
+  y2 -= 36;
+  drawCentered(p2, L, R, y2, 'REGÍSTRESE, COMUNÍQUESE, CÚMPLASE Y ARCHÍVESE.', 'F2', 10);
+
+  y2 -= 84;
+  p2.push(`0.15 0.15 0.15 RG 0.8 w ${L + 135} ${y2} m ${R - 135} ${y2} l S`);
+  y2 -= 15;
+  drawCentered(p2, L, R, y2, decano.toUpperCase(), 'F2', 10);
+  y2 -= 13;
+  drawCentered(p2, L, R, y2, 'Decano de la Facultad de Ingeniería', 'F1', 9.5);
+  y2 -= 12;
+  drawCentered(p2, L, R, y2, 'Universidad Nacional de Cañete', 'F1', 9.5);
+
+  return assembleMultiPagePdf([p1.join('\n'), p2.join('\n')], false, hasLogo);
 }

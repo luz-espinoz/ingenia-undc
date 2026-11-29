@@ -53,7 +53,7 @@ interface PrioritarioItem {
   solicitante: string;
   descripcion: string;
   diasRestantes: number;
-  accionLabel: 'Crear cuenta' | 'Revisar expediente' | 'Elevar a Comité' | 'Notificar RD';
+  accionLabel: 'Crear cuenta' | 'Revisar expediente' | 'Elevar a Comité' | 'Notificar RD' | 'Consolidar y Elevar a Decanato' | 'Emitir Constancia Final';
   onAction: () => void;
 }
 
@@ -290,23 +290,131 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
     }
   };
 
+  const marcarResolucionRecepcionadaUi = (expId: string, pasoId: 'paso-d1' | 'paso-d2' | 'paso-d3' | 'paso-d4', nroRes: string) => {
+    const resoluciones = dbService.getResolucionesFirmadasDecanato();
+    const keyExacta = `${expId}__${pasoId}`;
+    const existing = resoluciones[keyExacta] || Object.values(resoluciones).find(
+      r => r.expedienteId === expId && r.stepId === pasoId
+    );
+    if (existing) {
+      dbService.guardarResolucionFirmadaDecanato({
+        ...existing,
+        id: existing.id || keyExacta,
+        stepId: pasoId,
+        expedienteId: expId,
+        recepcionadoUi: true,
+        fechaRecepcionUi: new Date().toISOString(),
+        usuarioReceptorUi: currentUser.nombre
+      });
+    } else {
+      dbService.guardarResolucionFirmadaDecanato({
+        id: keyExacta,
+        stepId: pasoId,
+        expedienteId: expId,
+        codigoResolucion: nroRes,
+        codigoStd: expId,
+        firmadoPor: 'Decanato FIA',
+        fechaFirma: new Date().toISOString(),
+        hashDigital: `UI-REC-${Date.now()}`,
+        recepcionadoUi: true,
+        fechaRecepcionUi: new Date().toISOString(),
+        usuarioReceptorUi: currentUser.nombre
+      } as any);
+    }
+  };
+
+  const notificarAsesorYTesista = (exp: ExpedienteTitulacion, asunto: string, mensaje: string) => {
+    const cod = exp.codigo_proyecto_institucional || exp.codigo_std || exp.id;
+    dbService.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: cod,
+      origen_rol: 'Unidad de Investigación',
+      origen_nombre: currentUser.nombre,
+      destino_rol: 'Tesista',
+      tipo_documento: 'NOTIFICACION',
+      canal: 'Correo Electrónico',
+      asunto,
+      mensaje,
+      leido: false,
+      prioridad: 'ALTA'
+    });
+    dbService.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: cod,
+      origen_rol: 'Unidad de Investigación',
+      origen_nombre: currentUser.nombre,
+      destino_rol: 'Asesor / Coasesor',
+      tipo_documento: 'NOTIFICACION',
+      canal: 'Correo Electrónico',
+      asunto,
+      mensaje,
+      leido: false,
+      prioridad: 'ALTA'
+    });
+  };
+
   const handleNotificarRdPendiente = (exp: ExpedienteTitulacion) => {
     try {
+      const sust = dbService.getSustentacionByExpediente(exp.id);
       if (exp.etapa_actual === 1 && exp.resolucion_asesor_nro) {
         if (!exp.resolucion_asesor_data?.recepcionada_ui && exp.subactividad_etapa1 !== 'RD_ASESOR_RECEPCIONADA_UI') {
           dbService.recepcionarResolucionAsesorUnidad(exp.id);
         }
         dbService.notificarResolucionYPasarEtapa2(exp.id);
+        marcarResolucionRecepcionadaUi(exp.id, 'paso-d1', exp.resolucion_asesor_nro);
+        notificarAsesorYTesista(
+          exp,
+          `Notificación de Resolución de Designación de Asesor (${exp.resolucion_asesor_nro})`,
+          `La Unidad de Investigación recepcionó la ${exp.resolucion_asesor_nro} emitida por Decanato. Queda habilitada la Etapa 2 (Presentación de Anteproyecto).`
+        );
         emitAppToast({
-          title: 'Resolución notificada',
-          message: `El proyecto avanzó a la Etapa 2 para presentación del anteproyecto.`,
+          title: 'Resolución de Asesor notificada',
+          message: 'Se notificó al asesor y al tesista. El proyecto avanzó a Etapa 2 (Anteproyecto).',
           variant: 'success'
         });
       } else if (exp.etapa_actual === 2 && exp.resolucion_jurado_nro) {
         dbService.recepcionarResolucionJuradoYPasarEtapa3(exp.id);
+        marcarResolucionRecepcionadaUi(exp.id, 'paso-d2', exp.resolucion_jurado_nro);
         emitAppToast({
-          title: 'Proyecto enviado a Jurados',
-          message: `El expediente avanzó a evaluación por el Jurado.`,
+          title: 'Proyecto remitido de oficio a Jurados',
+          message: `Se recepcionó ${exp.resolucion_jurado_nro} y el expediente pasó a evaluación del Jurado (Etapa 3).`,
+          variant: 'success'
+        });
+      } else if (exp.etapa_actual === 3 && exp.resolucion_aprobacion_proyecto) {
+        marcarResolucionRecepcionadaUi(exp.id, 'paso-d3', exp.resolucion_aprobacion_proyecto);
+        notificarAsesorYTesista(
+          exp,
+          `Notificación de Aprobación de Proyecto (${exp.resolucion_aprobacion_proyecto})`,
+          `La Unidad de Investigación recepcionó la ${exp.resolucion_aprobacion_proyecto}. Queda habilitada la Etapa 4 (Informes Parciales de Avance).`
+        );
+        dbService.updateExpediente({
+          ...exp,
+          etapa_actual: 4,
+          turno_rol: 'Tesista',
+          turno_descripcion: 'Registrar los 3 Informes Parciales de Avance (90, 180 y 270 días).'
+        });
+        emitAppToast({
+          title: 'RD de Proyecto notificada',
+          message: 'Se notificó al asesor y tesista. Se habilitó la Etapa 4 (Informes Parciales).',
+          variant: 'success'
+        });
+      } else if (exp.etapa_actual === 5 && (sust?.resolucion_sustentacion || exp.resolucion_sustentacion_nro)) {
+        const rdSust = sust?.resolucion_sustentacion || exp.resolucion_sustentacion_nro || 'RD-SUST';
+        marcarResolucionRecepcionadaUi(exp.id, 'paso-d4', rdSust);
+        notificarAsesorYTesista(
+          exp,
+          `Notificación de Autorización de Sustentación (${rdSust})`,
+          `La Unidad de Investigación recepcionó la ${rdSust} que aprueba el Informe Final y autoriza el acto público de sustentación.`
+        );
+        dbService.updateExpediente({
+          ...exp,
+          etapa_actual: 6,
+          turno_rol: 'Jurado Evaluador',
+          turno_descripcion: 'Realizar acto público de sustentación y registrar Acta de Sustentación.'
+        });
+        emitAppToast({
+          title: 'RD de Sustentación notificada',
+          message: 'Se notificó al asesor y al tesista. Queda habilitada la Etapa 6 (Sustentación Pública).',
           variant: 'success'
         });
       }
@@ -359,23 +467,128 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
     }
 
     for (const exp of expedientes) {
+      const sust = dbService.getSustentacionByExpediente(exp.id);
       const listoNotificarRdAsesor =
         exp.etapa_actual === 1 &&
         Boolean(exp.resolucion_asesor_nro) &&
-        (Boolean(exp.resolucion_asesor_data?.derivado_a_ui_por) || exp.subactividad_etapa1 === 'RD_ASESOR_DERIVADA_UI');
+        (Boolean(exp.resolucion_asesor_data?.derivado_a_ui_por) ||
+          exp.subactividad_etapa1 === 'RD_ASESOR_DERIVADA_UI' ||
+          !exp.resolucion_asesor_data?.recepcionada_ui);
       const listoEnviarJurados =
         exp.etapa_actual === 2 && Boolean(exp.resolucion_jurado_nro);
-      if (listoNotificarRdAsesor || listoEnviarJurados) {
+      const listoNotificarRdProyecto =
+        exp.etapa_actual === 3 && Boolean(exp.resolucion_aprobacion_proyecto);
+      const listoNotificarRdSustentacion =
+        exp.etapa_actual === 5 && Boolean(sust?.resolucion_sustentacion || exp.resolucion_sustentacion_nro);
+
+      if (listoNotificarRdAsesor || listoEnviarJurados || listoNotificarRdProyecto || listoNotificarRdSustentacion) {
+        const desc = listoNotificarRdAsesor
+          ? `Resolución de Asesor firmada (${exp.resolucion_asesor_nro}) lista para notificar a asesor y tesista`
+          : listoEnviarJurados
+          ? `Resolución de Jurado firmada (${exp.resolucion_jurado_nro}) lista para remitir de oficio a jurados`
+          : listoNotificarRdProyecto
+          ? `Resolución de Aprobación de Proyecto (${exp.resolucion_aprobacion_proyecto}) lista para notificar`
+          : `Resolución de Sustentación (${sust?.resolucion_sustentacion || exp.resolucion_sustentacion_nro}) lista para notificar a asesor y tesista`;
         items.push({
           id: `rd-${exp.id}`,
           codigo: exp.codigo_proyecto_institucional || exp.codigo_std || exp.id,
           solicitante: exp.tesista_nombre,
-          descripcion: listoNotificarRdAsesor
-            ? `Resolución de Asesor firmada (${exp.resolucion_asesor_nro}) lista para notificar`
-            : `Resolución de Jurado firmada (${exp.resolucion_jurado_nro}) lista para remitir`,
+          descripcion: desc,
           diasRestantes: 5,
           accionLabel: 'Notificar RD',
           onAction: () => handleNotificarRdPendiente(exp)
+        });
+      }
+
+      // 5. Consolidar expediente final de Etapa 5 (FUT Sustentación derivado por STD + pago TUPA aprobado) y elevar a Decanato
+      const listoConsolidarSust =
+        exp.etapa_actual === 5 &&
+        sust?.aptitud_jurado === 'APTO' &&
+        Boolean(sust?.pago_tasas_validado) &&
+        !sust?.resolucion_sustentacion &&
+        !exp.resolucion_sustentacion_nro &&
+        exp.subactividad_etapa5 !== 'RESOLUCION_PROGRAMACION_SUSTENTACION' &&
+        (exp.turno_rol === 'Unidad de Investigación' ||
+          dbService
+            .getTramitesMesaPartes()
+            .some(t => t.expediente_id === exp.id && t.tipo_tramite === 'FUT_FECHA_SUSTENTACION' && t.estado_std === 'DERIVADO_A_UI'));
+
+      if (listoConsolidarSust) {
+        items.push({
+          id: `consolidar-sust-${exp.id}`,
+          codigo: exp.codigo_proyecto_institucional || exp.codigo_std || exp.id,
+          solicitante: exp.tesista_nombre,
+          descripcion: 'Consolidar expediente final (FUT de sustentación + pago TUPA aprobado) y elevar a Decanato para RD',
+          diasRestantes: 3,
+          accionLabel: 'Consolidar y Elevar a Decanato',
+          onAction: () => {
+            const res = dbService.enviarSolicitudSustentacionTesista(exp.id, true);
+            if (!res.ok) {
+              emitAppToast({ title: 'No se pudo consolidar', message: res.error || 'Error', variant: 'warning' });
+            } else {
+              emitAppToast({
+                title: 'Expediente consolidado y elevado a Decanato',
+                message: `${exp.codigo_proyecto_institucional || exp.codigo_std} pasó a Decanato para firma de la RD de Sustentación.`,
+                variant: 'success'
+              });
+              setExpedientes(dbService.getExpedientes());
+            }
+          }
+        });
+      }
+
+      // 6. Cierre Etapa 7 (PDF pág. 12): Biblioteca publicó en Repositorio -> UI emite Constancia de Entrega Final y concluye
+      const listoConstanciaFinal =
+        exp.etapa_actual === 7 &&
+        exp.estado_expediente !== 'CONCLUIDO' &&
+        Boolean(exp.constancia_repositorio_data || sust?.constancia_repositorio_url);
+
+      if (listoConstanciaFinal) {
+        items.push({
+          id: `cierre-final-${exp.id}`,
+          codigo: exp.codigo_proyecto_institucional || exp.codigo_std || exp.id,
+          solicitante: exp.tesista_nombre,
+          descripcion: 'Tesis publicada en Repositorio Institucional — Emitir Constancia de Entrega Final y concluir proceso',
+          diasRestantes: 2,
+          accionLabel: 'Emitir Constancia Final',
+          onAction: () => {
+            const nroConst = `CEF-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+            try {
+              dbService.emitirConstanciaEntregaFinalYConcluir(exp.id, {
+                numero_constancia: nroConst,
+                fecha_emision: new Date().toISOString().slice(0, 10),
+                expediente_id: exp.id,
+                codigo_std: exp.codigo_proyecto_institucional || exp.codigo_std || exp.id,
+                tesista_nombre: exp.tesista_nombre,
+                tesista_codigo: exp.formato_a1_data?.tesista_codigo || '-',
+                tesista_dni: exp.formato_a1_data?.tesista_dni || '-',
+                facultad: exp.facultad || 'Facultad de Ingeniería',
+                escuela: exp.escuela_profesional || 'Ingeniería de Sistemas',
+                titulo_tesis: exp.titulo,
+                asesor_nombre: exp.asesor_nombre || 'Docente Asesor UNDC',
+                numero_constancia_repositorio: exp.constancia_repositorio_data?.numero_constancia || 'CR-UNDC',
+                directora_unidad_nombre: currentUser.nombre,
+                resolucion_expediente_concluido: exp.resolucion_sustentacion_nro || sust?.resolucion_sustentacion || 'RD-SUST',
+                qr_validacion: `QR-${nroConst}`,
+                codigo_barras: nroConst
+              });
+              void proyectosApi
+                .avanzarFase(exp.id, 'CIERRE_REPOSITORIO', 'APROBAR', `Constancia de Entrega Final ${nroConst} emitida por UI.`)
+                .catch(() => {});
+              emitAppToast({
+                title: '¡Proceso de Titulación Concluido!',
+                message: `Constancia de Entrega Final ${nroConst} emitida para ${exp.tesista_nombre}.`,
+                variant: 'success'
+              });
+              setExpedientes(dbService.getExpedientes());
+            } catch (err: any) {
+              emitAppToast({
+                title: 'No se pudo emitir la constancia final',
+                message: err?.message || 'Verifique los requisitos de Etapa 7.',
+                variant: 'warning'
+              });
+            }
+          }
         });
       }
     }

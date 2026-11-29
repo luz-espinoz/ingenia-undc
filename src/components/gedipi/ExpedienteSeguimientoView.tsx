@@ -46,7 +46,7 @@ import { Stepper } from '../layout/Stepper';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
 import { TooltipAyuda } from '../common/TooltipAyuda';
 import { emitAppToast } from '../common/ToastContainer';
-import { isRealPdfUrl, downloadRealPdf, getPdfDisplayName } from '../../utils/pdfViewer';
+import { isRealPdfUrl, downloadRealPdf, openRealPdfInNewTab, getPdfDisplayName } from '../../utils/pdfViewer';
 import { ChecklistRequisitosEtapa1Panel } from '../etapa1/ChecklistRequisitosEtapa1Panel';
 import { AsignarAsesorModal, DocenteDisponibilidadItem } from '../dashboards/AsignarAsesorModal';
 
@@ -104,6 +104,8 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
   // Estados heredados para etapas posteriores
   const [archivoAutorizacionRepo, setArchivoAutorizacionRepo] = useState('Autorizacion_Repositorio_Firmada.pdf');
   const [orcidInput, setOrcidInput] = useState(expediente.solicitud_repositorio_data?.orcid || '0000-0002-1825-0097');
+  const [voucherOpInput, setVoucherOpInput] = useState('BN-2026-401982');
+  const [savingVoucher, setSavingVoucher] = useState(false);
   const [descargoSubsanacion, setDescargoSubsanacion] = useState(
     'Se han levantado integralmente las observaciones metodológicas y de redacción indicadas por el Jurado Evaluador.'
   );
@@ -463,6 +465,9 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
     if (fase.archivo_bloqueado) return false;
     if (!['EN_PROCESO', 'OBSERVADO'].includes(fase.estado_fase)) return false;
     if (!turnoActual.esTurnoUsuario && !matchesRol('SISTEMA', currentUser.rol)) return false;
+    if (fase.codigo_fase === 'ASIGNAR_Y_EVALUAR_JURADO' && isTesista && fase.estado_fase !== 'OBSERVADO') {
+      return false;
+    }
     return isTesista || matchesRol('Unidad de Investigación', currentUser.rol) || matchesRol('Mesa de Partes (STD)', currentUser.rol);
   };
 
@@ -663,28 +668,238 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
           <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
             {[1, 2, 3].map(num => {
               const inf = informes.find(i => i.numero_informe === num);
+              const tieneArchivo = Boolean(inf?.archivo_url);
+              const conf = inf?.conformidad_asesor || 'PENDIENTE';
+              const badge =
+                conf === 'APROBADO'
+                  ? { label: 'APROBADO', cls: 'bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800' }
+                  : conf === 'OBSERVADO'
+                  ? { label: 'OBSERVADO', cls: 'bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800' }
+                  : tieneArchivo
+                  ? { label: 'EN REVISIÓN (ASESOR)', cls: 'bg-blue-100 text-[#0b5394] border border-blue-200 dark:bg-blue-950/40 dark:text-sky-300 dark:border-blue-800' }
+                  : { label: 'PENDIENTE DE CARGA', cls: 'bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700' };
               return (
-                <div key={num} className="p-2.5 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="font-bold">Informe Parcial N° {num} ({num * 90} días)</p>
+                <div key={num} className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 dark:text-white">Informe Parcial N° {num} ({num * 90} días)</p>
                     <p className="text-[11px] text-slate-500">
-                      {inf?.comentarios_asesor || 'Sin observaciones registradas'}
+                      {inf?.comentarios_asesor || (tieneArchivo ? `Archivo cargado: ${inf?.nombre_archivo || 'Informe_Parcial.pdf'}` : 'Aún no se ha subido este informe')}
                     </p>
                   </div>
-                  <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-bold text-[10px]">
-                    {inf?.conformidad_asesor || 'PENDIENTE'}
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {tieneArchivo && isRealPdfUrl(inf?.archivo_url) && (
+                      <button
+                        type="button"
+                        onClick={() => void openRealPdfInNewTab(inf!.archivo_url!)}
+                        className="px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-[#0b5394] hover:bg-blue-100 font-bold text-[10px]"
+                      >
+                        Ver PDF
+                      </button>
+                    )}
+                    <span className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] ${badge.cls}`}>
+                      {badge.label}
+                    </span>
+                  </div>
                 </div>
               );
             })}
           </div>
         );
 
-      case 'CIERRE_REPOSITORIO': {
-        const sellos = Object.keys(ANEXO9_DEPENDENCIA_ROLES) as SelloDependenciaAnexo9['dependencia_id'][];
+      case 'INFORME_FINAL': {
+        const tieneVboFinal = Boolean(expConDetalle.vbo_asesor_informe_final?.emitido);
+        const esApto = sust?.aptitud_jurado === 'APTO';
+        const pagoOk = Boolean(sust?.pago_tasas_validado);
+        const tieneVoucherPendiente = Boolean(sust?.comprobante_pago && !pagoOk);
+        const solicitudEnviada =
+          Boolean((sust as any)?.solicitud_sustentacion_enviada) ||
+          expConDetalle.subactividad_etapa5 === 'RESOLUCION_PROGRAMACION_SUSTENTACION';
         return (
           <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
-            {isTesista && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                <p className="text-[10px] font-bold uppercase text-slate-400">V°B° Asesor</p>
+                <p className={`font-bold mt-0.5 ${tieneVboFinal ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}>
+                  {tieneVboFinal ? 'OTORGADO' : 'PENDIENTE'}
+                </p>
+              </div>
+              <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                <p className="text-[10px] font-bold uppercase text-slate-400">Dictamen de Aptitud</p>
+                <p className={`font-bold mt-0.5 ${esApto ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}>
+                  {sust?.aptitud_jurado || 'PENDIENTE'}
+                </p>
+              </div>
+              <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                <p className="text-[10px] font-bold uppercase text-slate-400">Pago Tasas TUPA N° 401</p>
+                <p
+                  className={`font-bold mt-0.5 ${
+                    pagoOk
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : tieneVoucherPendiente
+                      ? 'text-blue-700 dark:text-sky-300'
+                      : 'text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {pagoOk
+                    ? `APROBADO (${sust?.comprobante_pago?.numero_operacion || 'TUPA'})`
+                    : tieneVoucherPendiente
+                    ? `EN VALIDACIÓN — TESORERÍA (${sust?.comprobante_pago?.numero_operacion})`
+                    : 'PENDIENTE DE PAGO'}
+                </p>
+              </div>
+            </div>
+
+            {esApto && !pagoOk && !tieneVoucherPendiente && isTesista && (
+              <div className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/60 dark:bg-blue-950/20 space-y-2.5">
+                <p className="font-bold text-[#0b5394] dark:text-sky-300">
+                  Paso 1: Registrar Comprobante de Pago TUPA N° 401 (S/. 450.00)
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Ingresa el N° de operación de tu voucher. Primero será validado por <strong>Contabilidad / Tesorería</strong>; una vez aprobado, se habilitará el botón para solicitar tu sustentación.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={voucherOpInput}
+                    onChange={e => setVoucherOpInput(e.target.value)}
+                    placeholder="N° Operación Banco de la Nación"
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-xs w-56"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingVoucher || !voucherOpInput.trim()}
+                    onClick={() => {
+                      setSavingVoucher(true);
+                      try {
+                        const res = dbService.registrarComprobantePagoTesista(expConDetalle.id, {
+                          numeroOperacion: voucherOpInput.trim(),
+                          monto: 450,
+                          fechaPago: new Date().toISOString().slice(0, 10),
+                          archivoVoucher: `Voucher_TUPA_401_${voucherOpInput.trim()}.pdf`
+                        });
+                        if (!res.ok) {
+                          emitAppToast({ title: 'No se pudo registrar el voucher', message: res.error || 'Error', variant: 'warning' });
+                        } else {
+                          emitAppToast({
+                            title: 'Voucher enviado a Contabilidad / Tesorería',
+                            message: 'Espera la aprobación del pago para habilitar la Solicitud de Sustentación.',
+                            variant: 'success'
+                          });
+                          onRefresh?.();
+                          void loadDetalle();
+                        }
+                      } catch (err: any) {
+                        emitAppToast({ title: 'Error', message: err?.message || 'No se pudo registrar el pago.', variant: 'warning' });
+                      } finally {
+                        setSavingVoucher(false);
+                      }
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-xs disabled:opacity-50"
+                  >
+                    {savingVoucher ? 'Enviando...' : 'Enviar Voucher a Tesorería'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {tieneVoucherPendiente && (
+              <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 font-semibold">
+                Comprobante Op. N° <span className="font-mono">{sust?.comprobante_pago?.numero_operacion}</span> en revisión por <strong>Contabilidad / Tesorería</strong>. Una vez aprobado el pago se habilitará la Solicitud de Sustentación.
+              </div>
+            )}
+
+            {pagoOk && !solicitudEnviada && isTesista && (() => {
+              const tieneFutSust =
+                dbService
+                  .getTramitesMesaPartes()
+                  .some(t => t.expediente_id === expConDetalle.id && t.tipo_tramite === 'FUT_FECHA_SUSTENTACION') ||
+                Boolean(
+                  detalle?.fases?.some(
+                    f =>
+                      f.codigo_fase === 'INFORME_FINAL' &&
+                      (f.documentos || []).some(d => String(d.tipo_documento || '').includes('FUT_FECHA_SUSTENTACION'))
+                  )
+                );
+              return (
+                <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/20 space-y-2.5">
+                  <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                    Paso 2: Pago Aprobado por Tesorería — Adjuntar F.U.T. y Solicitar Sustentación
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    {tieneFutSust
+                      ? 'F.U.T. de sustentación adjuntado correctamente. Ya puedes enviar tu solicitud formal a Decanato.'
+                      : 'Primero debes adjuntar el F.U.T. firmado de Fecha y Hora de Sustentación (PDF) por Mesa de Partes Virtual para habilitar el envío a Decanato.'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onOpenMesaPartes && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenMesaPartes(expConDetalle.id, 'FUT_FECHA_SUSTENTACION')}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-xs"
+                      >
+                        {tieneFutSust ? 'Ver / Reenviar F.U.T. en Mesa de Partes' : '1. Adjuntar F.U.T. en Mesa de Partes (PDF)'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingVoucher || !tieneFutSust}
+                      onClick={() => {
+                        setSavingVoucher(true);
+                        try {
+                          const res = dbService.enviarSolicitudSustentacionTesista(expConDetalle.id, tieneFutSust);
+                          if (!res.ok) {
+                            emitAppToast({ title: 'Documento requerido', message: res.error || 'Adjunte el F.U.T. primero.', variant: 'warning' });
+                          } else {
+                            emitAppToast({
+                              title: 'Solicitud de Sustentación enviada',
+                              message: 'El expediente pasó a Decanato para emitir la RD de Sustentación.',
+                              variant: 'success'
+                            });
+                            onRefresh?.();
+                            void loadDetalle();
+                          }
+                        } finally {
+                          setSavingVoucher(false);
+                        }
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg bg-[#146c43] hover:bg-[#105736] text-white font-bold text-xs disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      2. Enviar Solicitud de Sustentación
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {pagoOk && solicitudEnviada && (
+              <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 font-semibold">
+                Pago TUPA aprobado por Tesorería y Solicitud de Sustentación enviada. Expediente en bandeja de <strong>Decanato</strong> para firma de la RD de Sustentación.
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      case 'CIERRE_REPOSITORIO': {
+        const sellos = Object.keys(ANEXO9_DEPENDENCIA_ROLES) as SelloDependenciaAnexo9['dependencia_id'][];
+        const solicitudRepoEnviada = Boolean(expConDetalle.solicitud_repositorio_data);
+        const publicadaBib = Boolean(expConDetalle.constancia_repositorio_data || sust?.constancia_repositorio_url);
+        const concluido = expConDetalle.estado_expediente === 'CONCLUIDO';
+        return (
+          <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
+            {concluido ? (
+              <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 font-bold">
+                ¡Proceso de Titulación CONCLUIDO al 100%! Constancia de Repositorio y Constancia de Entrega Final emitidas.
+              </div>
+            ) : publicadaBib ? (
+              <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-[#0b5394] dark:text-sky-300 font-semibold">
+                Tesis publicada en el Repositorio Institucional por <strong>Biblioteca Central</strong>. En bandeja de <strong>Unidad de Investigación</strong> para emitir la Constancia de Entrega Final.
+              </div>
+            ) : solicitudRepoEnviada ? (
+              <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 font-semibold">
+                Autorización y solicitud de Repositorio enviadas (ORCID: <span className="font-mono">{expConDetalle.solicitud_repositorio_data?.orcid}</span>). Ahora corresponde a <strong>Biblioteca Central</strong> publicar la tesis y emitir la Constancia de Repositorio.
+              </div>
+            ) : isTesista ? (
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="text"
@@ -708,7 +923,7 @@ export const ExpedienteSeguimientoView: React.FC<ExpedienteSeguimientoViewProps>
                   Enviar Autorización Repositorio
                 </button>
               </div>
-            )}
+            ) : null}
             {!permSolicitarRepo.permitido && isTesista && <CandadoAccionAlert permiso={permSolicitarRepo} />}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {sellos.map(depId => {

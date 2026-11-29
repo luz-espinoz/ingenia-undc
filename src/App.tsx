@@ -394,6 +394,25 @@ export const App: React.FC = () => {
             onOpenSTDBandeja={handleOpenSTDBandeja}
             activeStepId={activeStepId}
             onSelectStepId={handleSelectStepIdSafe}
+            onSelectExpediente={(expId, etapaOverride) => {
+              const allExps = dbService.getExpedientes();
+              const exp =
+                dbService.getExpedienteById(expId) ||
+                allExps.find(
+                  e =>
+                    e.codigo_std === expId ||
+                    e.codigo_proyecto_institucional === expId
+                );
+              if (exp) {
+                const etapaTarget = (etapaOverride || exp.etapa_actual || 1) as EtapaTitulacion;
+                localStorage.setItem('gedipi_active_exp_id', exp.id);
+                startTransition(() => {
+                  setSelectedExpedienteId(exp.id);
+                  setSelectedEtapa(etapaTarget);
+                  setActiveView(`etapa-${etapaTarget}` as ActiveView);
+                });
+              }
+            }}
           />
         );
       case 'Biblioteca Central':
@@ -537,9 +556,18 @@ export const App: React.FC = () => {
                 <STDBandejaView
                   currentUser={currentUser}
                   onSelectExpediente={expId => {
-                    const exp = dbService.getExpedienteById(expId);
+                    const allExps = dbService.getExpedientes();
+                    const exp =
+                      dbService.getExpedienteById(expId) ||
+                      allExps.find(
+                        e =>
+                          e.codigo_std === expId ||
+                          e.codigo_proyecto_institucional === expId
+                      );
                     if (exp) {
+                      localStorage.setItem('gedipi_active_exp_id', exp.id);
                       startTransition(() => {
+                        setSelectedExpedienteId(exp.id);
                         setSelectedEtapa(exp.etapa_actual);
                         setActiveView(`etapa-${exp.etapa_actual}` as ActiveView);
                       });

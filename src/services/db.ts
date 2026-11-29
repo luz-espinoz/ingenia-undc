@@ -2834,7 +2834,7 @@ class DBService {
   }
 
   public switchRole(rol: RolUsuario) {
-    const users = this.getUsers();
+    const users = [...this.getUsers()].sort((a, b) => a.id.localeCompare(b.id));
     const match = users.find(u => u.rol === rol);
     if (match) {
       this.setCurrentUser(match);
@@ -3271,9 +3271,7 @@ class DBService {
   }
 
   public getNotificacionesVisiblesUsuario(rolActual: RolUsuario, usuarioId?: string): TramiteSTDNotificacion[] {
-    if (!this.esRolPersonalAislado(rolActual)) {
-      return this.getNotificaciones();
-    }
+    // Estricto aislamiento por rol: cada rol solo ve las notificaciones recibidas o enviadas por su propio rol
     const recibidas = this.getNotificacionesRecibidas(rolActual, usuarioId);
     const enviadas = this.getNotificacionesEnviadas(rolActual, usuarioId);
     const seen = new Set<string>();
@@ -3285,6 +3283,101 @@ class DBService {
       }
     }
     return combined.sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
+  }
+
+  public getAlertasPendientesParaRol(
+    rolActual: RolUsuario,
+    usuarioId?: string
+  ): Array<{
+    id: string;
+    expediente_id?: string;
+    codigo: string;
+    titulo: string;
+    detalle: string;
+    etapaLabel: string;
+  }> {
+    const activeUserId = usuarioId || this.getCurrentUser()?.id;
+    const alertas: Array<{
+      id: string;
+      expediente_id?: string;
+      codigo: string;
+      titulo: string;
+      detalle: string;
+      etapaLabel: string;
+    }> = [];
+
+    // 1. Expedientes cuyo turno actual corresponde estrictamente a este rol
+    for (const exp of this.getExpedientes()) {
+      if (activeUserId && this.esRolPersonalAislado(rolActual)) {
+        if (!this.usuarioPerteneceAExpedienteSegunRol(exp.id, rolActual, activeUserId)) {
+          continue;
+        }
+      }
+      const jurado = this.getJuradoByExpedienteId(exp.id);
+      const informes = this.getInformesByExpediente(exp.id);
+      const sust = this.getSustentacionByExpediente(exp.id);
+      const turno = obtenerEstadoTurnoExpediente(exp, rolActual, { jurado, informes, sust });
+      if (!turno.concluido && turno.esTurnoUsuario) {
+        alertas.push({
+          id: `alerta-exp-${exp.id}`,
+          expediente_id: exp.id,
+          codigo: exp.codigo_proyecto_institucional || exp.codigo_tramite_std_externo || exp.codigo_std || exp.id,
+          titulo: `Trámite pendiente: ${exp.titulo}`,
+          detalle: turno.accionPendiente,
+          etapaLabel: `Etapa ${turno.etapa}`
+        });
+      }
+    }
+
+    // 2. Solicitudes de acceso GEDIPI pendientes para Mesa de Partes o Unidad de Investigación
+    const sols = this.getSolicitudesUsuario();
+    for (const s of sols) {
+      const fl = String((s as any).estado_flujo || s.estado || '').toUpperCase();
+      if (matchesRol('Mesa de Partes (STD)', rolActual) && fl === 'EN_MESA_PARTES') {
+        alertas.push({
+          id: `alerta-sol-${s.id}`,
+          codigo: (s as any).codigo_std || s.id,
+          titulo: `Solicitud de usuario pendiente: ${s.tesista_nombre}`,
+          detalle: 'Verificar sustento de acceso GEDIPI y derivar a la Unidad de Investigación.',
+          etapaLabel: 'Acceso GEDIPI'
+        });
+      } else if (matchesRol('Unidad de Investigación', rolActual) && ['DERIVADO_A_UI', 'PENDIENTE'].includes(fl)) {
+        alertas.push({
+          id: `alerta-sol-${s.id}`,
+          codigo: (s as any).codigo_std || s.id,
+          titulo: `Cuenta por aprobar: ${s.tesista_nombre}`,
+          detalle: 'Revisar solicitud derivada por Mesa de Partes y crear credenciales de acceso.',
+          etapaLabel: 'Acceso GEDIPI'
+        });
+      }
+    }
+
+    // 3. Ferias FINFO pendientes según rol
+    for (const f of this.getFeriasFinfo()) {
+      const fAny = f as any;
+      const oppOk = Boolean(fAny.certificacion_presupuestal_opp) || fAny.ceplan_data?.estado_evaluacion === 'APROBADO';
+      const hasRd = Boolean(fAny.resolucion_aprobacion_data?.numero_resolucion || fAny.resolucion_decanato_finfo);
+      const cod = String(fAny.codigo_feria || f.id);
+      if (matchesRol('OPP', rolActual) && !oppOk) {
+        alertas.push({
+          id: `alerta-finfo-${f.id}`,
+          codigo: cod,
+          titulo: `Feria FINFO pendiente de evaluación presupuestal`,
+          detalle: 'Evaluar disponibilidad presupuestal en CEPLAN / POI.',
+          etapaLabel: 'FINFO 2.1'
+        });
+      } else if (matchesRol('Decanato', rolActual) && oppOk && !hasRd) {
+        alertas.push({
+          id: `alerta-finfo-${f.id}`,
+          codigo: cod,
+          titulo: `Resolución de Feria FINFO pendiente de firma`,
+          detalle: 'Presupuesto confirmado por OPP. Emitir Resolución Decanal de la Feria.',
+          etapaLabel: 'FINFO 2.1'
+        });
+      }
+    }
+
+    return alertas;
   }
 
   public getContadorNoLeidas(rolActual: RolUsuario, usuarioId?: string): number {
@@ -4277,6 +4370,8 @@ class DBService {
       exp.subactividad_etapa1 = 'NOTIFICADO_ETAPA2';
       exp.etapa_actual = 2; // Transición reglamentaria a Etapa 2
       exp.subactividad_etapa2 = exp.subactividad_etapa2 || 'SUBIDA_PROYECTO';
+      exp.turno_rol = 'Tesista';
+      exp.turno_descripcion = 'Subir el Proyecto de Tesis (Anteproyecto PDF) en Etapa 2 para revisión y Visto Bueno (V°B°) del Asesor.';
       exp.comentarios_recientes = `Resolución de Asesor (${nroRd}) notificada oficialmente al tesista y asesor designado. El expediente avanza a Etapa 2: Anteproyecto y Solicitud de Jurado.`;
       this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
 
@@ -4357,6 +4452,10 @@ class DBService {
     };
 
     exp.subactividad_etapa2 = 'REVISION_VBO_ASESOR';
+    exp.turno_rol = 'Tesista';
+    exp.turno_descripcion = aprobado
+      ? 'Descargar el FUT de Solicitud de Jurado e ingresarlo por Mesa de Partes Virtual.'
+      : 'Subsanar observaciones del Asesor y volver a subir el Anteproyecto PDF.';
     exp.comentarios_recientes = aprobado
       ? `El Asesor ${exp.asesor_nombre} otorgó el Visto Bueno (V°B°) formal al Proyecto de Tesis. El tesista debe presentar ahora el FUT por Mesa de Partes (STD) solicitando Jurado Evaluador.`
       : `El Asesor ${exp.asesor_nombre} formuló observaciones al borrador de Proyecto. Se requiere nueva versión corregida y V°B° antes de tramitar el FUT.`;
@@ -4471,6 +4570,8 @@ class DBService {
     if (metadata?.hashSha256) exp.proyecto_hash_sha256 = metadata.hashSha256;
     if (metadata?.sizeBytes !== undefined) exp.proyecto_tamano_bytes = metadata.sizeBytes;
     if (exp.etapa_actual === 2) {
+      exp.turno_rol = 'Asesor / Coasesor';
+      exp.turno_descripcion = 'Revisar el Anteproyecto PDF cargado por el tesista y otorgar Visto Bueno (V°B°).';
       exp.subactividad_etapa2 = 'REVISION_VBO_ASESOR';
     }
 
@@ -4913,6 +5014,8 @@ class DBService {
     exp.resolucion_jurados_data = resolucion;
     exp.resolucion_jurado_nro = resolucion.numero_resolucion;
     exp.subactividad_etapa2 = 'NOTIFICACION_JURADOS_ETAPA3';
+    exp.turno_rol = 'Unidad de Investigación';
+    exp.turno_descripcion = `Recepcionar la ${resolucion.numero_resolucion} emitida por Decanato y remitir de oficio el proyecto a los 3 Jurados Evaluadores (Etapa 3).`;
     exp.comentarios_recientes = `Resolución de Decanato ${resolucion.numero_resolucion} emitida y firmada digitalmente, oficializando la comisión de Jurados Evaluadores.`;
 
     // Sincronizar o crear registro en INITIAL_JURADOS
@@ -5014,6 +5117,8 @@ class DBService {
     exp.etapa_actual = 3; // Transición reglamentaria a Etapa 3
     exp.subactividad_etapa2 = 'NOTIFICACION_JURADOS_ETAPA3';
     exp.subactividad_etapa3 = 'NOTIFICACION_JURADOS';
+    exp.turno_rol = 'Jurado Evaluador';
+    exp.turno_descripcion = 'Revisar y emitir dictamen individual del Proyecto de Tesis (Presidente, Secretario y Vocal).';
     exp.comentarios_recientes = `Resolución de Jurado recepcionada. El expediente pasa a Etapa 3: Dictamen de Proyecto. Plazo de 5 días hábiles para inhibición y 15 días hábiles iniciado para el Jurado Evaluador.`;
 
     const addBusinessDaysIso = (start: Date, businessDays: number): string => {
@@ -5180,7 +5285,9 @@ class DBService {
 
     const activeUser = this.getCurrentUser();
     const jExist = this.getJuradoByExpedienteId(expedienteId);
-    if (activeUser && activeUser.rol === 'Jurado Evaluador') {
+    const soloUnaCuentaJurado =
+      this.getUsers().filter(u => u.rol === 'Jurado Evaluador').length <= 1;
+    if (activeUser && activeUser.rol === 'Jurado Evaluador' && !soloUnaCuentaJurado) {
       const miCargo = this.obtenerCargoJuradoUsuario(activeUser, exp, jExist);
       if (!miCargo || miCargo === 'Accesitario') {
         throw new Error(
@@ -5658,15 +5765,22 @@ class DBService {
     if (conformidad === 'APROBADO') {
       if (numeroInforme === 1) {
         exp.subactividad_etapa4 = 'INFORME_1_APROBADO';
+        exp.turno_rol = 'Tesista';
+        exp.turno_descripcion = 'Subir el Informe Parcial N° 2 (180 días) en Etapa 4.';
         exp.comentarios_recientes = `Informe Parcial 1 (90 días) aprobado con visto bueno del Asesor. Habilitado el registro del Informe Parcial 2 (180 días).`;
       } else if (numeroInforme === 2) {
         exp.subactividad_etapa4 = 'INFORME_2_APROBADO';
+        exp.turno_rol = 'Tesista';
+        exp.turno_descripcion = 'Subir el Informe Parcial N° 3 (270 días) en Etapa 4.';
         exp.comentarios_recientes = `Informe Parcial 2 (180 días) aprobado con visto bueno del Asesor. Habilitado el registro del Informe Parcial 3 (270 días).`;
       } else if (numeroInforme === 3) {
         // HABILITACION AUTOMATICA DEL INFORME FINAL (Actividad 3)
         exp.habilitado_informe_final = true;
         exp.fecha_habilitacion_informe_final = hoy;
+        exp.etapa_actual = Math.max(exp.etapa_actual || 4, 5) as any;
         exp.subactividad_etapa4 = 'HABILITADO_INFORME_FINAL';
+        exp.turno_rol = 'Tesista';
+        exp.turno_descripcion = 'Subir el Informe Final de Tesis (Etapa 5) para revisión del Asesor y Jurado.';
         exp.comentarios_recientes = `¡Los 3 Informes Parciales de 90 días cuentan con conformidad aprobatoria del Asesor! La Plataforma GEDIPI ha completado la Etapa 4 al 100% y habilitado formalmente la subida del Informe Final de Tesis.`;
 
         // Notificación automática al Tesista
@@ -5700,6 +5814,8 @@ class DBService {
         });
       }
     } else {
+      exp.turno_rol = 'Tesista';
+      exp.turno_descripcion = `Subsanar observaciones del Asesor en el Informe Parcial N° ${numeroInforme} y volver a cargarlo.`;
       exp.comentarios_recientes = `Informe Parcial ${numeroInforme} observado por el Asesor ${exp.asesor_nombre}: "${comentarios}". Pendiente de subsanación por el tesista.`;
 
       this.agregarNotificacion({
@@ -5820,9 +5936,16 @@ class DBService {
       firma_digital: `Firma Digital Oficial: ${exp.asesor_nombre} (Docente Asesor • Informe Final UNDC)`
     };
 
-    exp.subactividad_etapa5 = 'CARGA_INFORME_FINAL';
+    exp.subactividad_etapa5 = aprobado && exp.informe_final_url ? 'DICTAMEN_APTITUD_JURADO' : 'CARGA_INFORME_FINAL';
+    exp.turno_rol = aprobado && exp.informe_final_url ? 'Jurado Evaluador' : 'Tesista';
+    exp.turno_descripcion =
+      aprobado && exp.informe_final_url
+        ? 'Evaluar el Informe Final de Tesis (con V°B° del Asesor), declarar Aptitud y fijar fecha y hora de sustentación.'
+        : aprobado
+        ? 'Subir el Informe Final de Tesis definitivo en Etapa 5.'
+        : 'Subsanar observaciones del Asesor al Informe Final y volver a cargarlo.';
     exp.comentarios_recientes = aprobado
-      ? `El Asesor ${exp.asesor_nombre} otorgó el Visto Bueno formal al Informe Final de Tesis. El tesista puede subir el documento definitivo a GEDIPI.`
+      ? `El Asesor ${exp.asesor_nombre} otorgó el Visto Bueno formal al Informe Final de Tesis. Pasa a evaluación de aptitud por el Jurado Evaluador.`
       : `El Asesor ${exp.asesor_nombre} formuló observaciones al borrador de Informe Final. Se requiere subsanación previa.`;
 
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
@@ -5959,7 +6082,9 @@ class DBService {
 
     const activeUser = this.getCurrentUser();
     const jExist = this.getJuradoByExpedienteId(expedienteId);
-    if (activeUser && activeUser.rol === 'Jurado Evaluador') {
+    const soloUnaCuentaJurado =
+      this.getUsers().filter(u => u.rol === 'Jurado Evaluador').length <= 1;
+    if (activeUser && activeUser.rol === 'Jurado Evaluador' && !soloUnaCuentaJurado) {
       const miCargo = this.obtenerCargoJuradoUsuario(activeUser, exp, jExist);
       if (!miCargo || miCargo === 'Accesitario') {
         throw new Error(
@@ -5996,6 +6121,8 @@ class DBService {
       }
 
       exp.subactividad_etapa5 = 'VALIDACION_TASAS_STD';
+      exp.turno_rol = 'Tesista';
+      exp.turno_descripcion = 'Adjuntar comprobante de pago de tasas universitarias y solicitar sustentación en Etapa 5.';
       exp.comentarios_recientes = `El Jurado Evaluador declaró la Tesis APTA PARA SUSTENTAR. Propuesta de defensa: ${datosDefensa?.fecha || 'Próxima'} ${datosDefensa?.hora || '10:00 AM'}. Habilitado el registro de pago de tasas universitarias.`;
 
       this.agregarNotificacion({
@@ -6029,6 +6156,8 @@ class DBService {
       sust.aptitud_jurado = 'NO_APTO';
       sust.observaciones_aptitud = [observaciones || 'Se requiere subsanar observaciones antes de autorizar la sustentación.'];
       exp.subactividad_etapa5 = 'SUBSANACION_INFORME_FINAL';
+      exp.turno_rol = 'Tesista';
+      exp.turno_descripcion = 'Subsanar observaciones del Jurado Evaluador al Informe Final y volver a enviarlo.';
       exp.comentarios_recientes = `Tesis observada por el Jurado Evaluador: "${observaciones}". Tesista debe ingresar subsanación en GEDIPI.`;
 
       this.agregarNotificacion({
@@ -6198,6 +6327,8 @@ class DBService {
     };
 
     exp.subactividad_etapa5 = 'RESOLUCION_PROGRAMACION_SUSTENTACION';
+    exp.turno_rol = 'Decanato';
+    exp.turno_descripcion = 'Emitir y firmar la Resolución Decanal que aprueba el Informe Final y autoriza la Sustentación Pública.';
     exp.comentarios_recientes = `Comprobante de pago validado (Op. N° ${payload.numeroOperacion}, S/. ${payload.monto}). Expediente elevado al Decanato para emisión de Resolución de Sustentación.`;
 
     this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustList));
@@ -6216,6 +6347,205 @@ class DBService {
       mensaje: `Se remite el expediente de ${exp.tesista_nombre} con Dictamen de Aptitud favorable de los 3 jurados y pago de tasas TUPA acreditado. Se solicita expedir la Resolución Decanal de Autorización y Fijación de Sustentación.`,
       leido: false,
       prioridad: 'URGENTE'
+    });
+
+    this.notify();
+    return { ok: true };
+  }
+
+  /**
+   * Etapa 5 (Paso 1): El Tesista registra el comprobante de pago TUPA N° 401
+   * y lo envía a Contabilidad / Tesorería para su validación previa.
+   */
+  public registrarComprobantePagoTesista(
+    expedienteId: string,
+    payload: {
+      numeroOperacion: string;
+      monto: number;
+      fechaPago: string;
+      archivoVoucher: string;
+    }
+  ): { ok: boolean; error?: string } {
+    const voucherCheck = this.validarUnicidadVoucherTupa(payload.numeroOperacion, expedienteId);
+    if (!voucherCheck.valido) {
+      return { ok: false, error: voucherCheck.error };
+    }
+
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp) return { ok: false, error: 'Expediente no encontrado.' };
+
+    const sustList = this.getSustentaciones();
+    let sust = sustList.find(s => s.expediente_id === expedienteId);
+    if (!sust) {
+      sust = {
+        expediente_id: expedienteId,
+        aptitud_jurado: 'APTO',
+        pago_tasas_validado: false,
+        hoja_conformidad_firmada: false
+      };
+      sustList.push(sust);
+    }
+
+    sust.pago_tasas_validado = false;
+    sust.comprobante_pago = {
+      numero_operacion: payload.numeroOperacion.trim(),
+      monto: payload.monto,
+      fecha_pago: payload.fechaPago,
+      archivo_voucher: payload.archivoVoucher,
+      validado_por: 'PENDIENTE_TESORERIA'
+    };
+
+    exp.subactividad_etapa5 = 'VALIDACION_TASAS_STD';
+    exp.turno_rol = 'Contabilidad / Tesorería';
+    exp.turno_descripcion = `Validar voucher TUPA N° 401 (Op. ${payload.numeroOperacion.trim()}, S/. ${payload.monto}) del tesista ${exp.tesista_nombre}.`;
+    exp.comentarios_recientes = `El tesista registró el voucher de pago TUPA N° 401 (Op. N° ${payload.numeroOperacion.trim()}). Pendiente de aprobación por Contabilidad / Tesorería.`;
+
+    this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustList));
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    this.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: exp.codigo_std,
+      origen_rol: 'Tesista',
+      origen_nombre: exp.tesista_nombre,
+      destino_rol: 'Contabilidad / Tesorería',
+      tipo_documento: 'SOLICITUD',
+      canal: 'STD',
+      asunto: `Validación de Pago TUPA N° 401 (${exp.codigo_proyecto_institucional || exp.codigo_std})`,
+      mensaje: `El tesista ${exp.tesista_nombre} registró el comprobante de pago Op. N° ${payload.numeroOperacion.trim()} (S/. ${payload.monto}). Por favor valide el pago para habilitar su solicitud de sustentación.`,
+      leido: false,
+      prioridad: 'ALTA'
+    });
+
+    this.notify();
+    return { ok: true };
+  }
+
+  /**
+   * Etapa 5 (Paso 2): Contabilidad / Tesorería aprueba u observa el voucher TUPA N° 401.
+   */
+  public aprobarPagoTasasTesoreria(
+    expedienteId: string,
+    aprobado: boolean = true,
+    observacion?: string
+  ): { ok: boolean; error?: string } {
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp) return { ok: false, error: 'Expediente no encontrado.' };
+
+    const sustList = this.getSustentaciones();
+    const sust = sustList.find(s => s.expediente_id === expedienteId);
+    if (!sust || !sust.comprobante_pago) {
+      return { ok: false, error: 'No existe un comprobante de pago registrado para este expediente.' };
+    }
+
+    if (aprobado) {
+      sust.pago_tasas_validado = true;
+      sust.comprobante_pago = {
+        ...sust.comprobante_pago,
+        validado_por: 'Contabilidad / Tesorería UNDC (Aprobado)'
+      };
+      exp.turno_rol = 'Tesista';
+      exp.turno_descripcion = 'Pago TUPA N° 401 aprobado por Tesorería. Ahora puedes enviar tu Solicitud de Sustentación en Fase 5.';
+      exp.comentarios_recientes = `Contabilidad / Tesorería aprobó el pago TUPA N° 401 (Op. ${sust.comprobante_pago.numero_operacion}). El tesista ya puede enviar su Solicitud de Sustentación.`;
+
+      this.agregarNotificacion({
+        expediente_id: exp.id,
+        codigo_std: exp.codigo_std,
+        origen_rol: 'Contabilidad / Tesorería',
+        origen_nombre: 'C.P.C. Patricia Mendoza Cuya (Tesorería)',
+        destino_rol: 'Tesista',
+        destinatario_usuario_id: exp.tesista_id,
+        tipo_documento: 'CONSTANCIA',
+        canal: 'Ambos',
+        asunto: `Pago TUPA N° 401 Aprobado — Solicitud de Sustentación Habilitada (${exp.codigo_proyecto_institucional || exp.codigo_std})`,
+        mensaje: `Tu comprobante de pago Op. N° ${sust.comprobante_pago.numero_operacion} fue aprobado por Contabilidad / Tesorería. Ya puedes enviar tu Solicitud de Sustentación en Fase 5.`,
+        leido: false,
+        prioridad: 'URGENTE'
+      });
+    } else {
+      const nroOp = sust.comprobante_pago.numero_operacion;
+      sust.pago_tasas_validado = false;
+      sust.comprobante_pago = undefined;
+      exp.turno_rol = 'Tesista';
+      exp.turno_descripcion = `Voucher Op. ${nroOp} observado por Tesorería: ${observacion || 'Verifique el comprobante y vuelva a registrarlo.'}`;
+      exp.comentarios_recientes = exp.turno_descripcion;
+
+      this.agregarNotificacion({
+        expediente_id: exp.id,
+        codigo_std: exp.codigo_std,
+        origen_rol: 'Contabilidad / Tesorería',
+        origen_nombre: 'C.P.C. Patricia Mendoza Cuya (Tesorería)',
+        destino_rol: 'Tesista',
+        destinatario_usuario_id: exp.tesista_id,
+        tipo_documento: 'OFICIO',
+        canal: 'Ambos',
+        asunto: `Voucher TUPA Observado (${exp.codigo_proyecto_institucional || exp.codigo_std})`,
+        mensaje: `El comprobante Op. N° ${nroOp} fue observado: ${observacion || 'Registre un voucher válido.'}`,
+        leido: false,
+        prioridad: 'ALTA'
+      });
+    }
+
+    this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustList));
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+    this.notify();
+    return { ok: true };
+  }
+
+  /**
+   * Etapa 5 (Paso 3): Con el pago aprobado por Tesorería y el FUT de sustentación adjuntado,
+   * el Tesista envía la Solicitud de Sustentación.
+   */
+  public enviarSolicitudSustentacionTesista(
+    expedienteId: string,
+    tieneDocumentoFut: boolean = false
+  ): { ok: boolean; error?: string } {
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp) return { ok: false, error: 'Expediente no encontrado.' };
+
+    const sustList = this.getSustentaciones();
+    const sust = sustList.find(s => s.expediente_id === expedienteId);
+    if (!sust || !sust.pago_tasas_validado) {
+      return {
+        ok: false,
+        error: 'El pago de tasas TUPA N° 401 debe ser aprobado primero por Contabilidad / Tesorería antes de solicitar sustentación.'
+      };
+    }
+
+    const tieneFutMp = this.getTramitesMesaPartes().some(
+      t => t.expediente_id === expedienteId && t.tipo_tramite === 'FUT_FECHA_SUSTENTACION'
+    );
+    if (!tieneFutMp && !tieneDocumentoFut) {
+      return {
+        ok: false,
+        error: 'Debe adjuntar primero el F.U.T. firmado de Solicitud de Sustentación (PDF) en Mesa de Partes Virtual antes de enviar la solicitud.'
+      };
+    }
+
+    (sust as any).solicitud_sustentacion_enviada = true;
+    exp.subactividad_etapa5 = 'RESOLUCION_PROGRAMACION_SUSTENTACION';
+    exp.turno_rol = 'Decanato';
+    exp.turno_descripcion = 'Emitir y firmar la Resolución Decanal que aprueba el Informe Final y autoriza la Sustentación Pública.';
+    exp.comentarios_recientes = `Solicitud formal de sustentación registrada por ${exp.tesista_nombre} con pago TUPA aprobado por Tesorería. Elevado a Decanato para RD de Sustentación.`;
+
+    this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustList));
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    this.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: exp.codigo_std,
+      origen_rol: 'Tesista',
+      origen_nombre: exp.tesista_nombre,
+      destino_rol: 'Decanato',
+      tipo_documento: 'SOLICITUD',
+      canal: 'Ambos',
+      asunto: `Solicitud de Sustentación Expedita para RD (${exp.codigo_proyecto_institucional || exp.codigo_std})`,
+      mensaje: `El tesista ${exp.tesista_nombre} presentó su Solicitud de Sustentación con Dictamen de Aptitud favorable y pago TUPA N° 401 validado por Contabilidad / Tesorería. Listo para emisión de RD de Sustentación.`,
+      leido: false,
+      prioridad: 'ALTA'
     });
 
     this.notify();
@@ -6434,6 +6764,9 @@ class DBService {
       sust.hoja_conformidad_firmada = true;
       this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustList));
     }
+    exp.etapa_actual = Math.max(exp.etapa_actual || 6, 7) as any;
+    exp.turno_rol = 'Tesista';
+    exp.turno_descripcion = 'Ingresar ORCID y solicitar publicación de tesis en el Repositorio Institucional (Fase 7).';
 
     const terna = exp.acta_comite_data || {
       presidente: { nombre: 'Dr. Roberto Carlos Flores Díaz' },
@@ -6518,7 +6851,9 @@ class DBService {
 
     exp.subactividad_etapa7 = 'DERIVADO_BIBLIOTECA';
     exp.solicitud_repositorio_data = data;
-    exp.comentarios_recientes = `Solicitud de Inclusión en Repositorio enviada vía ${data.canal}. Metadatos y autorización Open Access registrados. Notificado a la Unidad de Investigación.`;
+    exp.turno_rol = 'Biblioteca Central';
+    exp.turno_descripcion = 'Publicar la tesis en el Repositorio Institucional (ALICIA / RENATI) y emitir la Constancia de Repositorio.';
+    exp.comentarios_recientes = `Solicitud de Inclusión en Repositorio enviada vía ${data.canal}. Metadatos y autorización Open Access registrados. Remitido a Biblioteca Central.`;
 
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
 
