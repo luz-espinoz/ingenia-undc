@@ -1806,26 +1806,25 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
 
         const pdfBufferRd = generarPdfResolucionJuradoOficialBuffer({
           numeroResolucion,
-          fechaResolucionStr: fechaLargaRd,
+          fechaStr: fechaLargaRd,
           decanoNombre: decanoLimpio,
+          directorUiNombre: String(body.director_ui || 'Dra. Elizabeth Ramos Huamán'),
           informeTecnicoNro: meta?.informe_tecnico_asesor?.numero || `084-${anio}-UNDC/VRA/DFI/UIFI`,
-          fechaInformeTecnicoStr: fechaLargaRd,
           informeComiteNro: jd.numero_acta_comite || `028-${anio}-UNDC/VRA/DFI/UIFI-CI`,
-          fechaInformeComiteStr: fechaLargaRd,
           rdAsesorNro: expRow.resolucion_asesor_nro || meta?.resolucion_asesor_nro || `078-${anio}-UNDC/VRA/DFI`,
           fechaRdAsesorStr: fechaLargaRd,
+          tesistaNombre: meta.coautor_nombre
+            ? `${meta.tesista_nombre || 'Tesista UNDC'} y ${meta.coautor_nombre}`
+            : (meta.tesista_nombre || 'Tesista UNDC'),
           asesorNombre: meta.asesor_nombre || 'Docente Asesor UNDC',
           coasesorNombre: meta.coasesor_nombre || undefined,
           tituloProyecto: expRow.titulo_tesis || meta.titulo || 'Proyecto de Investigación UNDC',
-          autoresTexto: meta.coautor_nombre
-            ? `${meta.tesista_nombre || 'Tesista UNDC'} y ${meta.coautor_nombre}`
-            : (meta.tesista_nombre || 'Tesista UNDC'),
-          programaEstudios: expRow.escuela_profesional || meta.escuela_profesional || 'Ingeniería de Sistemas',
-          presidente: jd.presidente_nombre || jurRow.presidente_id || 'Presidente Designado',
-          secretario: jd.secretario_nombre || jurRow.secretario_id || 'Secretario Designado',
-          vocal: jd.vocal_nombre || jurRow.vocal_id || 'Vocal Designado',
-          accesitario1: jd.accesitario_nombre || jd.accesitario1_nombre || 'Accesitario 1 Designado',
-          accesitario2: jd.accesitario2_nombre || 'Accesitario 2 Designado'
+          escuelaProfesional: expRow.escuela_profesional || meta.escuela_profesional || 'Ingeniería de Sistemas',
+          presidenteNombre: jd.presidente_nombre || jurRow.presidente_id || 'Presidente Designado',
+          secretarioNombre: jd.secretario_nombre || jurRow.secretario_id || 'Secretario Designado',
+          vocalNombre: jd.vocal_nombre || jurRow.vocal_id || 'Vocal Designado',
+          accesitario1Nombre: jd.accesitario_nombre || jd.accesitario1_nombre || 'Accesitario 1 Designado',
+          accesitario2Nombre: jd.accesitario2_nombre || 'Accesitario 2 Designado'
         });
 
         const safeBase = `RD_Jurado_${numeroResolucion.replace(/[^a-zA-Z0-9_-]/g, '_')}`;

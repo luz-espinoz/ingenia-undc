@@ -3408,7 +3408,8 @@ app.post('/api/resoluciones/generar-pdf', verifyMutationAuthMiddleware, async (r
       const sha256 = crypto.createHash('sha256').update(officialBuf).digest('hex');
       saved = { filename, sha256, sizeBytes: officialBuf.length };
     } else {
-      saved = saveGeneratedPdfToUploads(UPLOADS_DIR, safeBase, spec);
+      const generated = saveGeneratedPdfToUploads(UPLOADS_DIR, safeBase, spec);
+      saved = { filename: generated.filename, sha256: generated.sha256, sizeBytes: generated.buffer.length };
     }
     const hostHeader = req.get('host') || `localhost:${PORT}`;
     const protocol = req.protocol || 'http';
@@ -3463,7 +3464,7 @@ app.post('/api/resoluciones/generar-pdf', verifyMutationAuthMiddleware, async (r
         'resoluciones_firmadas_decanato',
         resId,
         saved.sha256,
-        JSON.stringify({ filename: saved.filename, url: fileUrl, sizeBytes: saved.buffer.length })
+        JSON.stringify({ filename: saved.filename, url: fileUrl, sizeBytes: saved.sizeBytes })
       ]
     ).catch(() => {});
 
@@ -3496,7 +3497,7 @@ app.post('/api/resoluciones/generar-pdf', verifyMutationAuthMiddleware, async (r
       ok: true,
       filename: saved.filename,
       originalName: `${safeBase}.pdf`,
-      size: saved.buffer.length,
+      size: saved.sizeBytes,
       mimeType: 'application/pdf',
       hashSha256: saved.sha256,
       url: fileUrl,
