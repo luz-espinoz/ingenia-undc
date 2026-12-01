@@ -7,9 +7,14 @@ server {
   # Subida de PDFs/ZIP (el backend acepta hasta ~40 MB en JSON)
   client_max_body_size 50m;
 
+  # DNS interno de Docker: resuelve el nombre de la API en cada petición,
+  # así Nginx arranca aunque la API aún no esté levantada.
+  resolver 127.0.0.11 valid=10s ipv6=off;
+
   # Proxy hacia la API por la red interna (API_UPSTREAM sin barra final)
   location /api/ {
-    proxy_pass ${API_UPSTREAM};
+    set $api_upstream ${API_UPSTREAM};
+    proxy_pass $api_upstream;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
