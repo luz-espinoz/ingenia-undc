@@ -1,4 +1,4 @@
-const BACKEND_ORIGIN = 'http://localhost:4000';
+import { buildApiUrl } from '../services/apiConfig';
 
 /**
  * Determina si una URL corresponde a un archivo binario real (backend /api/files, HTTP/S, data: o blob:)
@@ -27,15 +27,7 @@ export function getPdfDisplayName(url?: string | null, fallbackName = 'Documento
 
 function normalizeBackendFileUrl(url: string): string {
   if (url.startsWith('/api/files/') || url.startsWith('/api/plantillas/')) {
-    if (
-      typeof window !== 'undefined' &&
-      window.location &&
-      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
-      (window.location.port === '3000' || window.location.port === '5173' || window.location.port === '4173' || window.location.port === '4000')
-    ) {
-      return url;
-    }
-    return `${BACKEND_ORIGIN}${url}`;
+    return buildApiUrl(url);
   }
   return url;
 }

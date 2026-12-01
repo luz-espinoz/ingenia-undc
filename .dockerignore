@@ -1,0 +1,17 @@
+node_modules
+dist
+backend
+docs
+tests
+ENTREGA_AUDITORIA_INTEGRAL_GEDIPI
+.git
+.env
+.env.*
+*.pdf
+*.docx
+*.md
+*.html
+!index.html
+vite_*.txt
+init.sql
+docker-compose.yml

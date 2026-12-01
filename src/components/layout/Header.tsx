@@ -17,6 +17,7 @@ import {
 import { Usuario, RolUsuario, ExpedienteTitulacion } from '../../types';
 import { NotificationDropdown } from '../notifications/NotificationDropdown';
 import { dbService } from '../../services/db';
+import { buildApiUrl } from '../../services/apiConfig';
 import { proyectosApi } from '../../services/proyectosApi';
 import { emitAppToast } from '../common/ToastContainer';
 import { PerfilUsuarioModal } from '../common/PerfilUsuarioModal';
@@ -125,7 +126,7 @@ export const Header: React.FC<HeaderProps> = ({
     let isMounted = true;
     const checkDbHealth = async () => {
       try {
-        const res = await fetch('http://localhost:4000/api/health');
+        const res = await fetch(buildApiUrl('/api/health'));
         if (res.ok) {
           const data = await res.json();
           if (isMounted) setDbOnline(Boolean(data?.ok));

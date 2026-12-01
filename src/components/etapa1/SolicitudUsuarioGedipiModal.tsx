@@ -46,7 +46,7 @@ function normalizePublicCargoDownloadUrl(rawUrl?: string | null): string | null 
   if (!rawUrl) return null;
   let target = rawUrl.trim();
   if (target.startsWith('/api/')) {
-    const baseApi = resolveBackendApiUrl(); // e.g. http://localhost:4000/api or /api
+    const baseApi = resolveBackendApiUrl(); // '/api' o el valor de VITE_API_URL
     target = `${baseApi}${target.slice(4)}`;
   }
   const sep = target.includes('?') ? '&' : '?';

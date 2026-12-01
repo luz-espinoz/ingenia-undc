@@ -65,6 +65,7 @@ import {
 } from '../data/undcCatalogos';
 import { calcularSimilitudPropuesta } from '../utils/similitud';
 import { buildMinimalInstitutionalPdfDataUrl } from '../utils/pdfViewer';
+import { resolveBackendApiUrl } from './apiConfig';
 
 const STORAGE_KEYS = {
   USERS: 'gedipi_undc_users_v1',
@@ -98,22 +99,7 @@ export interface SyncOutboxItem {
   attempts: number;
 }
 
-export function resolveBackendApiUrl(): string {
-  const customOverride = (globalThis as any).__GEDIPI_API_URL__;
-  if (typeof customOverride === 'string' && customOverride.trim()) {
-    return customOverride.trim().replace(/\/+$/, '');
-  }
-  if (typeof window !== 'undefined' && window.location) {
-    const { hostname, port } = window.location;
-    if (
-      (hostname === 'localhost' || hostname === '127.0.0.1') &&
-      (port === '3000' || port === '5173' || port === '4173' || port === '4000')
-    ) {
-      return '/api';
-    }
-  }
-  return 'http://localhost:4000/api';
-}
+export { resolveBackendApiUrl };
 
 const BACKEND_API_URL = resolveBackendApiUrl();
 
