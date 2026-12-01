@@ -250,6 +250,7 @@ export interface TramiteMesaPartesItem {
   asunto: string;
   estado_std: EstadoTramiteMesaPartes;
   motivo_observacion?: string | null;
+  tipos_observados?: string[];
   cargo_pdf_url?: string | null;
   cargo_hash_sha256?: string | null;
   archivos_json: ArchivoTramiteMesaPartes[];
@@ -622,6 +623,11 @@ export interface ExpedienteTitulacion {
   resolucion_aprobacion_proyecto_data?: ResolucionDecanalData;
   resolucion_sustentacion_data?: ResolucionDecanalData;
   acta_sustentacion_data?: ActaSustentacionData;
+  calificaciones_sustentacion_detalladas?: {
+    presidente?: CalificacionSustentacionJurado;
+    secretario?: CalificacionSustentacionJurado;
+    vocal?: CalificacionSustentacionJurado;
+  };
   hoja_conformidad_data?: {
     firmada: boolean;
     fecha?: string;
@@ -629,6 +635,21 @@ export interface ExpedienteTitulacion {
     presidente_firma?: string;
     secretario_firma?: string;
     vocal_firma?: string;
+  };
+  firmas_conformidad_detalladas?: {
+    presidente?: FirmaConformidadJurado;
+    secretario?: FirmaConformidadJurado;
+    vocal?: FirmaConformidadJurado;
+  };
+  observacion_post_sustentacion?: {
+    observador: string;
+    motivo: string;
+    fecha: string;
+    plazo_limite?: string;
+    subsanado?: boolean;
+    archivo_corregido_url?: string;
+    archivo_corregido_nombre?: string;
+    fecha_subsanacion?: string;
   };
   dictamenes_detallados?: {
     presidente?: DictamenJuradoDetalle;
@@ -715,6 +736,7 @@ export type SubactividadEtapa5 =
   | 'VBO_ASESOR_INFORME_FINAL'
   | 'DICTAMEN_APTITUD_JURADO'
   | 'SUBSANACION_INFORME_FINAL'
+  | 'APTO_SUSTENTACION'
   | 'VALIDACION_TASAS_STD'
   | 'RESOLUCION_PROGRAMACION_SUSTENTACION'
   | 'NOTIFICACION_PROTOCOLAR_ETAPA6';
@@ -724,6 +746,25 @@ export type SubactividadEtapa6 =
   | 'ACTA_SUSTENTACION_GENERADA'
   | 'HOJA_CONFORMIDAD_FIRMADA'
   | 'PASE_ETAPA7_REPOSITORIO';
+
+export interface CalificacionSustentacionJurado {
+  cargo: 'Presidente' | 'Secretario' | 'Vocal';
+  jurado_id?: string;
+  jurado_nombre: string;
+  nota: number;
+  aprobado: boolean;
+  observaciones?: string;
+  fecha: string;
+}
+
+export interface FirmaConformidadJurado {
+  cargo: 'Presidente' | 'Secretario' | 'Vocal';
+  jurado_id?: string;
+  jurado_nombre: string;
+  estado: 'PENDIENTE' | 'FIRMADO' | 'OBSERVADO';
+  comentarios?: string;
+  fecha?: string;
+}
 
 export interface ActaSustentacionData {
   numero_acta: string;

@@ -195,7 +195,7 @@ export const SubidaInformeFinalPanel: React.FC<SubidaInformeFinalPanelProps> = (
                 ACTIVIDAD 5.1
               </span>
               <span className="text-xs text-blue-200">
-                Rol: Asesor / Tesista • Plataforma GEDIPI
+                Rol: Asesor / Tesista • Plataforma INGENIA UNDC
               </span>
             </div>
             <h3 className="text-base font-bold text-white mt-0.5">
@@ -220,7 +220,7 @@ export const SubidaInformeFinalPanel: React.FC<SubidaInformeFinalPanelProps> = (
             <div className="text-xs text-amber-900 space-y-1">
               <p className="font-bold text-sm">Firma y Visto Bueno del Asesor Requerida</p>
               <p>
-                Según el Art. 57 del Reglamento de Grados y Títulos de la UNDC, el tesista puede subir el Informe Final únicamente cuando cuente con la firma y V°B° digital del docente asesor registrado en GEDIPI.
+                Según el Art. 57 del Reglamento de Grados y Títulos de la UNDC, el tesista puede subir el Informe Final únicamente cuando cuente con la firma y V°B° digital del docente asesor registrado en INGENIA UNDC.
               </p>
               <p className="text-amber-800 font-semibold pt-1">
                 Actualmente en bandeja de <strong>{expediente.asesor_nombre} (Asesor / Coasesor)</strong> para otorgar su firma y V°B° digital.
@@ -391,7 +391,7 @@ export const SubidaInformeFinalPanel: React.FC<SubidaInformeFinalPanelProps> = (
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Verificación de Originalidad BOT GEDIPI:
+                Verificación de Originalidad BOT INGENIA UNDC:
               </label>
               <button
                 type="button"

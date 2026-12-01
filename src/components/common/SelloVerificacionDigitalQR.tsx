@@ -195,7 +195,7 @@ export const SelloVerificacionDigitalQR: React.FC<SelloVerificacionDigitalQRProp
             rel="noopener noreferrer"
             className="text-undc-primary font-mono font-bold hover:underline"
           >
-            {urlVerificacion}?hash={hashSha256.substring(0, 16)}
+            {urlVerificacion}?hash={String(hashSha256 || '').substring(0, 16)}
           </a>
         </span>
         <span className="font-mono text-emerald-700 font-bold">

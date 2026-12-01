@@ -457,7 +457,7 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
               <option value="">-- Ninguno / Tema de iniciativa libre --</option>
               {radarItems.map(r => (
                 <option key={r.id} value={r.codigo_publicacion}>
-                  {r.codigo_publicacion} — {r.titulo_problema.substring(0, 65)}...
+                  {r.codigo_publicacion} — {String(r.titulo_problema || '').substring(0, 65)}...
                 </option>
               ))}
             </select>
@@ -514,7 +514,7 @@ export const SolicitudAsesorSTDForm: React.FC<SolicitudAsesorSTDFormProps> = ({
             <span>Documentos Autogenerados para Mesa de Partes (STD):</span>
           </h5>
           <p className="text-[11px] text-slate-600">
-            La plataforma GEDIPI ha estructurado sus datos oficiales en los formatos reglamentarios de la UNDC. Puede previsualizarlos o descargarlos en PDF antes del envío formal:
+            La plataforma INGENIA UNDC ha estructurado sus datos oficiales en los formatos reglamentarios de la UNDC. Puede previsualizarlos o descargarlos en PDF antes del envío formal:
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

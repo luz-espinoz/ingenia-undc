@@ -88,7 +88,7 @@ export const Etapa1Workflow: React.FC<Etapa1WorkflowProps> = ({
   const activities = [
     {
       num: 1,
-      titulo: '1. Solicitar Usuario GEDIPI',
+      titulo: '1. Solicitar Usuario INGENIA UNDC',
       rol: 'Tesista ➔ Unidad',
       recurso: 'Correo Electrónico',
       icon: UserPlus
@@ -97,13 +97,13 @@ export const Etapa1Workflow: React.FC<Etapa1WorkflowProps> = ({
       num: 2,
       titulo: '2. Registro de Tesis y Datos',
       rol: 'Tesista',
-      recurso: 'GEDIPI',
+      recurso: 'INGENIA UNDC',
       icon: FileText
     },
     {
       num: 3,
       titulo: '3. Verificar Duplicidad BOT',
-      rol: 'BOT GEDIPI',
+      rol: 'BOT INGENIA UNDC',
       recurso: 'Motor AI en Vivo',
       icon: Sparkles
     },
@@ -166,7 +166,7 @@ export const Etapa1Workflow: React.FC<Etapa1WorkflowProps> = ({
               Etapa 1: Solicitud y Designación Oficial de Asesor
             </h2>
             <p className="text-xs sm:text-sm text-slate-200 mt-1 max-w-3xl leading-relaxed">
-              Flujo reglamentario de 8 actividades integradas: Creación de usuario GEDIPI, registro de propuesta, verificación automatizada de duplicidad con BOT, Formato A1 y FUT institucional, despacho por Mesa de Partes (STD), Informe Técnico de la Unidad y Resolución de Decanato.
+              Flujo reglamentario de 8 actividades integradas: Creación de usuario INGENIA UNDC, registro de propuesta, verificación automatizada de duplicidad con BOT, Formato A1 y FUT institucional, despacho por Mesa de Partes (STD), Informe Técnico de la Unidad y Resolución de Decanato.
             </p>
           </div>
 
@@ -177,7 +177,7 @@ export const Etapa1Workflow: React.FC<Etapa1WorkflowProps> = ({
               className="px-3.5 py-2 bg-undc-accent hover:bg-undc-accentHover text-slate-950 font-bold rounded-xl text-xs shadow transition-colors flex items-center justify-center gap-1.5"
             >
               <UserPlus className="w-4 h-4" />
-              <span>Solicitar Cuenta GEDIPI</span>
+              <span>Solicitar Cuenta INGENIA UNDC</span>
             </button>
             <button
               onClick={() => setAprobacionUserModalOpen(true)}
@@ -273,16 +273,16 @@ export const Etapa1Workflow: React.FC<Etapa1WorkflowProps> = ({
 
       {/* Dynamic Content of the Active SubStep */}
       <div className="space-y-4">
-        {/* Actividad 1: Solicitar y Aprobar Usuario GEDIPI */}
+        {/* Actividad 1: Solicitar y Aprobar Usuario INGENIA UNDC */}
         {activeSubStep === 1 && (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
             <div className="border-b pb-3 flex items-center justify-between">
               <div>
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-undc-primary bg-blue-50 px-2 py-0.5 rounded">
-                  Actividad 1.1: Creación de Cuenta GEDIPI
+                  Actividad 1.1: Creación de Cuenta INGENIA UNDC
                 </span>
                 <h3 className="text-base font-bold text-slate-900 mt-1">
-                  Solicitud y Acreditación de Usuario Tesista en GEDIPI
+                  Solicitud y Acreditación de Usuario Tesista en INGENIA UNDC
                 </h3>
                 <p className="text-xs text-slate-500">
                   El egresado solicita sus credenciales oficiales por correo electrónico y la Unidad de Investigación valida su expediente académico.
@@ -385,7 +385,7 @@ export const Etapa1Workflow: React.FC<Etapa1WorkflowProps> = ({
         )}
       </div>
 
-      {/* Modales de Gestión de Usuario GEDIPI */}
+      {/* Modales de Gestión de Usuario INGENIA UNDC */}
       <SolicitudUsuarioGedipiModal
         isOpen={solicitudUserModalOpen}
         onClose={() => setSolicitudUserModalOpen(false)}

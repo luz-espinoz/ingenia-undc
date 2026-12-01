@@ -1,11 +1,9 @@
-import React, { useState, useEffect, startTransition } from 'react';
+import React, { useState, useEffect, useRef, startTransition } from 'react';
 import {
   Lock,
-  Mail,
   Eye,
   EyeOff,
   User,
-  ChevronDown,
   ArrowRight,
   GraduationCap,
   Building2,
@@ -22,14 +20,10 @@ import {
   UserCheck,
   UserPlus,
   FileText,
-  Pencil,
-  Radar,
-  Search,
-  HelpCircle,
   LogIn,
+  Monitor,
   X,
   Download,
-  ExternalLink,
   CheckCircle2
 } from 'lucide-react';
 import { Usuario, RolUsuario } from '../../types';
@@ -37,8 +31,7 @@ import { dbService } from '../../services/db';
 import { proyectosApi, resolveBackendApiUrl } from '../../services/proyectosApi';
 import { SolicitudUsuarioGedipiModal, GoogleAccountPrefill } from '../etapa1/SolicitudUsuarioGedipiModal';
 import { GoogleSignInButton } from './GoogleSignInButton';
-import { PublicPortalPanel, PublicPortalTab } from './PublicPortalPanel';
-import { MANUALES_OFICIALES_GEDIPI, ESCUELAS_Y_PROGRAMAS_UNDC, CATALOGO_MODALIDADES_RCU068 } from '../../data/undcCatalogos';
+import { MANUALES_OFICIALES_GEDIPI } from '../../data/undcCatalogos';
 
 interface LoginViewProps {
   onLoginSuccess: (user: Usuario) => void;
@@ -220,7 +213,7 @@ export const ROLES_CATALOG: RoleQuickCard[] = [
 ];
 
 const MANUALES_PORTAL = [
-  { codigo: '001', nombre: 'Manual 001 Investigador Estudiante', audiencia: 'Estudiantes y Egresados (Pregrado y Posgrado)' },
+  { codigo: '001', nombre: 'Manual 001 Investigador Estudiante', audiencia: 'Estudiantes y Egresados de Pregrado' },
   { codigo: '002', nombre: 'Manual 002 Investigador Docente', audiencia: 'Docentes Ordinarios, Investigadores y Contratados' },
   { codigo: '003', nombre: 'Manual 003 Jurado', audiencia: 'Miembros de Jurado Evaluador (Presidente, Secretario, Vocal)' },
   { codigo: '004', nombre: 'Manual 004 Asesor', audiencia: 'Docentes Asesores y Coasesores de Investigación' },
@@ -228,25 +221,54 @@ const MANUALES_PORTAL = [
   { codigo: '006', nombre: 'Manual 006 Administrador', audiencia: 'Administrador OTI, Biblioteca Central y Mesa de Partes' }
 ];
 
-type PortalSection = 'none' | 'como-hacer' | 'categorias' | PublicPortalTab;
+const REMEMBER_USER_KEY = 'ingenia_remember_identifier';
+const REMEMBERED_ACCOUNTS_KEY = 'ingenia_remembered_accounts';
+const REMEMBER_PREF_KEY = 'ingenia_remember_enabled';
+
+interface RememberedAccount {
+  identifier: string;
+  nombre: string;
+  rol: string;
+  portalMode: 'GEDIPI' | 'STD';
+}
 
 export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   const [logoSrc, setLogoSrc] = useState('/logo-undc.png');
   const [serverOnline, setServerOnline] = useState<boolean>(false);
-  const [activeSection, setActiveSection] = useState<PortalSection>('none');
-  const [categoriasOpen, setCategoriasOpen] = useState(false);
-  const [selectedCategoria, setSelectedCategoria] = useState<string>('TODAS');
+  const [isManualesOpen, setIsManualesOpen] = useState(false);
   const [selectedManualCode, setSelectedManualCode] = useState<string | null>(null);
+  const usernameInputRef = useRef<HTMLInputElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
 
   // Login modal & credential state
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [accessMode, setAccessMode] = useState<'form' | 'quick'>('form');
-  const [selectedRole, setSelectedRole] = useState<RolUsuario>('Tesista');
-  const [email, setEmail] = useState('carlos.mendoza@undc.edu.pe');
-  const [password, setPassword] = useState('undc.2026');
+  const [portalMode, setPortalMode] = useState<'GEDIPI' | 'STD'>('GEDIPI');
+  const [rememberedAccounts, setRememberedAccounts] = useState<RememberedAccount[]>(() => {
+    try {
+      const raw = localStorage.getItem(REMEMBERED_ACCOUNTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((a: any) => a && a.identifier) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [email, setEmail] = useState<string>(() => {
+    try {
+      return localStorage.getItem(REMEMBER_USER_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [rememberSession, setRememberSession] = useState<boolean>(() => {
+    try {
+      const savedPref = localStorage.getItem(REMEMBER_PREF_KEY);
+      return savedPref === null ? true : savedPref === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
-  const [quickTab, setQuickTab] = useState<'academico' | 'autoridades' | 'gestion'>('academico');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // First login password update
@@ -294,18 +316,84 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     else if (logoSrc === '/logo-undc.jpg') setLogoSrc('/logo-undc.svg');
   };
 
-  const handleRoleSelectChange = (newRole: RolUsuario) => {
-    setSelectedRole(newRole);
-    const found = ROLES_CATALOG.find(r => r.rol === newRole);
-    if (found) {
-      setEmail(found.defaultEmail);
-      setPassword('undc.2026');
-      setError('');
+  const focusLoginCard = (mode: 'GEDIPI' | 'STD') => {
+    setPortalMode(mode);
+    setError('');
+    setForgotMode(false);
+    setPendingFirstLoginUser(null);
+    usernameInputRef.current?.focus();
+    usernameInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const persistRememberPreference = async (identifier: string, user?: Usuario) => {
+    const cleanId = identifier.trim();
+    try {
+      localStorage.setItem(REMEMBER_PREF_KEY, String(rememberSession));
+      if (rememberSession && cleanId) {
+        localStorage.setItem(REMEMBER_USER_KEY, cleanId);
+        const nextEntry: RememberedAccount = {
+          identifier: cleanId,
+          nombre: user?.nombre || cleanId,
+          rol: user?.rol || 'Usuario',
+          portalMode
+        };
+        setRememberedAccounts(prev => {
+          const filtered = prev.filter(
+            item => item.identifier.toLowerCase() !== cleanId.toLowerCase()
+          );
+          const updated = [nextEntry, ...filtered].slice(0, 8);
+          try {
+            localStorage.setItem(REMEMBERED_ACCOUNTS_KEY, JSON.stringify(updated));
+          } catch {
+            // ignore quota errors
+          }
+          return updated;
+        });
+      } else {
+        localStorage.removeItem(REMEMBER_USER_KEY);
+      }
+    } catch {
+      // ignore storage errors
     }
+
+    // Notificar al gestor nativo de contraseñas del navegador (Chrome/Edge) en SPAs
+    if (rememberSession && cleanId && password) {
+      try {
+        const CredCtor = (window as any).PasswordCredential;
+        if (CredCtor && navigator.credentials?.store) {
+          const cred = new CredCtor({
+            id: cleanId,
+            password,
+            name: user?.nombre || cleanId
+          });
+          await navigator.credentials.store(cred);
+        }
+      } catch {
+        // El navegador puede bloquear o no soportar PasswordCredential; ignorar sin fallar
+      }
+    }
+  };
+
+  const removeRememberedAccount = (identifierToRemove: string) => {
+    setRememberedAccounts(prev => {
+      const updated = prev.filter(
+        item => item.identifier.toLowerCase() !== identifierToRemove.toLowerCase()
+      );
+      try {
+        localStorage.setItem(REMEMBERED_ACCOUNTS_KEY, JSON.stringify(updated));
+        if (localStorage.getItem(REMEMBER_USER_KEY)?.toLowerCase() === identifierToRemove.toLowerCase()) {
+          localStorage.removeItem(REMEMBER_USER_KEY);
+        }
+      } catch {
+        // ignore
+      }
+      return updated;
+    });
   };
 
   const handleFormLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    setShowPassword(false);
     setIsSubmitting(true);
     setError('');
     setGoogleTramiteState(null);
@@ -328,12 +416,13 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       const apiRes = await proyectosApi.loginBackend(identifierToAuth, password);
       if (apiRes?.token && apiRes?.user) {
         sessionStorage.setItem('gedipi_auth_token', apiRes.token);
-        await dbService.syncFromPostgres().catch(() => {});
+        await dbService.syncFromPostgres().catch(() => { });
         const syncedUser: Usuario = {
           ...apiRes.user,
           nombre: apiRes.user.nombre || apiRes.user.nombres_apellidos || identifierToAuth
         };
-        dbService.setCurrentUser(syncedUser);
+        await persistRememberPreference(cleanInput, syncedUser);
+        dbService.setCurrentUser(syncedUser, apiRes.token);
         if (syncedUser.debe_cambiar_password || syncedUser.debe_cambiar_clave) {
           setPendingFirstLoginUser(syncedUser);
           setFirstLoginError('');
@@ -341,7 +430,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           return;
         }
         sessionStorage.setItem('gedipi_is_logged_in', 'true');
-        setIsLoginOpen(false);
         startTransition(() => {
           onLoginSuccess(syncedUser);
         });
@@ -359,6 +447,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
 
     const authResult = dbService.loginByCredentials(identifierToAuth, password);
     if (authResult.user) {
+      await persistRememberPreference(cleanInput, authResult.user);
       if (authResult.user.debe_cambiar_clave || authResult.user.debe_cambiar_password) {
         setPendingFirstLoginUser(authResult.user);
         setFirstLoginError('');
@@ -366,7 +455,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         return;
       }
       sessionStorage.setItem('gedipi_is_logged_in', 'true');
-      setIsLoginOpen(false);
       startTransition(() => {
         onLoginSuccess(authResult.user!);
       });
@@ -385,10 +473,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       const res = await proyectosApi.loginGoogleBackend(credential);
       if (res.status === 'AUTHENTICATED') {
         sessionStorage.setItem('gedipi_auth_token', res.token);
-        await dbService.syncFromPostgres().catch(() => {});
-        dbService.setCurrentUser(res.user);
+        await dbService.syncFromPostgres().catch(() => { });
+        dbService.setCurrentUser(res.user, res.token);
         sessionStorage.setItem('gedipi_is_logged_in', 'true');
-        setIsLoginOpen(false);
         startTransition(() => {
           onLoginSuccess(res.user);
         });
@@ -437,42 +524,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     return `${base}${base.includes('?') ? '&' : '?'}download=1`;
   };
 
-  const handleQuickLogin = (card: RoleQuickCard) => {
-    const allUsers = dbService.getUsers();
-    const targetUser = allUsers.find(u => u.id === card.userId) || allUsers.find(u => u.rol === card.rol);
-    if (targetUser) {
-      dbService.setCurrentUser(targetUser);
-      dbService.authenticateSessionWithBackend(targetUser).catch(() => {});
-      sessionStorage.setItem('gedipi_is_logged_in', 'true');
-      setIsLoginOpen(false);
-      startTransition(() => {
-        onLoginSuccess(targetUser);
-      });
-    } else {
-      dbService.switchRole(card.rol);
-      const currentUser = dbService.getCurrentUser();
-      sessionStorage.setItem('gedipi_is_logged_in', 'true');
-      setIsLoginOpen(false);
-      startTransition(() => {
-        onLoginSuccess(currentUser);
-      });
-    }
-  };
-
-  const filteredCards = ROLES_CATALOG.filter(card => {
-    if (quickTab === 'academico') return ['Tesista', 'Asesor / Coasesor', 'Biblioteca Central'].includes(card.rol);
-    if (quickTab === 'autoridades')
-      return [
-        'Unidad de Investigación',
-        'Comité de Investigación',
-        'Jurado Evaluador',
-        'Decanato',
-        'Mesa de Partes (STD)'
-      ].includes(card.rol);
-    return ['OPP', 'DGA', 'Oficina de Abastecimiento', 'Contabilidad / Tesorería'].includes(card.rol);
-  });
-
-  const radarCount = dbService.getRadarPertinencia().filter(r => r.estado === 'VIGENTE').length;
   const activeManual = selectedManualCode
     ? MANUALES_PORTAL.find(m => m.codigo === selectedManualCode)
     : null;
@@ -482,7 +533,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
 
   const descargarManualHTML = (codigo: string, nombre: string) => {
     const info = MANUALES_OFICIALES_GEDIPI.find(m => m.codigo === codigo);
-    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${nombre}</title><style>body{font-family:Arial,sans-serif;max-width:820px;margin:32px auto;color:#1e293b;line-height:1.6}h1{color:#0b5394;border-bottom:3px solid #ffc107;padding-bottom:8px}.tag{background:#e0f2fe;color:#0b5394;padding:4px 10px;border-radius:6px;font-weight:bold;font-size:12px}</style></head><body><span class="tag">UNDC — PLATAFORMA GEDIPI</span><h1>${nombre}</h1><p><strong>Audiencia / Rol:</strong> ${info?.rol || ''}</p><p>${info?.descripcion || ''}</p><h3>Contenidos Clave del Manual Oficial</h3><ul>${(info?.capitulosClave || []).map(c => `<li>${c}</li>`).join('')}</ul></body></html>`;
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${nombre}</title><style>body{font-family:Arial,sans-serif;max-width:820px;margin:32px auto;color:#1e293b;line-height:1.6}h1{color:#0b5394;border-bottom:3px solid #ffc107;padding-bottom:8px}.tag{background:#e0f2fe;color:#0b5394;padding:4px 10px;border-radius:6px;font-weight:bold;font-size:12px}</style></head><body><span class="tag">UNDC — PLATAFORMA INGENIA UNDC</span><h1>${nombre}</h1><p><strong>Audiencia / Rol:</strong> ${info?.rol || ''}</p><p>${info?.descripcion || ''}</p><h3>Contenidos Clave del Manual Oficial</h3><ul>${(info?.capitulosClave || []).map(c => `<li>${c}</li>`).join('')}</ul></body></html>`;
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -493,55 +544,70 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   };
 
   return (
-    <div className="min-h-screen bg-[#f4f6f9] text-slate-800 font-sans flex flex-col">
-      {/* 1. BARRA SUPERIOR BLANCA OFICIAL GEDIPI UNDC */}
-      <header className="bg-white border-b border-slate-200 shadow-sm sticky top-0 z-30">
+    <div className="min-h-screen bg-[#083e70] text-slate-800 font-sans flex flex-col">
+      {/* 1. BARRA SUPERIOR AZUL INSTITUCIONAL UNDC (#0b5394) */}
+      <header className="bg-[#0b5394] border-b-2 border-[#083e70] shadow-md sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <img
-              src={logoSrc}
-              onError={handleLogoError}
-              alt="Escudo Universidad Nacional de Cañete"
-              className="w-11 h-11 object-contain flex-shrink-0"
-            />
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white p-1 flex items-center justify-center shadow-sm border-2 border-amber-400/90 flex-shrink-0">
+              <img
+                src={logoSrc}
+                onError={handleLogoError}
+                alt="Escudo Universidad Nacional de Cañete"
+                className="w-full h-full object-contain"
+              />
+            </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-sm sm:text-base font-black text-[#0b5394] tracking-tight truncate">
-                  GEDIPI <span className="font-semibold text-slate-600">(Gestión Digital de Procesos de Investigación)</span>
+                <h1 className="text-base sm:text-lg font-black text-white tracking-tight truncate">
+                  INGENIA UNDC
                 </h1>
-              </div>
-              <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                <span>Universidad Nacional de Cañete — Vicerrectorado de Investigación</span>
                 <span
-                  className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[10px] font-bold border ${
+                  className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                     serverOnline
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                      : 'bg-amber-50 border-amber-200 text-amber-700'
+                      ? 'bg-emerald-500/20 border-emerald-300/60 text-emerald-100'
+                      : 'bg-amber-500/20 border-amber-300/60 text-amber-100'
                   }`}
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full ${serverOnline ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full ${serverOnline ? 'bg-emerald-400 animate-pulse' : 'bg-amber-300'}`} />
                   {serverOnline ? 'En línea' : 'Modo Local'}
                 </span>
               </div>
+              <p className="text-[11px] sm:text-xs text-sky-100/90 truncate">
+                Plataforma de Gestión de Investigación y Titulación
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
             <button
               type="button"
+              onClick={() => focusLoginCard('STD')}
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border transition-all ${
+                portalMode === 'STD'
+                  ? 'text-white bg-teal-700/90 border-teal-300/70 shadow-xs'
+                  : 'text-white/95 bg-white/10 hover:bg-white/20 border-white/25'
+              }`}
+              title="Acceso al Portal de Trámite Documentario — Mesa de Partes Virtual UNDC"
+            >
+              <FileText className="w-3.5 h-3.5 text-teal-200" />
+              <span>Mesa de Partes Virtual (STD)</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setSolicitudGooglePrefill(null);
                 setIsSolicitudModalOpen(true);
               }}
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#0b5394] hover:bg-blue-50 rounded-md border border-[#0b5394]/30 transition-colors"
+              className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white/95 bg-white/10 hover:bg-white/20 rounded-lg border border-white/25 transition-colors"
             >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Solicitar acceso</span>
+              <UserPlus className="w-3.5 h-3.5 text-sky-200" />
+              <span>Solicitar acceso (FUT)</span>
             </button>
             <button
               type="button"
-              onClick={() => setIsLoginOpen(true)}
-              className="px-4 py-2 bg-[#0b5ed7] hover:bg-[#094db3] text-white text-xs sm:text-sm font-black rounded-md shadow-sm inline-flex items-center gap-2 tracking-wide transition-colors"
+              onClick={() => focusLoginCard('GEDIPI')}
+              className="px-4 py-2 bg-white hover:bg-sky-50 text-[#0b5394] text-xs sm:text-sm font-black rounded-lg shadow-sm inline-flex items-center gap-2 tracking-wide transition-colors"
             >
               <LogIn className="w-4 h-4" />
               <span>INICIAR SESIÓN</span>
@@ -550,311 +616,584 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         </div>
       </header>
 
-      {/* 2. CONTENIDO CENTRAL PORTADA GEDIPI */}
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5 flex-1">
-        {/* TRES GRANDES BLOQUES HORIZONTALES DE COLORES */}
-        <section className="space-y-3" aria-label="Accesos principales GEDIPI">
-          {/* Bloque 1: Verde Oscuro */}
-          <button
-            type="button"
-            onClick={() => setActiveSection(prev => (prev === 'buscador' ? 'none' : 'buscador'))}
-            className="w-full text-left bg-[#146c43] hover:bg-[#115c39] text-white rounded-md p-5 sm:p-6 shadow-sm transition-all flex items-center justify-between gap-4 border-l-8 border-[#0b3d26]"
+      {/* 2. PORTADA PRINCIPAL CON FOTO DE TITULADOS UNDC + VELO AZUL INSTITUCIONAL (#0b5394) */}
+      <main className="relative flex-1 flex flex-col items-center justify-center px-4 py-7 sm:py-10 overflow-hidden bg-[#083e70]">
+        {/* Fondo panorámico con fotografía de titulados UNDC y velo azul institucional */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+          <img
+            src="/titulados-undc.png"
+            alt=""
+            className="absolute inset-0 w-full h-full object-cover object-[center_20%] scale-[1.01]"
+          />
+          {/* Velo elegante en el tono exacto #0b5394 para armonizar y dar legibilidad sin blanquear */}
+          <div className="absolute inset-0 bg-gradient-to-br from-[#0b5394]/65 via-[#0b5394]/50 to-[#062b50]/80" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(8,62,112,0.35)_0%,rgba(6,43,80,0.65)_100%)]" />
+
+          {/* Ondas sutiles en el mismo tono azul institucional #0b5394 / #083e70 */}
+          <svg
+            viewBox="0 0 600 320"
+            className="absolute -top-6 -left-10 w-[320px] sm:w-[440px] opacity-80"
+            fill="none"
           >
-            <div className="flex items-center gap-4 min-w-0">
-              <div className="w-12 h-12 rounded-md bg-white/15 flex items-center justify-center flex-shrink-0">
-                <FileText className="w-7 h-7 text-white" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-lg sm:text-xl font-black tracking-wide uppercase">
-                  PROYECTOS DE INVESTIGACIÓN
-                </h2>
-                <p className="text-xs sm:text-sm text-emerald-100 mt-0.5">
-                  Explore tesis, proyectos docentes y líneas registradas en la Universidad Nacional de Cañete.
+            <path
+              d="M0,0 L480,0 C360,40 280,145 140,185 C65,206 20,245 0,295 Z"
+              fill="#0b5394"
+              fillOpacity="0.68"
+            />
+            <path
+              d="M0,0 L560,0 C455,20 385,78 295,95 C190,115 115,65 0,130 Z"
+              fill="#ffffff"
+              fillOpacity="0.08"
+            />
+          </svg>
+
+          <svg
+            viewBox="0 0 600 380"
+            className="absolute -bottom-8 -right-8 w-[340px] sm:w-[480px] opacity-85"
+            fill="none"
+          >
+            <path
+              d="M600,380 L110,380 C210,330 285,260 355,180 C430,95 495,35 600,15 Z"
+              fill="#083e70"
+              fillOpacity="0.72"
+            />
+            <path
+              d="M600,380 L230,380 C340,325 405,245 485,155 C525,110 560,80 600,65 Z"
+              fill="#ffffff"
+              fillOpacity="0.07"
+            />
+          </svg>
+        </div>
+
+        {/* TARJETA CENTRAL DE INICIO DE SESIÓN */}
+        <section
+          aria-label="Inicio de sesión INGENIA UNDC"
+          className="relative z-10 w-full max-w-[430px] bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_24px_60px_rgba(6,32,64,0.42)] border border-white/80 px-6 py-6 sm:px-7 sm:py-7"
+        >
+          {/* Cabecera institucional dentro de la tarjeta */}
+          <div className="flex flex-col items-center text-center">
+            <div className="flex items-center gap-3">
+              <img
+                src={logoSrc}
+                onError={handleLogoError}
+                alt="Escudo UNDC"
+                className="w-11 h-11 object-contain"
+              />
+              <div className="h-9 w-px bg-slate-200" />
+              <div className="text-left leading-tight">
+                <p className="text-xl font-black text-[#0b5394] tracking-tight leading-none">UNDC</p>
+                <p className="text-[11px] font-medium text-slate-600 mt-0.5 leading-tight">
+                  Universidad Nacional<br />de Cañete
                 </p>
               </div>
             </div>
-            <ArrowRight className="w-5 h-5 flex-shrink-0 opacity-85" />
-          </button>
 
-          {/* Bloque 2: Celeste / Turquesa */}
-          <button
-            type="button"
-            onClick={() => setActiveSection(prev => (prev === 'como-hacer' ? 'none' : 'como-hacer'))}
-            className="w-full text-left bg-[#0aa2c0] hover:bg-[#088aa4] text-white rounded-md p-5 sm:p-6 shadow-sm transition-all flex items-center justify-between gap-4 border-l-8 border-[#06687c]"
-          >
-            <div className="flex items-center gap-4 min-w-0">
-              <div className="w-12 h-12 rounded-md bg-white/20 flex items-center justify-center flex-shrink-0">
-                <Pencil className="w-7 h-7 text-white" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-lg sm:text-xl font-black tracking-wide uppercase">
-                  CÓMO HACER UN PROYECTO
-                </h2>
-                <p className="text-xs sm:text-sm text-cyan-50 mt-0.5">
-                  Guía paso a paso según RCU N° 068-2026 y RCO N° 503-2025 (Pregrado, Posgrado y TSP).
-                </p>
-              </div>
-            </div>
-            <ArrowRight className="w-5 h-5 flex-shrink-0 opacity-85" />
-          </button>
+            <h2 className="mt-3 text-2xl font-black text-[#0b5394] tracking-tight">
+              Ingenia UNDC
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Plataforma de Gestión de Investigación y Titulación
+            </p>
+          </div>
 
-          {/* Bloque 3: Amarillo / Dorado */}
-          <button
-            type="button"
-            onClick={() => setActiveSection(prev => (prev === 'radar' ? 'none' : 'radar'))}
-            className="w-full text-left bg-[#ffc107] hover:bg-[#efb300] text-slate-900 rounded-md p-5 sm:p-6 shadow-sm transition-all flex items-center justify-between gap-4 border-l-8 border-[#b78800]"
-          >
-            <div className="flex items-center gap-4 min-w-0">
-              <div className="w-12 h-12 rounded-md bg-slate-900/10 flex items-center justify-center flex-shrink-0">
-                <Radar className="w-7 h-7 text-slate-900" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-lg sm:text-xl font-black tracking-wide uppercase">
-                  RADAR DE PERTINENCIA ({String(radarCount).padStart(2, '0')} - Si aún no tienes problema de investigación, puedes acceder al radar)
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-800/85 mt-0.5 font-medium">
-                  Banco oficial de problemas prioritarios publicados por la Unidad de Investigación UNDC.
-                </p>
-              </div>
-            </div>
-            <ArrowRight className="w-5 h-5 flex-shrink-0 text-slate-900" />
-          </button>
-        </section>
-
-        {/* BARRA AZUL INTERMEDIA */}
-        <nav className="bg-[#0b5394] text-white rounded-md shadow-sm relative z-20" aria-label="Navegación pública GEDIPI">
-          <div className="flex flex-wrap items-center divide-y sm:divide-y-0 sm:divide-x divide-white/20 text-xs font-black tracking-wide uppercase">
-            <div className="relative">
+          {/* Selector de Modo: Portal INGENIA (UI) vs Mesa de Partes (STD) */}
+          {!pendingFirstLoginUser && !forgotMode && (
+            <div className="mt-4 grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200/80 text-xs font-bold">
               <button
                 type="button"
-                onClick={() => setCategoriasOpen(prev => !prev)}
-                className={`px-5 py-3.5 inline-flex items-center gap-2 hover:bg-white/10 transition-colors ${
-                  activeSection === 'categorias' ? 'bg-white/15' : ''
+                onClick={() => setPortalMode('GEDIPI')}
+                className={`py-2 px-2 rounded-lg transition-all inline-flex items-center justify-center gap-1.5 ${
+                  portalMode === 'GEDIPI'
+                    ? 'bg-white text-[#0b5394] shadow-xs border border-slate-200/60'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <span>CATEGORÍAS</span>
-                <ChevronDown className="w-4 h-4" />
+                <Monitor className="w-3.5 h-3.5 text-[#0b5394]" />
+                <span>Portal INGENIA (UI)</span>
               </button>
-              {categoriasOpen && (
-                <div className="absolute left-0 top-full mt-1 w-64 bg-white text-slate-800 rounded-md shadow-xl border border-slate-200 py-1 z-30 normal-case">
-                  {['TODAS', 'PREGRADO', 'POSGRADO', 'SEGUNDA_ESPECIALIDAD', 'PROYECTOS DOCENTES'].map(cat => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => {
-                        setSelectedCategoria(cat);
-                        setCategoriasOpen(false);
-                        setActiveSection('categorias');
-                      }}
-                      className="w-full text-left px-4 py-2 text-xs font-bold hover:bg-blue-50 text-slate-700"
-                    >
-                      {cat.replace('_', ' ')}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setActiveSection('buscador')}
-              className={`px-5 py-3.5 inline-flex items-center gap-2 hover:bg-white/10 transition-colors ${
-                activeSection === 'buscador' ? 'bg-white/15' : ''
-              }`}
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span>BUSCAR INVESTIGADOR</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveSection('buscador')}
-              className="px-5 py-3.5 inline-flex items-center gap-2 hover:bg-white/10 transition-colors"
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>BUSCAR PROYECTO</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveSection('verificar')}
-              className={`px-5 py-3.5 inline-flex items-center gap-2 hover:bg-white/10 transition-colors ${
-                activeSection === 'verificar' ? 'bg-white/15' : ''
-              }`}
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-              <span>AYUDA / VERIFICACIÓN QR</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveSection('cartelera')}
-              className={`px-5 py-3.5 inline-flex items-center gap-2 hover:bg-white/10 transition-colors ${
-                activeSection === 'cartelera' ? 'bg-white/15' : ''
-              }`}
-            >
-              <span>SUSTENTACIONES 72H</span>
-            </button>
-          </div>
-        </nav>
-
-        {/* PANEL INTERACTIVO SEGÚN BLOQUE O OPCIÓN SELECCIONADA */}
-        {activeSection !== 'none' && (
-          <section className="bg-white rounded-md border border-slate-200 shadow-sm p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-              <h3 className="text-sm font-black text-[#0b5394] uppercase">
-                {activeSection === 'como-hacer'
-                  ? 'Cómo Hacer un Proyecto de Investigación — Reglamento RCU N° 068-2026'
-                  : activeSection === 'categorias'
-                  ? `Catálogo de Modalidades y Escuelas UNDC (${selectedCategoria})`
-                  : activeSection === 'radar'
-                  ? 'Radar de Pertinencia UNDC — Problemas Prioritarios'
-                  : activeSection === 'verificar'
-                  ? 'Mesa de Ayuda y Verificación de Autenticidad (QR / Hash)'
-                  : activeSection === 'cartelera'
-                  ? 'Cartelera Pública de Sustentaciones (72h)'
-                  : 'Buscador Público de Investigadores y Proyectos UNDC'}
-              </h3>
               <button
                 type="button"
-                onClick={() => setActiveSection('none')}
-                className="text-xs font-bold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"
+                onClick={() => setPortalMode('STD')}
+                className={`py-2 px-2 rounded-lg transition-all inline-flex items-center justify-center gap-1.5 ${
+                  portalMode === 'STD'
+                    ? 'bg-white text-teal-800 shadow-xs border border-slate-200/60'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                <X className="w-4 h-4" /> Cerrar
+                <FileText className="w-3.5 h-3.5 text-teal-600" />
+                <span>Mesa de Partes (STD)</span>
               </button>
             </div>
+          )}
 
-            {activeSection === 'como-hacer' && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                {[
-                  {
-                    paso: '1. Registro e Idea',
-                    desc: 'Inicie sesión o elija un tema del Radar de Pertinencia, seleccione su modalidad y genere el Formato N° 01.'
-                  },
-                  {
-                    paso: '2. Anteproyecto, Jurado y Avances',
-                    desc: 'Suba su anteproyecto para V°B° del Asesor, obtenga terna de 3 jurados y presente sus 3 informes parciales (90/180/270 días).'
-                  },
-                  {
-                    paso: '3. Informe Final, Defensa y Repositorio',
-                    desc: 'Valide similitud (RCO 503-2025), sustente ante jurado, obtenga Anexo 9 y publique en ALICIA / RENATI.'
+          {/* Contenido del formulario / primer ingreso / recuperación */}
+          <div className="mt-4">
+            {pendingFirstLoginUser ? (
+              <form
+                onSubmit={async e => {
+                  e.preventDefault();
+                  setFirstLoginError('');
+                  if (newPass1.trim().length < 6) {
+                    setFirstLoginError('La nueva contraseña debe tener al menos 6 caracteres.');
+                    return;
                   }
-                ].map(item => (
-                  <div key={item.paso} className="p-4 rounded-md bg-cyan-50 border border-cyan-200">
-                    <p className="font-black text-cyan-900">{item.paso}</p>
-                    <p className="text-slate-700 mt-1 leading-relaxed">{item.desc}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {activeSection === 'categorias' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                <div className="space-y-2">
-                  <p className="font-black text-[#0b5394] uppercase">Modalidades Permitidas</p>
-                  {CATALOGO_MODALIDADES_RCU068.filter(
-                    m =>
-                      selectedCategoria === 'TODAS' ||
-                      m.nivelPermitido.includes(selectedCategoria as any)
-                  ).map(m => (
-                    <div key={m.modalidad} className="p-2.5 rounded border border-slate-200 bg-slate-50">
-                      <p className="font-bold text-slate-900">{m.modalidad}</p>
-                      <p className="text-slate-600 text-[11px]">
-                        Max. autores: {m.maxAutores} • Similitud {'<='} {m.umbralSimilitudMaximo}% • Jurados: {m.juradosTitulares}+{m.juradosAccesitarios}
-                      </p>
-                    </div>
-                  ))}
+                  if (newPass1 !== newPass2) {
+                    setFirstLoginError('Las contraseñas ingresadas no coinciden.');
+                    return;
+                  }
+                  try {
+                    await fetch(`${resolveBackendApiUrl()}/auth/change-password`, {
+                      method: 'POST',
+                      headers: dbService.getAuthHeaders(),
+                      body: JSON.stringify({
+                        userId: pendingFirstLoginUser.id,
+                        email: pendingFirstLoginUser.email,
+                        username: pendingFirstLoginUser.username,
+                        newPassword: newPass1.trim()
+                      })
+                    });
+                  } catch {
+                    // fallback local
+                  }
+                  dbService.cambiarPasswordPrimerAcceso(pendingFirstLoginUser.id, newPass1.trim());
+                  const updatedUser: Usuario = {
+                    ...pendingFirstLoginUser,
+                    debe_cambiar_clave: false,
+                    debe_cambiar_password: false
+                  };
+                  dbService.setCurrentUser(updatedUser, sessionStorage.getItem('gedipi_auth_token') || undefined);
+                  sessionStorage.setItem('gedipi_is_logged_in', 'true');
+                  setPendingFirstLoginUser(null);
+                  startTransition(() => onLoginSuccess(updatedUser));
+                }}
+                className="space-y-3"
+              >
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                  <strong>Primer ingreso:</strong> Bienvenido(a) {pendingFirstLoginUser.nombre}. Por seguridad, defina su contraseña personal.
                 </div>
-                <div className="space-y-2">
-                  <p className="font-black text-[#0b5394] uppercase">Escuelas y Programas UNDC</p>
-                  {ESCUELAS_Y_PROGRAMAS_UNDC.map(ep => (
-                    <div key={ep.id} className="p-2.5 rounded border border-slate-200 bg-slate-50 flex items-center justify-between">
-                      <span className="font-bold">{ep.nombre}</span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-[#0b5394]">{ep.nivel}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {(activeSection === 'radar' ||
-              activeSection === 'buscador' ||
-              activeSection === 'verificar' ||
-              activeSection === 'cartelera' ||
-              activeSection === 'guias') && (
-              <div className="rounded-md bg-[#0b1b36] p-4 text-white">
-                <PublicPortalPanel
-                  activeTab={activeSection as PublicPortalTab}
-                  onSelectRadarCode={code => {
-                    try {
-                      localStorage.setItem('gedipi_radar_code_selected', code);
-                    } catch {
-                      // ignore
-                    }
-                    setIsLoginOpen(true);
-                  }}
+                {firstLoginError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">{firstLoginError}</div>
+                )}
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPass1}
+                  onChange={e => setNewPass1(e.target.value)}
+                  placeholder="Nueva contraseña (mín. 6 caracteres)"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:ring-2 focus:ring-[#0b5394]/25 focus:border-[#0b5394] outline-none"
                 />
-              </div>
-            )}
-          </section>
-        )}
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPass2}
+                  onChange={e => setNewPass2(e.target.value)}
+                  placeholder="Confirmar nueva contraseña"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:ring-2 focus:ring-[#0b5394]/25 focus:border-[#0b5394] outline-none"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingFirstLoginUser(null)}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold text-xs hover:bg-slate-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button type="submit" className="flex-1 py-2.5 rounded-xl bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-sm">
+                    Guardar e ingresar
+                  </button>
+                </div>
+              </form>
+            ) : forgotMode ? (
+              <form onSubmit={handleForgotSubmit} className="space-y-3.5 text-xs">
+                <p className="text-slate-600 leading-relaxed">
+                  Ingrese su usuario o correo electrónico para verificar su cuenta y recibir indicaciones de recuperación.
+                </p>
+                {forgotError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700">{forgotError}</div>
+                )}
+                {forgotMsg && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 leading-relaxed">
+                    {forgotMsg}
+                  </div>
+                )}
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Usuario o Correo</label>
+                  <input
+                    type="text"
+                    required
+                    value={forgotIdentifier}
+                    onChange={e => setForgotIdentifier(e.target.value)}
+                    placeholder="Ej. MBARRIENTOSF o correo@undc.edu.pe"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:ring-2 focus:ring-[#0b5394]/25 focus:border-[#0b5394] outline-none"
+                  />
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotMode(false);
+                      setForgotMsg(null);
+                      setForgotError(null);
+                    }}
+                    className="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                  >
+                    Volver
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 rounded-xl bg-[#0b5394] hover:bg-[#083e70] text-white font-bold"
+                  >
+                    Consultar
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="space-y-3 text-xs">
+                {/* Tarjeta de estado si intentó Acceder con Google y su solicitud está en trámite */}
+                {googleTramiteState && (
+                  <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-black text-xs text-[#0b5394]">
+                        {googleTramiteState.codigo_std || 'Solicitud registrada'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-blue-200 text-[#0b5394]">
+                        {googleTramiteState.estado_flujo === 'DERIVADO_A_UI'
+                          ? 'En Unidad de Investigación'
+                          : googleTramiteState.estado_flujo === 'OBSERVADO_STD'
+                            ? 'Observado en Mesa de Partes'
+                            : 'En Mesa de Partes'}
+                      </span>
+                    </div>
+                    <p className="text-slate-700 leading-relaxed">
+                      Tu solicitud de acceso se encuentra en revisión. Podrás ingresar en cuanto sea aprobada por la Unidad de Investigación.
+                    </p>
+                    {googleTramiteState.motivo_observacion && (
+                      <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded p-2">
+                        <strong>Observación:</strong> {googleTramiteState.motivo_observacion}
+                      </p>
+                    )}
+                    {getPublicCargoHref(googleTramiteState.cargo_pdf_url) && (
+                      <a
+                        href={getPublicCargoHref(googleTramiteState.cargo_pdf_url)!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-xs"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Descargar Cargo PDF</span>
+                      </a>
+                    )}
+                  </div>
+                )}
 
-        {/* TABLA INFERIOR CON LOS 6 MANUALES OFICIALES */}
-        <section className="bg-white rounded-md border border-slate-200 shadow-sm overflow-hidden">
-          <div className="bg-[#0b5394] text-white px-4 py-2.5 flex items-center justify-between">
-            <h3 className="text-xs sm:text-sm font-black uppercase tracking-wide flex items-center gap-2">
-              <BookOpen className="w-4 h-4" />
-              <span>Manuales Oficiales del Sistema GEDIPI — UNDC</span>
-            </h3>
-            <span className="text-[11px] font-semibold text-sky-100">6 Documentos Normativos</span>
-          </div>
+                {/* Tarjeta amigable si su correo Google aún no tiene cuenta */}
+                {googleRequiereState && (
+                  <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2.5">
+                    <p className="font-bold text-slate-900">
+                      Tu correo aún no tiene acceso en INGENIA UNDC
+                    </p>
+                    <p className="text-slate-700 leading-relaxed">
+                      La cuenta <strong>{googleRequiereState.email}</strong> fue verificada con Google, pero requiere registrarse previamente por Mesa de Partes.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSolicitudGooglePrefill(googleRequiereState);
+                        setIsSolicitudModalOpen(true);
+                      }}
+                      className="w-full py-2 px-3 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Solicitar acceso por Mesa de Partes</span>
+                    </button>
+                  </div>
+                )}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs sm:text-sm">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase">
-                  <th className="py-2.5 px-4 font-black w-20">Código</th>
-                  <th className="py-2.5 px-4 font-black">Manual Oficial</th>
-                  <th className="py-2.5 px-4 font-black hidden sm:table-cell">Dirigido a</th>
-                  <th className="py-2.5 px-4 font-black text-right w-28">Acción</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {MANUALES_PORTAL.map(manual => (
-                  <tr key={manual.codigo} className="hover:bg-blue-50/40 transition-colors">
-                    <td className="py-2.5 px-4 font-mono font-bold text-[#0b5394]">{manual.codigo}</td>
-                    <td className="py-2.5 px-4 font-bold text-slate-900">{manual.nombre}</td>
-                    <td className="py-2.5 px-4 text-xs text-slate-600 hidden sm:table-cell">{manual.audiencia}</td>
-                    <td className="py-2.5 px-4 text-right">
+                {rememberedAccounts.length > 0 && (
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                      Cuentas recordadas en este navegador
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {rememberedAccounts.map(acc => {
+                        const isSelected = email.trim().toLowerCase() === acc.identifier.toLowerCase();
+                        return (
+                          <div
+                            key={acc.identifier}
+                            className={`inline-flex items-center rounded-lg border text-[11px] transition-colors ${
+                              isSelected
+                                ? 'bg-[#0b5394] text-white border-[#0b5394]'
+                                : 'bg-white text-slate-700 border-slate-200 hover:border-[#0b5394]/50'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEmail(acc.identifier);
+                                setPortalMode(acc.portalMode || 'GEDIPI');
+                                setError('');
+                                passwordInputRef.current?.focus();
+                              }}
+                              className="px-2.5 py-1 font-semibold flex items-center gap-1.5 text-left"
+                              title={`${acc.nombre} (${acc.rol})`}
+                            >
+                              <span>{acc.identifier}</span>
+                              <span
+                                className={`text-[9px] px-1.5 py-0.2 rounded ${
+                                  isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {acc.rol.split(' ')[0]}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeRememberedAccount(acc.identifier)}
+                              className={`pr-2 pl-0.5 py-1 opacity-70 hover:opacity-100 ${
+                                isSelected ? 'text-white' : 'text-slate-400 hover:text-rose-600'
+                              }`}
+                              title="Quitar cuenta recordada"
+                              aria-label={`Quitar ${acc.identifier}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <form method="post" onSubmit={handleFormLogin} autoComplete="on" className="space-y-3">
+                  {error && (
+                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{error}</span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="gedipi-login-username" className="block font-bold text-slate-700 mb-1">
+                      Usuario o Correo Institucional
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        ref={usernameInputRef}
+                        id="gedipi-login-username"
+                        name="username"
+                        type="text"
+                        autoComplete="username"
+                        list="ingenia-saved-users"
+                        required
+                        value={email}
+                        onChange={e => setEmail(e.target.value)}
+                        placeholder="Ingrese su usuario o correo"
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white pl-9 pr-3 py-2.5 text-sm focus:ring-2 focus:ring-[#0b5394]/25 focus:border-[#0b5394] outline-none transition-colors"
+                      />
+                      <datalist id="ingenia-saved-users">
+                        {rememberedAccounts.map(acc => (
+                          <option key={acc.identifier} value={acc.identifier}>
+                            {acc.nombre} ({acc.rol})
+                          </option>
+                        ))}
+                      </datalist>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="gedipi-login-password" className="block font-bold text-slate-700">
+                        Contraseña
+                      </label>
                       <button
                         type="button"
-                        onClick={() => setSelectedManualCode(manual.codigo)}
-                        className="px-4 py-1.5 bg-[#0b5ed7] hover:bg-[#094db3] text-white text-xs font-black rounded shadow-xs inline-flex items-center gap-1.5"
+                        onClick={() => {
+                          setForgotIdentifier(email);
+                          setForgotMode(true);
+                        }}
+                        className="text-[11px] font-semibold text-[#0b5394] hover:underline"
                       >
-                        <span>IR</span>
-                        <ExternalLink className="w-3 h-3" />
+                        Olvidé mi contraseña
                       </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </div>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        ref={passwordInputRef}
+                        id="gedipi-login-password"
+                        name="password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        required
+                        value={password}
+                        onChange={e => setPassword(e.target.value)}
+                        placeholder="Ingrese su contraseña"
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white pl-9 pr-10 py-2.5 text-sm focus:ring-2 focus:ring-[#0b5394]/25 focus:border-[#0b5394] outline-none transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                        aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none pt-0.5">
+                    <input
+                      type="checkbox"
+                      checked={rememberSession}
+                      onChange={e => setRememberSession(e.target.checked)}
+                      className="rounded border-slate-300 text-[#0b5394] focus:ring-[#0b5394]/30"
+                    />
+                    <span>Recordar sesión</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className={`w-full py-2.5 rounded-xl text-white font-bold text-sm shadow-sm flex items-center justify-center gap-2 transition-colors ${
+                      portalMode === 'STD'
+                        ? 'bg-teal-700 hover:bg-teal-800'
+                        : 'bg-[#0b5394] hover:bg-[#083e70]'
+                    }`}
+                  >
+                    <LogIn className="w-4 h-4" />
+                    <span>{isSubmitting ? 'Verificando...' : 'Ingresar'}</span>
+                  </button>
+                </form>
+
+                {/* Separador limpio + Botón oficial Acceder con Google */}
+                <div className="flex items-center gap-3 py-0.5">
+                  <div className="flex-1 border-t border-slate-200" />
+                  <span className="text-[11px] font-semibold text-slate-400">o</span>
+                  <div className="flex-1 border-t border-slate-200" />
+                </div>
+
+                <GoogleSignInButton onCredential={handleGoogleCredential} disabled={isSubmitting} />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSolicitudGooglePrefill(null);
+                    setIsSolicitudModalOpen(true);
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-slate-100/80 hover:bg-blue-50/80 border border-slate-200/80 text-xs text-slate-600 inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <UserPlus className="w-3.5 h-3.5 text-[#0b5394]" />
+                  <span>¿No tienes usuario?</span>
+                  <strong className="text-[#0b5394]">Solicitar acceso</strong>
+                </button>
+              </div>
+            )}
           </div>
+        </section>
+
+        {/* TARJETA COMPACTA INFERIOR: MANUALES OFICIALES DEL SISTEMA */}
+        <section
+          aria-label="Manuales oficiales del sistema"
+          className="relative z-10 w-full max-w-[660px] mt-4 bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_14px_38px_rgba(6,32,64,0.28)] border border-white/80 px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#0b5394]/10 border border-[#0b5394]/20 text-[#0b5394] flex items-center justify-center flex-shrink-0">
+              <BookOpen className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-black text-slate-800 leading-tight">
+                Manuales Oficiales del Sistema
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Consulta los 6 manuales de uso del sistema INGENIA UNDC.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedManualCode(null);
+              setIsManualesOpen(true);
+            }}
+            className="px-4 py-2 rounded-xl bg-white hover:bg-[#0b5394]/5 text-slate-700 hover:text-[#0b5394] border border-slate-200 hover:border-[#0b5394]/40 text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-all flex-shrink-0"
+          >
+            <span>Ver manuales</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </section>
       </main>
 
       {/* FOOTER INSTITUCIONAL */}
-      <footer className="bg-white border-t border-slate-200 py-3 px-4 text-center text-[11px] text-slate-500">
-        Universidad Nacional de Cañete (UNDC) — Plataforma GEDIPI • Gestión Digital de Procesos de Investigación (RCU N° 068-2026 & RCO N° 503-2025)
+      <footer className="bg-[#083e70] border-t border-[#0b5394]/70 py-2.5 px-4 text-center text-[11px] text-sky-100/90 relative z-10">
+        Universidad Nacional de Cañete (UNDC) — Plataforma INGENIA UNDC • Gestión Digital de Procesos de Investigación (RCU N° 068-2026 & RCO N° 503-2025)
       </footer>
+
+      {/* MODAL LISTADO DE LOS 6 MANUALES OFICIALES */}
+      {isManualesOpen && !activeManual && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full overflow-hidden border border-slate-200 flex flex-col max-h-[88vh]">
+            <div className="bg-[#0b5394] text-white px-5 py-3.5 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-sky-200" />
+                <h4 className="font-black text-sm">Manuales Oficiales del Sistema — INGENIA UNDC</h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsManualesOpen(false)}
+                className="text-white/80 hover:text-white p-1 rounded"
+                aria-label="Cerrar manuales"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="overflow-y-auto divide-y divide-slate-200">
+              {MANUALES_PORTAL.map(manual => (
+                <div
+                  key={manual.codigo}
+                  className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-blue-50/40 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[11px] font-black px-2 py-0.5 rounded bg-blue-50 text-[#0b5394] border border-blue-200">
+                        {manual.codigo}
+                      </span>
+                      <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">{manual.nombre}</p>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1">{manual.audiencia}</p>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedManualCode(manual.codigo)}
+                      className="px-3 py-1.5 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <span>Abrir</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL VISOR DEL MANUAL SELECCIONADO */}
       {activeManual && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200">
             <div className="bg-[#0b5394] text-white px-5 py-3.5 flex items-center justify-between">
               <h4 className="font-black text-sm">{activeManual.nombre}</h4>
-              <button type="button" onClick={() => setSelectedManualCode(null)} className="text-white/80 hover:text-white">
+              <button
+                type="button"
+                onClick={() => setSelectedManualCode(null)}
+                className="text-white/80 hover:text-white p-1 rounded"
+                aria-label="Volver a manuales"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -863,7 +1202,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                 <strong>Público objetivo:</strong> {activeManual.audiencia}
               </p>
               <p>{manualMeta?.descripcion}</p>
-              <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-1.5">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1.5">
                 <p className="font-black text-[#0b5394] uppercase text-[11px]">Capítulos incluidos:</p>
                 {(manualMeta?.capitulosClave || []).map(cap => (
                   <p key={cap} className="flex items-center gap-1.5">
@@ -872,419 +1211,23 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                   </p>
                 ))}
               </div>
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="flex items-center justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedManualCode(null)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                >
+                  Volver al listado
+                </button>
                 <button
                   type="button"
                   onClick={() => descargarManualHTML(activeManual.codigo, activeManual.nombre)}
-                  className="px-4 py-2 bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold rounded inline-flex items-center gap-1.5"
+                  className="px-4 py-2 bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold rounded-lg inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Descargar Manual</span>
                 </button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL INICIAR SESIÓN (ESTILO INSTITUCIONAL GEDIPI + GOOGLE + SELECTOR RÁPIDO) */}
-      {isLoginOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white text-slate-800 rounded-xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200 flex flex-col max-h-[92vh]">
-            <div className="bg-[#0b5394] text-white px-5 py-4 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <img src={logoSrc} onError={handleLogoError} alt="UNDC" className="w-8 h-8 rounded-full bg-white p-0.5 object-contain" />
-                <div>
-                  <h3 className="font-black text-sm tracking-wide">INICIAR SESIÓN</h3>
-                  <p className="text-[11px] text-sky-100">Plataforma GEDIPI — UNDC</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsLoginOpen(false)}
-                className="text-white/80 hover:text-white p-1 rounded"
-                aria-label="Cerrar"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 overflow-y-auto space-y-4">
-              {pendingFirstLoginUser ? (
-                <form
-                  onSubmit={async e => {
-                    e.preventDefault();
-                    setFirstLoginError('');
-                    if (newPass1.trim().length < 6) {
-                      setFirstLoginError('La nueva contraseña debe tener al menos 6 caracteres.');
-                      return;
-                    }
-                    if (newPass1 !== newPass2) {
-                      setFirstLoginError('Las contraseñas ingresadas no coinciden.');
-                      return;
-                    }
-                    try {
-                      await fetch(`${resolveBackendApiUrl()}/auth/change-password`, {
-                        method: 'POST',
-                        headers: dbService.getAuthHeaders(),
-                        body: JSON.stringify({
-                          userId: pendingFirstLoginUser.id,
-                          email: pendingFirstLoginUser.email,
-                          username: pendingFirstLoginUser.username,
-                          newPassword: newPass1.trim()
-                        })
-                      });
-                    } catch {
-                      // fallback local
-                    }
-                    dbService.cambiarPasswordPrimerAcceso(pendingFirstLoginUser.id, newPass1.trim());
-                    const updatedUser: Usuario = {
-                      ...pendingFirstLoginUser,
-                      debe_cambiar_clave: false,
-                      debe_cambiar_password: false
-                    };
-                    dbService.setCurrentUser(updatedUser);
-                    sessionStorage.setItem('gedipi_is_logged_in', 'true');
-                    setPendingFirstLoginUser(null);
-                    setIsLoginOpen(false);
-                    startTransition(() => onLoginSuccess(updatedUser));
-                  }}
-                  className="space-y-3"
-                >
-                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                    <strong>Primer ingreso:</strong> Bienvenido(a) {pendingFirstLoginUser.nombre}. Por seguridad, defina su contraseña personal.
-                  </div>
-                  {firstLoginError && (
-                    <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">{firstLoginError}</div>
-                  )}
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={newPass1}
-                    onChange={e => setNewPass1(e.target.value)}
-                    placeholder="Nueva contraseña (mín. 6 caracteres)"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={newPass2}
-                    onChange={e => setNewPass2(e.target.value)}
-                    placeholder="Confirmar nueva contraseña"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <button type="submit" className="w-full py-2.5 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold text-sm">
-                    Guardar e ingresar
-                  </button>
-                </form>
-              ) : forgotMode ? (
-                <form onSubmit={handleForgotSubmit} className="space-y-3.5 text-xs">
-                  <p className="text-slate-600 leading-relaxed">
-                    Ingrese su usuario o correo electrónico para verificar su cuenta y recibir indicaciones de recuperación.
-                  </p>
-                  {forgotError && (
-                    <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700">{forgotError}</div>
-                  )}
-                  {forgotMsg && (
-                    <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 leading-relaxed">
-                      {forgotMsg}
-                    </div>
-                  )}
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Usuario o Correo</label>
-                    <input
-                      type="text"
-                      required
-                      value={forgotIdentifier}
-                      onChange={e => setForgotIdentifier(e.target.value)}
-                      placeholder="Ej. MBARRIENTOSF o correo@undc.edu.pe"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setForgotMode(false);
-                        setForgotMsg(null);
-                        setForgotError(null);
-                      }}
-                      className="flex-1 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
-                    >
-                      Volver
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex-1 py-2 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold"
-                    >
-                      Consultar
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200 text-xs font-bold">
-                    <button
-                      type="button"
-                      onClick={() => setAccessMode('form')}
-                      className={`py-2 rounded-md transition-colors ${
-                        accessMode === 'form' ? 'bg-white text-[#0b5394] shadow-xs' : 'text-slate-600'
-                      }`}
-                    >
-                      Acceso Institucional
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAccessMode('quick')}
-                      className={`py-2 rounded-md transition-colors ${
-                        accessMode === 'quick' ? 'bg-white text-[#0b5394] shadow-xs' : 'text-slate-600'
-                      }`}
-                    >
-                      Acceso Rápido (12 Roles)
-                    </button>
-                  </div>
-
-                  {accessMode === 'form' ? (
-                    <div className="space-y-3.5 text-xs">
-                      {/* Tarjeta de estado si intentó Acceder con Google y su solicitud está en trámite */}
-                      {googleTramiteState && (
-                        <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono font-black text-xs text-[#0b5394]">
-                              {googleTramiteState.codigo_std || 'Solicitud registrada'}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-blue-200 text-[#0b5394]">
-                              {googleTramiteState.estado_flujo === 'DERIVADO_A_UI'
-                                ? 'En Unidad de Investigación'
-                                : googleTramiteState.estado_flujo === 'OBSERVADO_STD'
-                                ? 'Observado en Mesa de Partes'
-                                : 'En Mesa de Partes'}
-                            </span>
-                          </div>
-                          <p className="text-slate-700 leading-relaxed">
-                            Tu solicitud de acceso se encuentra en revisión. Podrás ingresar en cuanto sea aprobada por la Unidad de Investigación.
-                          </p>
-                          {googleTramiteState.motivo_observacion && (
-                            <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded p-2">
-                              <strong>Observación:</strong> {googleTramiteState.motivo_observacion}
-                            </p>
-                          )}
-                          {getPublicCargoHref(googleTramiteState.cargo_pdf_url) && (
-                            <a
-                              href={getPublicCargoHref(googleTramiteState.cargo_pdf_url)!}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold text-xs"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>Descargar Cargo PDF</span>
-                            </a>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Tarjeta amigable si su correo Google aún no tiene cuenta */}
-                      {googleRequiereState && (
-                        <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2.5">
-                          <p className="font-bold text-slate-900">
-                            Tu correo aún no tiene acceso en GEDIPI
-                          </p>
-                          <p className="text-slate-700 leading-relaxed">
-                            La cuenta <strong>{googleRequiereState.email}</strong> fue verificada con Google, pero requiere registrarse previamente por Mesa de Partes.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSolicitudGooglePrefill(googleRequiereState);
-                              setIsLoginOpen(false);
-                              setIsSolicitudModalOpen(true);
-                            }}
-                            className="w-full py-2 px-3 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5"
-                          >
-                            <UserPlus className="w-3.5 h-3.5" />
-                            <span>Solicitar acceso por Mesa de Partes</span>
-                          </button>
-                        </div>
-                      )}
-
-                      <form onSubmit={handleFormLogin} className="space-y-3">
-                        {error && (
-                          <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
-                            <AlertCircle className="w-4 h-4 shrink-0" />
-                            <span>{error}</span>
-                          </div>
-                        )}
-
-                        <div>
-                          <label className="block font-bold text-slate-700 mb-1">Usuario o Correo</label>
-                          <div className="relative">
-                            <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                            <input
-                              type="text"
-                              required
-                              value={email}
-                              onChange={e => setEmail(e.target.value)}
-                              placeholder="Ej. MBARRIENTOSF o usuario@gmail.com"
-                              className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:ring-2 focus:ring-[#0b5394]/30 focus:border-[#0b5394] outline-none"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <label className="block font-bold text-slate-700">Contraseña</label>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setForgotIdentifier(email);
-                                setForgotMode(true);
-                              }}
-                              className="text-[11px] font-semibold text-[#0b5394] hover:underline"
-                            >
-                              Olvidé mi contraseña
-                            </button>
-                          </div>
-                          <div className="relative">
-                            <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                            <input
-                              type={showPassword ? 'text' : 'password'}
-                              required
-                              value={password}
-                              onChange={e => setPassword(e.target.value)}
-                              className="w-full rounded-lg border border-slate-300 pl-9 pr-10 py-2.5 text-sm focus:ring-2 focus:ring-[#0b5394]/30 focus:border-[#0b5394] outline-none"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowPassword(!showPassword)}
-                              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
-                            >
-                              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 pt-1">
-                          <button
-                            type="submit"
-                            disabled={isSubmitting}
-                            className="flex-1 py-2.5 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white font-bold text-sm shadow-xs flex items-center justify-center gap-2 transition-colors"
-                          >
-                            <span>{isSubmitting ? 'Verificando...' : 'Ingresar'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setIsLoginOpen(false)}
-                            className="px-4 py-2.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-sm transition-colors"
-                          >
-                            Cerrar
-                          </button>
-                        </div>
-                      </form>
-
-                      {/* Separador limpio + Botón oficial Acceder con Google */}
-                      <div className="relative flex items-center justify-center py-1">
-                        <div className="border-t border-slate-200 w-full" />
-                        <span className="bg-white px-2.5 text-[11px] font-semibold text-slate-400">o</span>
-                      </div>
-
-                      <GoogleSignInButton onCredential={handleGoogleCredential} disabled={isSubmitting} />
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Prellenar credenciales por rol</label>
-                        <select
-                          value={selectedRole}
-                          onChange={e => {
-                            handleRoleSelectChange(e.target.value as RolUsuario);
-                            setAccessMode('form');
-                          }}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-                        >
-                          <optgroup label="Titulación (8 Roles)">
-                            <option value="Tesista">Tesista / Estudiante</option>
-                            <option value="Unidad de Investigación">Unidad de Investigación</option>
-                            <option value="Asesor / Coasesor">Docente Asesor / Coasesor</option>
-                            <option value="Jurado Evaluador">Jurado Evaluador</option>
-                            <option value="Comité de Investigación">Comité de Investigación</option>
-                            <option value="Decanato">Decanato</option>
-                            <option value="Mesa de Partes (STD)">Mesa de Partes (STD)</option>
-                            <option value="Biblioteca Central">Biblioteca Central</option>
-                          </optgroup>
-                          <optgroup label="Ferias FINFO y Logística (4 Roles)">
-                            <option value="OPP">OPP</option>
-                            <option value="DGA">DGA</option>
-                            <option value="Oficina de Abastecimiento">Oficina de Abastecimiento</option>
-                            <option value="Contabilidad / Tesorería">Contabilidad / Tesorería</option>
-                          </optgroup>
-                        </select>
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-1 p-1 rounded bg-slate-100 text-[11px] font-bold">
-                        <button
-                          type="button"
-                          onClick={() => setQuickTab('academico')}
-                          className={`py-1.5 rounded ${quickTab === 'academico' ? 'bg-[#0b5394] text-white' : 'text-slate-600'}`}
-                        >
-                          Académico (3)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setQuickTab('autoridades')}
-                          className={`py-1.5 rounded ${quickTab === 'autoridades' ? 'bg-[#146c43] text-white' : 'text-slate-600'}`}
-                        >
-                          Autoridades (5)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setQuickTab('gestion')}
-                          className={`py-1.5 rounded ${quickTab === 'gestion' ? 'bg-[#ffc107] text-slate-900' : 'text-slate-600'}`}
-                        >
-                          Logística (4)
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-2 max-h-60 overflow-y-auto pr-1">
-                        {filteredCards.map(card => {
-                          const IconComp = card.icon;
-                          return (
-                            <button
-                              key={card.rol}
-                              type="button"
-                              onClick={() => handleQuickLogin(card)}
-                              className="p-2.5 rounded-lg border border-slate-200 hover:border-[#0b5394] hover:bg-blue-50/40 text-left flex items-center gap-2.5 transition-all"
-                            >
-                              <div className="w-8 h-8 rounded-full bg-blue-50 text-[#0b5394] flex items-center justify-center shrink-0">
-                                <IconComp className="w-4 h-4" />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs font-black text-slate-900 truncate">{card.rol}</p>
-                                <p className="text-[11px] text-slate-500 truncate">{card.nombre}</p>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="pt-3 border-t border-slate-200 text-center">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSolicitudGooglePrefill(null);
-                        setIsLoginOpen(false);
-                        setIsSolicitudModalOpen(true);
-                      }}
-                      className="text-xs font-bold text-[#0b5394] hover:underline inline-flex items-center gap-1"
-                    >
-                      <span>¿No tienes usuario? Solicitar acceso</span>
-                    </button>
-                  </div>
-                </>
-              )}
             </div>
           </div>
         </div>

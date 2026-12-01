@@ -140,7 +140,7 @@ export const Etapa3Workflow: React.FC<Etapa3WorkflowProps> = ({
               Revisión y Dictamen del Proyecto de Tesis
             </h2>
             <p className="text-xs sm:text-sm text-slate-200 mt-1 max-w-3xl leading-relaxed">
-              Flujo reglamentario: Los 3 jurados designados (Presidente, Secretario, Vocal) cuentan con 15 días hábiles para evaluar y emitir sus dictámenes individuales en GEDIPI. De existir observaciones, el tesista las subsana con matriz de absolución. Al contar con aprobación unánime, Decanato expide la Resolución Decanal de Aprobación de Proyecto, abriendo la fase de ejecución de 90 días.
+              Flujo reglamentario: Los 3 jurados designados (Presidente, Secretario, Vocal) cuentan con 15 días hábiles para evaluar y emitir sus dictámenes individuales en INGENIA UNDC. De existir observaciones, el tesista las subsana con matriz de absolución. Al contar con aprobación unánime, Decanato expide la Resolución Decanal de Aprobación de Proyecto, abriendo la fase de ejecución de 90 días.
             </p>
           </div>
 

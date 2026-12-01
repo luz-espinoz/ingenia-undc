@@ -349,7 +349,7 @@ export const SesionComiteTernaForm: React.FC<SesionComiteTernaFormProps> = ({
                           dbService.actualizarDisponibilidadDocente(
                             doc.id,
                             doc.disponible === false,
-                            doc.disponible === false ? undefined : 'Licencia académica temporal registrada en GEDIPI'
+                            doc.disponible === false ? undefined : 'Licencia académica temporal registrada en INGENIA UNDC'
                           )
                         }
                         className="text-[9px] font-sans font-bold underline text-undc-primary hover:text-undc-secondary"

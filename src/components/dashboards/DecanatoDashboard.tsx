@@ -7,12 +7,16 @@ import {
   Download,
   Eye,
   Loader2,
-  AlertTriangle
+  AlertTriangle,
+  FileEdit,
+  Upload
 } from 'lucide-react';
 import {
+  DocumentoExpediente,
   ExpedienteTitulacion,
   ResolucionDecanalData,
   TipoDocumentoOficial,
+  TramiteMesaPartesItem,
   Usuario
 } from '../../types';
 import {
@@ -23,8 +27,13 @@ import {
 import { proyectosApi } from '../../services/proyectosApi';
 import {
   EmbeddedPdfPreview,
+  EmbeddedPdfTabItem,
   buildResolucionDraftPdfDataUrl
 } from '../common/EmbeddedPdfPreview';
+import {
+  DocumentoOficialEditorModal,
+  TipoDocumentoOficialEditable
+} from '../common/DocumentoOficialEditorModal';
 import { downloadRealPdf, isRealPdfUrl } from '../../utils/pdfViewer';
 import { emitAppToast } from '../common/ToastContainer';
 
@@ -68,6 +77,11 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
   const [selectedFirmaKey, setSelectedFirmaKey] = useState<string | null>(null);
   const [numeroResolucionInput, setNumeroResolucionInput] = useState('');
   const [signing, setSigning] = useState(false);
+  const [docsPaqueteUi, setDocsPaqueteUi] = useState<DocumentoExpediente[]>([]);
+  const [tramitesMpExp, setTramitesMpExp] = useState<TramiteMesaPartesItem[]>([]);
+  const [editorRdOpen, setEditorRdOpen] = useState(false);
+  const [rdPdfFile, setRdPdfFile] = useState<File | null>(null);
+  const [rdPdfPreviewUrl, setRdPdfPreviewUrl] = useState<string | null>(null);
 
   // Devolver con observación
   const [mostrarDevolver, setMostrarDevolver] = useState(false);
@@ -161,11 +175,18 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
         });
       }
 
-      // 3. RD de Aprobación de Proyecto
+      // 3. RD de Aprobación de Proyecto (solo cuando UI verificó los dictámenes y elevó a Decanato)
       if (
         !exp.resolucion_aprobacion_proyecto &&
         validarPermisoYPrecondicion('E3_EMITIR_RD_APROBACION_PROYECTO', 'Decanato', exp, { jurado: jur }).permitido
       ) {
+        const jurResumen = [
+          jur?.presidente_nombre ? `P: ${jur.presidente_nombre}` : '',
+          jur?.secretario_nombre ? `S: ${jur.secretario_nombre}` : '',
+          jur?.vocal_nombre ? `V: ${jur.vocal_nombre}` : ''
+        ]
+          .filter(Boolean)
+          .join(' • ');
         out.push({
           key: `${exp.id}::paso-d3`,
           stepId: 'paso-d3',
@@ -176,11 +197,11 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
           codigoSugerido: `RD-PROY-${corrSuffix}-2026-UNDC/FIA`,
           expediente: exp,
           codigoProyecto: codProy,
-          validadoPorTexto: 'Dictamen favorable del Jurado',
-          asignacionLabel: 'Asesor y Jurado',
-          asignacionDetalle: exp.asesor_nombre || 'Jurado Evaluador UNDC',
+          validadoPorTexto: 'Elevado por Unidad de Investigación (Dictamen favorable del Jurado)',
+          asignacionLabel: 'Jurado Evaluador (Aprobado)',
+          asignacionDetalle: jurResumen || exp.asesor_nombre || 'Jurado Evaluador UNDC',
           fundamentoTecnico:
-            'Que, el Jurado Evaluador emitió dictamen aprobatorio habilitando el inicio del periodo reglamentario de ejecución del proyecto.'
+            'Que, la Unidad de Investigación elevó el proyecto con dictamen aprobatorio del Jurado Evaluador, habilitando el inicio del periodo reglamentario de ejecución.'
         });
       }
 
@@ -203,11 +224,11 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
           codigoSugerido: `RD-SUST-${corrSuffix}-2026-UNDC/FIA`,
           expediente: exp,
           codigoProyecto: codProy,
-          validadoPorTexto: 'Aptitud unánime y tasas validadas',
-          asignacionLabel: 'Programación de defensa',
-          asignacionDetalle: `${sust?.fecha_defensa || 'Próxima fecha hábil'} • ${sust?.lugar_defensa || 'Auditorio Central UNDC'}`,
+          validadoPorTexto: 'Informe UI + F.U.T. + TUPA N° 401 + Similitud (derivado por STD)',
+          asignacionLabel: 'Programación de defensa (UI)',
+          asignacionDetalle: `${sust?.fecha_defensa || 'Por programar'}${sust?.hora_defensa ? ` ${sust.hora_defensa}` : ''} • ${sust?.lugar_defensa || 'Auditorio Central UNDC'} (${sust?.modalidad_defensa || 'PRESENCIAL'})`,
           fundamentoTecnico:
-            'Que, habiéndose declarado la aptitud del informe final y verificado los requisitos administrativos, corresponde fijar fecha y hora para el acto público de sustentación.'
+            `Que, mediante ${(sust as any)?.informe_sustentacion_nro || (exp as any)?.informe_sustentacion_nro || 'Informe de Unidad de Investigación'} y dictamen APTO del Jurado Evaluador, la Unidad de Investigación verificó el F.U.T., comprobante TUPA N° 401 y Constancia de Similitud, proponiendo fecha, hora y lugar para el acto público de sustentación.`
         });
       }
     }
@@ -298,6 +319,251 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
     });
   }, [selectedItem, numeroResolucionInput]);
 
+  useEffect(() => {
+    setRdPdfFile(null);
+    setRdPdfPreviewUrl(prev => {
+      if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+      return null;
+    });
+    if (!selectedItem || !selectedItem.expediente?.id) {
+      setDocsPaqueteUi([]);
+      setTramitesMpExp([]);
+      return;
+    }
+    let active = true;
+    const expId = selectedItem.expediente.id;
+    setDocsPaqueteUi(dbService.getDocumentosPorExpediente(expId));
+    setTramitesMpExp(dbService.getTramitesMesaPartes().filter(t => t.expediente_id === expId));
+    proyectosApi
+      .fetchProyectoExpediente(expId)
+      .then(det => {
+        if (!active) return;
+        if (Array.isArray(det?.documentos_checklist) && det.documentos_checklist.length > 0) {
+          setDocsPaqueteUi(det.documentos_checklist as DocumentoExpediente[]);
+        }
+      })
+      .catch(() => {});
+    if (selectedItem.stepId === 'paso-d4') {
+      proyectosApi
+        .fetchMesaPartesBandeja({ expediente_id: expId, tipo_tramite: 'FUT_FECHA_SUSTENTACION' })
+        .then(res => {
+          if (!active) return;
+          if (res?.ok && Array.isArray(res.tramites)) {
+            setTramitesMpExp(res.tramites);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [selectedItem?.key]);
+
+  const editorTipoActual: TipoDocumentoOficialEditable = useMemo(() => {
+    if (!selectedItem) return 'RESOLUCION_ASESOR';
+    if (selectedItem.stepId === 'paso-d2') return 'RESOLUCION_JURADO';
+    if (selectedItem.stepId === 'paso-d3') return 'RESOLUCION_PROYECTO';
+    if (selectedItem.stepId === 'paso-d4') return 'RESOLUCION_SUSTENTACION';
+    return 'RESOLUCION_ASESOR';
+  }, [selectedItem]);
+
+  const tabsPaqueteDecanato = useMemo<EmbeddedPdfTabItem[]>(() => {
+    if (!selectedItem) return [];
+    const exp = selectedItem.expediente;
+    const expAny = exp as any;
+    const tabs: EmbeddedPdfTabItem[] = [];
+
+    if (selectedItem.stepId === 'paso-d1') {
+      const findDoc = (tipo: string) => docsPaqueteUi.find(d => d.tipo_documento === tipo);
+      const infDoc = findDoc('INFORME_TECNICO_ASESOR');
+      const futDoc = findDoc('FUT_DESIGNACION_ASESOR');
+      const f01Doc = findDoc('FORMATO_01_FIRMADO');
+      const constDoc = findDoc('CONSTANCIA_NO_DUPLICIDAD');
+      const bachDoc = findDoc('BACHILLER_O_HISTORIAL');
+
+      tabs.push({
+        id: 'informe-tecnico-ui',
+        label: 'Informe Técnico UI',
+        url:
+          infDoc?.archivo_url ||
+          expAny.informe_tecnico_pdf_url ||
+          (exp.informe_tecnico_data as any)?.archivo_pdf_url ||
+          `/api/plantillas/informe-tecnico-asesor?expedienteId=${encodeURIComponent(exp.id)}`,
+        filename: infDoc?.nombre_archivo || `Informe_Tecnico_${selectedItem.codigoProyecto}.pdf`
+      });
+
+      tabs.push({
+        id: 'anexo-71-fut',
+        label: '7.1 F.U.T.',
+        url:
+          futDoc?.archivo_url ||
+          exp.fut_designacion_url ||
+          `/api/plantillas/fut-designacion-asesor-blanco?expedienteId=${encodeURIComponent(exp.id)}`,
+        filename: futDoc?.nombre_archivo || `FUT_${selectedItem.codigoProyecto}.pdf`
+      });
+
+      tabs.push({
+        id: 'anexo-72-f01',
+        label: '7.2 Formato 01',
+        url:
+          f01Doc?.archivo_url ||
+          exp.formato_f1_url ||
+          `/api/plantillas/formato-01-blanco?expedienteId=${encodeURIComponent(exp.id)}&inline=1`,
+        filename: f01Doc?.nombre_archivo || `Formato_N01_${selectedItem.codigoProyecto}.pdf`
+      });
+
+      tabs.push({
+        id: 'anexo-73-constancia',
+        label: '7.3 No Duplicidad',
+        url:
+          constDoc?.archivo_url ||
+          expAny.constancia_duplicidad_pdf_url ||
+          `/api/plantillas/constancia-no-duplicidad?expedienteId=${encodeURIComponent(exp.id)}&inline=1`,
+        filename: constDoc?.nombre_archivo || `Constancia_No_Duplicidad_${selectedItem.codigoProyecto}.pdf`
+      });
+
+      if (bachDoc?.archivo_url) {
+        tabs.push({
+          id: 'anexo-74-bachiller',
+          label: '7.4 Bachiller',
+          url: bachDoc.archivo_url,
+          filename: bachDoc.nombre_archivo || `Bachiller_${selectedItem.codigoProyecto}.pdf`
+        });
+      }
+    } else if (selectedItem.stepId === 'paso-d2') {
+      if (exp.fut_jurado_url) {
+        tabs.push({
+          id: 'fut-jurado',
+          label: 'F.U.T. Jurado',
+          url: exp.fut_jurado_url,
+          filename: exp.fut_jurado_nombre || `FUT_Jurado_${selectedItem.codigoProyecto}.pdf`
+        });
+      }
+      if (exp.proyecto_url) {
+        tabs.push({
+          id: 'anteproyecto-pdf',
+          label: 'Anteproyecto PDF',
+          url: exp.proyecto_url,
+          filename: exp.proyecto_nombre || `Anteproyecto_${selectedItem.codigoProyecto}.pdf`
+        });
+      }
+    } else if (selectedItem.stepId === 'paso-d3') {
+      if (exp.proyecto_subsanado_url || exp.proyecto_url) {
+        tabs.push({
+          id: 'proyecto-evaluado',
+          label: 'Proyecto Evaluado',
+          url: exp.proyecto_subsanado_url || exp.proyecto_url!,
+          filename: exp.proyecto_subsanado_nombre || exp.proyecto_nombre || `Proyecto_${selectedItem.codigoProyecto}.pdf`
+        });
+      }
+      if (exp.resolucion_jurados_data?.archivo_pdf_url) {
+        tabs.push({
+          id: 'rd-jurado-ref',
+          label: 'Resolución de Jurado',
+          url: exp.resolucion_jurados_data.archivo_pdf_url,
+          filename: exp.resolucion_jurados_data.archivo_pdf_nombre || 'Resolucion_Jurado.pdf'
+        });
+      }
+    } else if (selectedItem.stepId === 'paso-d4') {
+      const findDocSust = (tipo: string) => docsPaqueteUi.find(d => String(d.tipo_documento || '').toUpperCase() === tipo);
+      const infSustDoc = findDocSust('INFORME_SUSTENTACION');
+      const tramiteSust = tramitesMpExp.find(t => t.tipo_tramite === 'FUT_FECHA_SUSTENTACION') || tramitesMpExp[0];
+      const archivosMp = Array.isArray(tramiteSust?.archivos_json) ? tramiteSust.archivos_json : [];
+      const findMpArchivo = (tipos: string[]) =>
+        archivosMp.find(a => tipos.includes(String(a?.tipo_documento || '').toUpperCase()) && Boolean(a?.archivo_url));
+
+      tabs.push({
+        id: 'informe-sustentacion-ui',
+        label: 'Informe Técnico UI',
+        url:
+          infSustDoc?.archivo_url ||
+          expAny.informe_sustentacion_pdf_url ||
+          expAny.informe_sustentacion_url ||
+          `/api/plantillas/informe-sustentacion?expedienteId=${encodeURIComponent(exp.id)}&inline=1`,
+        filename:
+          infSustDoc?.nombre_archivo ||
+          expAny.informe_sustentacion_nombre ||
+          `Informe_Sustentacion_${selectedItem.codigoProyecto}.pdf`
+      });
+
+      const futSustFile =
+        findMpArchivo(['FUT_FECHA_SUSTENTACION', 'FUT_SUSTENTACION_FIRMADO', 'FUT_SUSTENTACION', 'FUT']) ||
+        findDocSust('FUT_FECHA_SUSTENTACION');
+      if (futSustFile?.archivo_url) {
+        tabs.push({
+          id: 'fut-sustentacion',
+          label: 'F.U.T. Sustentación',
+          url: futSustFile.archivo_url,
+          filename: futSustFile.nombre_archivo || `FUT_Sustentacion_${selectedItem.codigoProyecto}.pdf`
+        });
+      }
+
+      const voucherFile =
+        findMpArchivo(['VOUCHER_TUPA_401', 'COMPROBANTE_PAGO']) ||
+        findDocSust('VOUCHER_TUPA_401');
+      if (voucherFile?.archivo_url) {
+        tabs.push({
+          id: 'voucher-tupa-401',
+          label: 'Voucher TUPA 401',
+          url: voucherFile.archivo_url,
+          filename: voucherFile.nombre_archivo || `Voucher_TUPA_401_${selectedItem.codigoProyecto}.pdf`
+        });
+      }
+
+      const simFile =
+        findMpArchivo(['CONSTANCIA_SIMILITUD', 'REPORTE_ANTIPLAGIO', 'CERTIFICADO_ANTIPLAGIO']) ||
+        findDocSust('CONSTANCIA_SIMILITUD');
+      if (simFile?.archivo_url) {
+        tabs.push({
+          id: 'constancia-similitud',
+          label: 'Constancia Similitud',
+          url: simFile.archivo_url,
+          filename: simFile.nombre_archivo || `Constancia_Similitud_${selectedItem.codigoProyecto}.pdf`
+        });
+      }
+
+      const suneduFile =
+        findMpArchivo(['CONSTANCIA_BACHILLER_SUNEDU', 'BACHILLER_SUNEDU']) ||
+        findDocSust('CONSTANCIA_BACHILLER_SUNEDU');
+      if (suneduFile?.archivo_url) {
+        tabs.push({
+          id: 'bachiller-sunedu',
+          label: 'Bachiller SUNEDU',
+          url: suneduFile.archivo_url,
+          filename: suneduFile.nombre_archivo || `Bachiller_SUNEDU_${selectedItem.codigoProyecto}.pdf`
+        });
+      }
+
+      if (exp.informe_final_url) {
+        tabs.push({
+          id: 'informe-final',
+          label: 'Informe Final PDF',
+          url: exp.informe_final_url,
+          filename: exp.informe_final_nombre || `Informe_Final_${selectedItem.codigoProyecto}.pdf`
+        });
+      }
+    }
+
+    // Mostrar la pestaña de la Resolución únicamente cuando el Decano ya subió su PDF
+    if (rdPdfFile && rdPdfPreviewUrl) {
+      tabs.push({
+        id: 'resolucion-subida',
+        label: 'Resolución subida',
+        url: rdPdfPreviewUrl,
+        filename: rdPdfFile.name
+      });
+    } else if (tabs.length === 0) {
+      tabs.push({
+        id: 'sustento-expediente',
+        label: 'Sustento del trámite',
+        url: draftPdfPreviewUrl,
+        filename: `${numeroResolucionInput || selectedItem.codigoSugerido}.pdf`
+      });
+    }
+
+    return tabs;
+  }, [selectedItem, docsPaqueteUi, tramitesMpExp, rdPdfFile, rdPdfPreviewUrl, draftPdfPreviewUrl, numeroResolucionInput]);
+
   // =========================================================================
   // FIRMAR Y EMITIR RESOLUCIÓN
   // =========================================================================
@@ -325,8 +591,23 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
       let pdfFilename = '';
       let pdfSha256 = '';
 
-      // Si es RD de Jurado y el expediente está en turno de Decanato en PostgreSQL, usar el endpoint transaccional oficial
-      if (selectedItem.stepId === 'paso-d2' && targetExp.estado_eleccion_jurado === 'EN_DECANATO_RD') {
+      // 1. Si Decanato subió el PDF de su Resolución, se registra exactamente ese archivo oficial
+      if (rdPdfFile) {
+        const uploadedRd = await proyectosApi.subirResolucionDecanalPdf({
+          expedienteId: targetExp.id,
+          pasoId: selectedItem.stepId,
+          numeroResolucion: nroResolucion,
+          codigoStd: selectedItem.codigoProyecto,
+          firmante: firmanteOficial,
+          file: rdPdfFile
+        });
+        pdfUrl = uploadedRd.url || '';
+        pdfFilename = uploadedRd.originalName || rdPdfFile.name;
+        pdfSha256 = uploadedRd.hashSha256 || '';
+      }
+
+      // 2. Si es RD de Jurado y aún no se registró vía endpoint de jurado en PostgreSQL
+      if (!pdfUrl && selectedItem.stepId === 'paso-d2' && targetExp.estado_eleccion_jurado === 'EN_DECANATO_RD') {
         const rdJurBackend = await proyectosApi.emitirRdJuradoDecanato(targetExp.id, {
           numero_resolucion: nroResolucion,
           firmante: firmanteOficial
@@ -538,36 +819,9 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
           </button>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* IZQUIERDA (60%): Vista previa embebida del Informe Técnico UI + Borrador de Resolución Decanal */}
+            {/* IZQUIERDA (60%): Paquete completo de documentos enviados por UI + Borrador / Resolución Decanal */}
             <div className="lg:col-span-7">
-              {selectedItem.stepId === 'paso-d1' ? (
-                <EmbeddedPdfPreview
-                  tabs={[
-                    {
-                      id: 'informe-tecnico-ui',
-                      label: 'Informe Técnico UI (Asignación de Asesor)',
-                      url:
-                        (selectedItem.expediente as any).informe_tecnico_pdf_url ||
-                        (selectedItem.expediente.informe_tecnico_data as any)?.archivo_pdf_url ||
-                        `/api/plantillas/informe-tecnico-asesor?expedienteId=${encodeURIComponent(selectedItem.expediente.id)}`,
-                      filename: `Informe_Tecnico_Asesor_${selectedItem.codigoProyecto}.pdf`
-                    },
-                    {
-                      id: 'borrador-rd',
-                      label: 'Borrador Resolución Decanal',
-                      url: draftPdfPreviewUrl,
-                      filename: `${numeroResolucionInput || selectedItem.codigoSugerido}.pdf`
-                    }
-                  ]}
-                  heightClass="h-[68vh]"
-                />
-              ) : (
-                <EmbeddedPdfPreview
-                  url={draftPdfPreviewUrl}
-                  filename={`${numeroResolucionInput || selectedItem.codigoSugerido}.pdf`}
-                  heightClass="h-[68vh]"
-                />
-              )}
+              <EmbeddedPdfPreview tabs={tabsPaqueteDecanato} heightClass="h-[68vh]" />
             </div>
 
             {/* DERECHA (40%): Tarjeta limpia "Detalle para Firma" */}
@@ -623,6 +877,62 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono font-bold text-xs text-[#0b5394] dark:text-sky-300 focus:outline-none focus:border-[#0b5394]"
                   />
                 </div>
+
+                {selectedItem.stepId !== 'paso-d5' && (
+                  <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-800 dark:text-slate-200">
+                        Documento de Resolución (PDF)
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          rdPdfFile
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-slate-100 text-slate-500 border border-slate-200'
+                        }`}
+                      >
+                        {rdPdfFile ? 'Adjunto' : 'Pendiente'}
+                      </span>
+                    </div>
+
+                    {rdPdfFile && (
+                      <p className="text-[11px] text-emerald-700 dark:text-emerald-400 truncate font-medium">
+                        {rdPdfFile.name}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditorRdOpen(true)}
+                        className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold text-xs inline-flex items-center gap-1.5"
+                      >
+                        <FileEdit className="w-3.5 h-3.5 text-[#0b5394]" />
+                        <span>Editar / Descargar borrador</span>
+                      </button>
+
+                      <label className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{rdPdfFile ? 'Cambiar PDF' : 'Subir Resolución (PDF)'}</span>
+                        <input
+                          type="file"
+                          accept="application/pdf,.pdf"
+                          className="hidden"
+                          onChange={e => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!f) return;
+                            setRdPdfFile(f);
+                            setRdPdfPreviewUrl(prev => {
+                              if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+                              return URL.createObjectURL(f);
+                            });
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {mostrarDevolver ? (
@@ -634,7 +944,7 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
                     rows={3}
                     value={motivoDevolucion}
                     onChange={e => setMotivoDevolucion(e.target.value)}
-                    placeholder="Indique qué dato o sustento debe revisarse antes de la firma..."
+                    placeholder="Indique qué dato o sustento debe revisarse antes de la emisión..."
                     className="w-full p-3 rounded-xl border border-amber-300 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
                   />
                   <div className="flex items-center gap-2">
@@ -658,16 +968,16 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
                 <div className="pt-2 space-y-2.5">
                   <button
                     type="button"
-                    disabled={signing}
+                    disabled={signing || (selectedItem.stepId !== 'paso-d5' && !rdPdfFile)}
                     onClick={() => void handleFirmarYEmitir()}
-                    className="w-full py-3 px-4 rounded-xl bg-[#0b5394] hover:bg-[#083e70] disabled:opacity-50 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors"
+                    className="w-full py-3 px-4 rounded-xl bg-[#0b5394] hover:bg-[#083e70] disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors"
                   >
                     {signing ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <FileBadge className="w-4 h-4" />
                     )}
-                    <span>{signing ? 'Firmando resolución...' : 'Firmar y Emitir Resolución'}</span>
+                    <span>{signing ? 'Emitiendo resolución...' : 'Emitir y Enviar Resolución'}</span>
                   </button>
 
                   <div className="text-center">
@@ -849,6 +1159,21 @@ export const DecanatoDashboard: React.FC<DecanatoDashboardProps> = ({
             )}
           </div>
         </section>
+      )}
+
+      {selectedItem && (
+        <DocumentoOficialEditorModal
+          isOpen={editorRdOpen}
+          expedienteId={selectedItem.expediente.id}
+          codigoProyecto={selectedItem.codigoProyecto}
+          tipo={editorTipoActual}
+          onClose={() => setEditorRdOpen(false)}
+          onSaved={datosEditados => {
+            if (datosEditados?.numeroResolucion) {
+              setNumeroResolucionInput(String(datosEditados.numeroResolucion));
+            }
+          }}
+        />
       )}
     </div>
   );

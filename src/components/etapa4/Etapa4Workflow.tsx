@@ -115,7 +115,7 @@ export const Etapa4Workflow: React.FC<Etapa4WorkflowProps> = ({
               Ejecución de la Tesis e Informes Parciales de Avance
             </h2>
             <p className="text-xs sm:text-sm text-slate-200 mt-1 max-w-3xl leading-relaxed">
-              Monitoreo secuencial cada 90 días calendario (Mes 3, Mes 6 y Mes 9). El tesista registra sus avances y el asesor principal otorga la conformidad formal en GEDIPI. Al aprobar el tercer informe, el sistema habilita automáticamente la carga del Informe Final de Tesis.
+              Monitoreo secuencial cada 90 días calendario (Mes 3, Mes 6 y Mes 9). El tesista registra sus avances y el asesor principal otorga la conformidad formal en INGENIA UNDC. Al aprobar el tercer informe, el sistema habilita automáticamente la carga del Informe Final de Tesis.
             </p>
           </div>
 

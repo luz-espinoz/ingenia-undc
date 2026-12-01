@@ -4,7 +4,7 @@ import { pool, TARGET_DB_NAME } from './config/db';
 async function main() {
   console.log('='.repeat(78));
   console.log(`  DIAGNÓSTICO INTEGRAL DE BASE DE DATOS POSTGRESQL — BD: "${TARGET_DB_NAME}"`);
-  console.log('  SISTEMA INGENIA UNDC / GEDIPI — FACULTAD DE INGENIERÍA');
+  console.log('  SISTEMA INGENIA UNDC — FACULTAD DE INGENIERÍA');
   console.log('='.repeat(78));
 
   const report = await runDatabaseDiagnostics();

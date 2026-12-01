@@ -272,6 +272,11 @@ export const AsignarAsesorModal: React.FC<AsignarAsesorModalProps> = ({
                       {doc.especialidad || doc.escuela || 'Docente Ordinario UNDC'}
                       {doc.categoria ? ` · ${doc.categoria}` : ''}
                     </div>
+                    {doc.email && (
+                      <div className="text-[11px] font-mono text-[#0b5394] dark:text-sky-300 truncate">
+                        {doc.email}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0">

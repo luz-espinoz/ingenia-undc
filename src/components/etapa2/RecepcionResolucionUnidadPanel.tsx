@@ -119,7 +119,7 @@ export const RecepcionResolucionUnidadPanel: React.FC<RecepcionResolucionUnidadP
           </div>
           <ul className="list-disc pl-5 text-slate-600 space-y-1">
             <li>
-              Apertura del plazo perentorio de <strong>quince (15) días hábiles</strong> para que los tres jurados (Presidente, Secretario, Vocal) emitan su Dictamen en GEDIPI.
+              Apertura del plazo perentorio de <strong>quince (15) días hábiles</strong> para que los tres jurados (Presidente, Secretario, Vocal) emitan su Dictamen en INGENIA UNDC.
             </li>
             <li>
               Envío de notificación multicanal (STD y correo electrónico institucional) a los 3 miembros del jurado evaluador con acceso al PDF del proyecto.

@@ -223,7 +223,7 @@ export const BuzonCorreoModal: React.FC<BuzonCorreoModalProps> = ({
                   </span>
                 </div>
                 <h2 className="text-sm sm:text-base font-bold tracking-tight text-white">
-                  Buzón Oficial de Correo & Notificaciones GEDIPI — {currentUser.nombre}
+                  Buzón Oficial de Correo & Notificaciones INGENIA UNDC — {currentUser.nombre}
                 </h2>
               </div>
             </div>
@@ -306,7 +306,7 @@ export const BuzonCorreoModal: React.FC<BuzonCorreoModalProps> = ({
                 {(
                   [
                     { id: 'TODOS', label: 'Todas las categorías' },
-                    { id: 'USUARIOS', label: '0. Accesos GEDIPI' },
+                    { id: 'USUARIOS', label: '0. Accesos INGENIA UNDC' },
                     { id: 'ASESOR', label: '1. Asesoría y F1/A1' },
                     { id: 'JURADO', label: '2-3. Jurados y Dictamen' },
                     { id: 'SUSTENTACION', label: '5-6. Sustentación' },
@@ -459,7 +459,7 @@ export const BuzonCorreoModal: React.FC<BuzonCorreoModalProps> = ({
                     <div className="bg-gradient-to-r from-undc-primary to-undc-secondary px-6 py-4 text-white flex items-center justify-between">
                       <div>
                         <p className="text-[10px] font-bold uppercase tracking-widest text-undc-accent">
-                          Universidad Nacional de Cañete — Plataforma GEDIPI
+                          Universidad Nacional de Cañete — Plataforma INGENIA UNDC
                         </p>
                         <h3 className="text-sm font-bold mt-0.5">
                           Notificación Electrónica Oficial • {selectedEmail.codigo_std}
@@ -574,7 +574,7 @@ export const BuzonCorreoModal: React.FC<BuzonCorreoModalProps> = ({
                       {/* Institutional Signature Footer */}
                       <div className="pt-4 border-t border-slate-200 text-[11px] text-slate-500 space-y-1">
                         <p className="font-bold text-slate-700">
-                          Plataforma de Gestión de Investigación y Titulación GEDIPI — UNDC
+                          Plataforma de Gestión de Investigación y Titulación INGENIA UNDC — UNDC
                         </p>
                         <p>
                           Fundo Don Luis s/n, San Luis — Cañete, Lima, Perú • Código STD:{' '}

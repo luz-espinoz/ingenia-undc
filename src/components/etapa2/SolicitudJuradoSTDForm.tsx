@@ -150,7 +150,7 @@ export const SolicitudJuradoSTDForm: React.FC<SolicitudJuradoSTDFormProps> = ({
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs space-y-1">
             <span className="text-slate-500 font-semibold">Docente Asesor que Visa:</span>
             <p className="font-bold text-slate-800">{expediente.asesor_nombre}</p>
-            <p className="text-[10px] text-emerald-600 font-semibold">✓ Con V°B° emitido en GEDIPI</p>
+            <p className="text-[10px] text-emerald-600 font-semibold">✓ Con V°B° emitido en INGENIA UNDC</p>
           </div>
 
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs space-y-1">
@@ -290,7 +290,7 @@ export const SolicitudJuradoSTDForm: React.FC<SolicitudJuradoSTDFormProps> = ({
             fundamentacion_petitorio: expediente.solicitud_jurado_fut_data?.petitorio || petitorio,
             documentos_adjuntos: [
               'Proyecto de Tesis Visado por Asesor (PDF)',
-              'Reporte Antiplagio BOT GEDIPI',
+              'Reporte Antiplagio BOT INGENIA UNDC',
               `RD Asesor: ${expediente.resolucion_asesor_nro || 'Vigente'}`,
               'FUT Oficial STD'
             ],

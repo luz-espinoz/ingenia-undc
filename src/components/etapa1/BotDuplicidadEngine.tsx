@@ -58,7 +58,7 @@ export const BotDuplicidadEngine: React.FC<BotDuplicidadEngineProps> = ({
           </div>
           <div>
             <h5 className="font-bold text-slate-900 flex items-center gap-1.5">
-              <span>Motor "BOT GEDIPI" de Validación de Duplicidad en Tiempo Real</span>
+              <span>Motor "BOT INGENIA UNDC" de Validación de Duplicidad en Tiempo Real</span>
               <span className="bg-blue-100 text-undc-primary text-[9px] font-mono font-bold px-1.5 py-0.2 rounded">
                 v2.4 Live
               </span>
@@ -143,7 +143,7 @@ export const BotDuplicidadEngine: React.FC<BotDuplicidadEngineProps> = ({
                 ALERTA CRÍTICA DE DUPLICIDAD — BLOQUEO DE REGISTRO
               </h6>
               <p className="text-[11px] text-red-700 leading-relaxed">
-                El BOT GEDIPI ha detectado un <strong>{result.similitud}% de coincidencia</strong> con un trabajo de investigación ya registrado y defendido en la Universidad Nacional de Cañete. Por normativa, <strong>no es posible continuar</strong> sin reformular el título, la población o el alcance.
+                El BOT INGENIA UNDC ha detectado un <strong>{result.similitud}% de coincidencia</strong> con un trabajo de investigación ya registrado y defendido en la Universidad Nacional de Cañete. Por normativa, <strong>no es posible continuar</strong> sin reformular el título, la población o el alcance.
               </p>
             </div>
           </div>
@@ -185,7 +185,7 @@ export const BotDuplicidadEngine: React.FC<BotDuplicidadEngineProps> = ({
             <div>
               <h6 className="font-bold text-xs text-emerald-800 flex items-center gap-1">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                BOT GEDIPI: Sin duplicidad detectada ({result.similitud}% similitud)
+                BOT INGENIA UNDC: Sin duplicidad detectada ({result.similitud}% similitud)
               </h6>
               <p className="text-[11px] text-emerald-700">
                 El título propuesto es original y cumple con el límite de originalidad de la UNDC. Paso habilitado.
@@ -199,7 +199,7 @@ export const BotDuplicidadEngine: React.FC<BotDuplicidadEngineProps> = ({
       ) : (
         <div className="p-2.5 bg-blue-50/50 border border-blue-200 rounded-lg text-slate-600 flex items-center gap-2 text-[11px]">
           <Info className="w-4 h-4 text-undc-primary flex-shrink-0" />
-          <span>Escriba el título de su investigación para que el BOT GEDIPI verifique la originalidad en tiempo real.</span>
+          <span>Escriba el título de su investigación para que el BOT INGENIA UNDC verifique la originalidad en tiempo real.</span>
         </div>
       )}
     </div>

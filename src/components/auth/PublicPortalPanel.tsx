@@ -212,7 +212,7 @@ export const PublicPortalPanel: React.FC<PublicPortalPanelProps> = ({
 </style>
 </head>
 <body>
-  <span class="badge">MANUAL OFICIAL GEDIPI N° ${manual.codigo} — UNDC</span>
+  <span class="badge">MANUAL OFICIAL INGENIA UNDC N° ${manual.codigo} — UNDC</span>
   <h1>${manual.titulo}</h1>
   <p><strong>Rol destinatario:</strong> ${manual.rol}</p>
   <p>${manual.descripcion}</p>
@@ -223,7 +223,7 @@ export const PublicPortalPanel: React.FC<PublicPortalPanelProps> = ({
     </ul>
   </div>
   <p style="margin-top: 24px; font-size: 12px; color: #64748b;">
-    Universidad Nacional de Cañete • Plataforma INGENIA UNDC / GEDIPI • Documento de orientación oficial.
+    Universidad Nacional de Cañete • Plataforma INGENIA UNDC • Documento de orientación oficial.
   </p>
 </body>
 </html>`;
@@ -467,7 +467,7 @@ export const PublicPortalPanel: React.FC<PublicPortalPanelProps> = ({
           <div className="border-b border-white/10 pb-3">
             <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 bg-emerald-500/15 border border-emerald-400/40 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1.5">
               <BookOpen className="w-3.5 h-3.5" />
-              Centro de Guías GEDIPI
+              Centro de Guías INGENIA UNDC
             </span>
             <h3 className="text-xl font-bold mt-1.5">¿Cómo hacer un proyecto? y Manuales 001–006</h3>
           </div>

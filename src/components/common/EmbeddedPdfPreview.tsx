@@ -58,7 +58,7 @@ export function buildResolucionDraftPdfDataUrl(params: {
     '(UNIVERSIDAD NACIONAL DE CANETE) Tj',
     '0 -16 Td',
     '/F1 9 Tf',
-    '(FACULTAD DE INGENIERIA - DECANATO | PLATAFORMA GEDIPI) Tj',
+    '(FACULTAD DE INGENIERIA - DECANATO | PLATAFORMA INGENIA UNDC) Tj',
     '0 -28 Td',
     '/F2 12 Tf',
     `(${clean(`RESOLUCION DECANAL ${params.numeroResolucion}`, 82)}) Tj`,

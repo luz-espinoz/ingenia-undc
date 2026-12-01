@@ -10,7 +10,12 @@ import {
   ArrowLeft,
   Search,
   Eye,
-  Loader2
+  Loader2,
+  Upload,
+  Download,
+  FileEdit,
+  Users,
+  X
 } from 'lucide-react';
 import {
   DocumentoExpediente,
@@ -26,10 +31,17 @@ import {
 } from '../../services/db';
 import { proyectosApi } from '../../services/proyectosApi';
 import { SolicitudesUsuarioUiPanel } from '../etapa1/SolicitudesUsuarioUiPanel';
+import { GestionUsuariosUiPanel } from '../etapa1/GestionUsuariosUiPanel';
 import { EmbeddedPdfPreview, EmbeddedPdfTabItem } from '../common/EmbeddedPdfPreview';
 import { ExpedienteSeguimientoView } from '../gedipi/ExpedienteSeguimientoView';
 import { emitAppToast } from '../common/ToastContainer';
 import { AsignarAsesorModal, DocenteDisponibilidadItem } from './AsignarAsesorModal';
+import { DesignarJuradosModal } from './DesignarJuradosModal';
+import {
+  DocumentoOficialEditorModal,
+  TipoDocumentoOficialEditable
+} from '../common/DocumentoOficialEditorModal';
+import { downloadRealPdf } from '../../utils/pdfViewer';
 
 interface UnidadInvestigacionDashboardProps {
   currentUser: Usuario;
@@ -43,6 +55,7 @@ interface UnidadInvestigacionDashboardProps {
 type UiSection =
   | 'ui-resumen'
   | 'ui-solicitudes-usuario'
+  | 'ui-gestion-usuarios'
   | 'ui-revisar-requisitos'
   | 'ui-elevar-comite'
   | 'ui-todos-proyectos';
@@ -53,7 +66,7 @@ interface PrioritarioItem {
   solicitante: string;
   descripcion: string;
   diasRestantes: number;
-  accionLabel: 'Crear cuenta' | 'Revisar expediente' | 'Elevar a Comité' | 'Notificar RD' | 'Consolidar y Elevar a Decanato' | 'Emitir Constancia Final';
+  accionLabel: 'Crear cuenta' | 'Revisar expediente' | 'Designar Jurados' | 'Elevar a Decanato' | 'Ver RD y Notificar' | 'Notificar RD' | 'Emitir Doc. de Apto y Notificar' | 'Programar Fecha y Elevar a Decanato' | 'Confirmar Fecha y Habilitar Fase 6' | 'Consolidar y Elevar a Decanato' | 'Emitir Constancia Final';
   onAction: () => void;
 }
 
@@ -101,6 +114,18 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
   const [motivoObservacion, setMotivoObservacion] = useState('');
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [asesorModalExp, setAsesorModalExp] = useState<ExpedienteTitulacion | null>(null);
+  const [juradoModalExp, setJuradoModalExp] = useState<ExpedienteTitulacion | null>(null);
+  const [revisandoRdExp, setRevisandoRdExp] = useState<ExpedienteTitulacion | null>(null);
+  const [elevandoProyExp, setElevandoProyExp] = useState<ExpedienteTitulacion | null>(null);
+  const [confirmandoSustExp, setConfirmandoSustExp] = useState<ExpedienteTitulacion | null>(null);
+  const [fechaSustInput, setFechaSustInput] = useState('2026-12-10');
+  const [horaSustInput, setHoraSustInput] = useState('10:00 AM');
+  const [lugarSustInput, setLugarSustInput] = useState('Auditorio Central UNDC');
+  const [modSustInput, setModSustInput] = useState<'PRESENCIAL' | 'VIRTUAL' | 'HIBRIDA'>('PRESENCIAL');
+  const [editorDocUi, setEditorDocUi] = useState<{
+    expediente: ExpedienteTitulacion;
+    tipo: TipoDocumentoOficialEditable;
+  } | null>(null);
 
   // Todos los proyectos: filtro + seguimiento individual
   const [filtroProyectos, setFiltroProyectos] = useState<'TODOS' | 'ESPERANDO_RD' | 'ACTIVOS' | 'CONCLUIDOS'>('TODOS');
@@ -110,6 +135,7 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
   const section: UiSection = useMemo(() => {
     if (
       activeStepId === 'ui-solicitudes-usuario' ||
+      activeStepId === 'ui-gestion-usuarios' ||
       activeStepId === 'ui-revisar-requisitos' ||
       activeStepId === 'ui-elevar-comite' ||
       activeStepId === 'ui-todos-proyectos'
@@ -228,15 +254,60 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
   const expedientesPorElevarComite = useMemo(() => {
     return expedientes.filter(
       exp =>
-        exp.etapa_actual === 2 &&
+        (exp.etapa_actual === 2 || exp.etapa_actual === 3) &&
         !exp.acta_comite_data &&
+        !exp.resolucion_jurado_nro &&
         (exp.estado_eleccion_jurado === 'EN_UI' ||
+          exp.estado_eleccion_jurado === 'EN_COMITE_INVESTIGACION' ||
           (exp.solicitud_jurado_fut_data?.derivado_a_ui &&
-            exp.estado_eleccion_jurado !== 'EN_COMITE_INVESTIGACION' &&
             exp.estado_eleccion_jurado !== 'EN_DECANATO_RD' &&
             exp.estado_eleccion_jurado !== 'JURADO_DESIGNADO'))
     );
   }, [expedientes]);
+
+  const abrirModalDesignarJurado = (exp: ExpedienteTitulacion) => {
+    setJuradoModalExp(exp);
+  };
+
+  const handleConfirmarTernaJuradoUi = async (payload: {
+    presidente_id: string;
+    secretario_id: string;
+    vocal_id: string;
+    accesitario_1_id?: string;
+    accesitario_2_id?: string;
+    numero_acta?: string;
+  }) => {
+    if (!juradoModalExp) return;
+    setBusyActionId(juradoModalExp.id);
+    try {
+      await proyectosApi.elegirJuradoComite(juradoModalExp.id, {
+        presidente_id: payload.presidente_id,
+        secretario_id: payload.secretario_id,
+        vocal_id: payload.vocal_id,
+        accesitario_1_id: payload.accesitario_1_id,
+        accesitario_2_id: payload.accesitario_2_id,
+        numero_acta: payload.numero_acta,
+        acta_criterio_comite:
+          'Terna de Jurado Evaluador registrada por la Unidad de Investigación conforme a acuerdo del Comité de Investigación (Art. 25 y Art. 42).'
+      });
+      await dbService.syncFromPostgres().catch(() => {});
+      setExpedientes(dbService.getExpedientes());
+      emitAppToast({
+        title: 'Terna de Jurados remitida a Decanato',
+        message: `${juradoModalExp.codigo_proyecto_institucional || juradoModalExp.codigo_std} pasó a Decanato para la emisión de la Resolución Decanal de Jurado.`,
+        variant: 'success'
+      });
+      setJuradoModalExp(null);
+    } catch (err: any) {
+      emitAppToast({
+        title: 'No se pudo registrar la terna',
+        message: err?.message || 'Verifique los docentes seleccionados.',
+        variant: 'warning'
+      });
+    } finally {
+      setBusyActionId(null);
+    }
+  };
 
   const expedientesEsperandoRdDecanato = useMemo(() => {
     return expedientes.filter(exp => {
@@ -249,9 +320,9 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
         (Boolean(exp.acta_comite_data) && !exp.resolucion_jurado_nro);
       const sust = dbService.getSustentacionByExpediente(exp.id);
       const esperandoRdSust =
-        exp.etapa_actual === 5 &&
+        (exp.etapa_actual === 5 || exp.etapa_actual === 6) &&
         sust?.aptitud_jurado === 'APTO' &&
-        sust?.pago_tasas_validado &&
+        (Boolean(sust?.pago_tasas_validado) || Boolean((sust as any)?.solicitud_sustentacion_enviada)) &&
         !sust?.resolucion_sustentacion;
       return esperandoRdAsesor || esperandoRdJurado || esperandoRdSust;
     });
@@ -323,7 +394,14 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
     }
   };
 
-  const notificarAsesorYTesista = (exp: ExpedienteTitulacion, asunto: string, mensaje: string) => {
+  const notificarAsesorYTesista = (
+    exp: ExpedienteTitulacion,
+    asunto: string,
+    mensajeTesista: string,
+    pdfUrl?: string,
+    pdfNombre?: string,
+    mensajeAsesor?: string
+  ) => {
     const cod = exp.codigo_proyecto_institucional || exp.codigo_std || exp.id;
     dbService.agregarNotificacion({
       expediente_id: exp.id,
@@ -331,10 +409,14 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
       origen_rol: 'Unidad de Investigación',
       origen_nombre: currentUser.nombre,
       destino_rol: 'Tesista',
-      tipo_documento: 'NOTIFICACION',
+      destinatario_usuario_id: exp.tesista_id,
+      tipo_documento: 'RESOLUCION',
       canal: 'Correo Electrónico',
       asunto,
-      mensaje,
+      mensaje: mensajeTesista,
+      documento_url: pdfUrl,
+      documento_nombre: pdfNombre,
+      moduloDestinoId: 'est-presentar-proyecto',
       leido: false,
       prioridad: 'ALTA'
     });
@@ -344,10 +426,14 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
       origen_rol: 'Unidad de Investigación',
       origen_nombre: currentUser.nombre,
       destino_rol: 'Asesor / Coasesor',
-      tipo_documento: 'NOTIFICACION',
+      destinatario_usuario_id: exp.asesor_id || undefined,
+      tipo_documento: 'RESOLUCION',
       canal: 'Correo Electrónico',
       asunto,
-      mensaje,
+      mensaje: mensajeAsesor || mensajeTesista,
+      documento_url: pdfUrl,
+      documento_nombre: pdfNombre,
+      moduloDestinoId: 'doc-mis-asesorados',
       leido: false,
       prioridad: 'ALTA'
     });
@@ -356,20 +442,62 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
   const handleNotificarRdPendiente = (exp: ExpedienteTitulacion) => {
     try {
       const sust = dbService.getSustentacionByExpediente(exp.id);
-      if (exp.etapa_actual === 1 && exp.resolucion_asesor_nro) {
-        if (!exp.resolucion_asesor_data?.recepcionada_ui && exp.subactividad_etapa1 !== 'RD_ASESOR_RECEPCIONADA_UI') {
-          dbService.recepcionarResolucionAsesorUnidad(exp.id);
+      const esRdAsesorPendiente =
+        Boolean(exp.resolucion_asesor_nro) &&
+        !exp.resolucion_asesor_data?.recepcionada_ui &&
+        (exp.subactividad_etapa1 as string) !== 'RD_ASESOR_NOTIFICADA' &&
+        (exp.etapa_actual === 1 ||
+          exp.subactividad_etapa1 === 'RD_ASESOR_DERIVADA_UI' ||
+          Boolean(exp.resolucion_asesor_data?.derivado_a_ui_por));
+
+      if (esRdAsesorPendiente && exp.resolucion_asesor_nro) {
+        if (exp.etapa_actual === 1) {
+          try {
+            if (!exp.resolucion_asesor_data?.recepcionada_ui && exp.subactividad_etapa1 !== 'RD_ASESOR_RECEPCIONADA_UI') {
+              dbService.recepcionarResolucionAsesorUnidad(exp.id);
+            }
+            dbService.notificarResolucionYPasarEtapa2(exp.id);
+          } catch {
+            // fallback update below
+          }
         }
-        dbService.notificarResolucionYPasarEtapa2(exp.id);
+        const freshExp = dbService.getExpedientes().find(e => e.id === exp.id) || exp;
+        dbService.updateExpediente({
+          ...freshExp,
+          etapa_actual: Math.max(freshExp.etapa_actual, 2) as any,
+          subactividad_etapa1: 'RD_ASESOR_RECEPCIONADA_UI',
+          turno_rol: 'Tesista',
+          turno_descripcion: 'Subir el Anteproyecto de Tesis para revisión del Asesor (Etapa 2).',
+          resolucion_asesor_data: {
+            ...(freshExp.resolucion_asesor_data || {
+              numero_resolucion: exp.resolucion_asesor_nro,
+              tipo: 'DESIGNACION_ASESOR',
+              fecha_emision: new Date().toISOString().slice(0, 10),
+              visto: '',
+              considerando: [],
+              se_resuelve: [],
+              firma_decano: 'Decano FIA',
+              firma_secretario_academico: 'Secretaría Académica',
+              qr_autenticacion: exp.resolucion_asesor_nro
+            }),
+            recepcionada_ui: true,
+            fecha_recepcion_ui: new Date().toISOString(),
+            usuario_receptor_ui: currentUser.nombre
+          }
+        });
         marcarResolucionRecepcionadaUi(exp.id, 'paso-d1', exp.resolucion_asesor_nro);
         notificarAsesorYTesista(
           exp,
           `Notificación de Resolución de Designación de Asesor (${exp.resolucion_asesor_nro})`,
-          `La Unidad de Investigación recepcionó la ${exp.resolucion_asesor_nro} emitida por Decanato. Queda habilitada la Etapa 2 (Presentación de Anteproyecto).`
+          `Se le notifica la Resolución de Designación de Asesor (${exp.resolucion_asesor_nro}) emitida por Decanato (PDF adjunto), designando como asesor a ${exp.asesor_nombre || 'su docente asesor'}. Ya se encuentra habilitada la sección Presentar Proyecto para que pueda subir su Anteproyecto de Tesis.`,
+          exp.resolucion_asesor_data?.archivo_pdf_url,
+          exp.resolucion_asesor_data?.archivo_pdf_nombre || `${exp.resolucion_asesor_nro}.pdf`,
+          `Se le notifica la Resolución de Designación de Asesor (${exp.resolucion_asesor_nro}) emitida por Decanato (PDF adjunto) para el proyecto de ${exp.tesista_nombre}. Queda habilitada la Etapa 2 para revisar el Anteproyecto cuando el tesista lo cargue.`
         );
+        void proyectosApi.habilitarAnteproyecto(exp.id).catch(() => {});
         emitAppToast({
           title: 'Resolución de Asesor notificada',
-          message: 'Se notificó al asesor y al tesista. El proyecto avanzó a Etapa 2 (Anteproyecto).',
+          message: 'Se notificó al asesor y al tesista con el PDF oficial. Queda habilitada la Etapa 2.',
           variant: 'success'
         });
       } else if (exp.etapa_actual === 2 && exp.resolucion_jurado_nro) {
@@ -393,34 +521,85 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
           turno_rol: 'Tesista',
           turno_descripcion: 'Registrar los 3 Informes Parciales de Avance (90, 180 y 270 días).'
         });
+        void proyectosApi
+          .avanzarFase(
+            exp.id,
+            'ASIGNAR_Y_EVALUAR_JURADO',
+            'APROBAR',
+            `Resolución de Aprobación de Proyecto (${exp.resolucion_aprobacion_proyecto}) notificada. Etapa 4 habilitada.`
+          )
+          .catch(() => {});
         emitAppToast({
           title: 'RD de Proyecto notificada',
           message: 'Se notificó al asesor y tesista. Se habilitó la Etapa 4 (Informes Parciales).',
           variant: 'success'
         });
-      } else if (exp.etapa_actual === 5 && (sust?.resolucion_sustentacion || exp.resolucion_sustentacion_nro)) {
+      } else if ((exp.etapa_actual === 5 || exp.etapa_actual === 6) && (sust?.resolucion_sustentacion || exp.resolucion_sustentacion_nro)) {
         const rdSust = sust?.resolucion_sustentacion || exp.resolucion_sustentacion_nro || 'RD-SUST';
+        dbService.notificarCitacionProtocolarYPasarEtapa6(exp.id);
         marcarResolucionRecepcionadaUi(exp.id, 'paso-d4', rdSust);
-        notificarAsesorYTesista(
-          exp,
-          `Notificación de Autorización de Sustentación (${rdSust})`,
-          `La Unidad de Investigación recepcionó la ${rdSust} que aprueba el Informe Final y autoriza el acto público de sustentación.`
-        );
-        dbService.updateExpediente({
-          ...exp,
-          etapa_actual: 6,
-          turno_rol: 'Jurado Evaluador',
-          turno_descripcion: 'Realizar acto público de sustentación y registrar Acta de Sustentación.'
-        });
         emitAppToast({
           title: 'RD de Sustentación notificada',
-          message: 'Se notificó al asesor y al tesista. Queda habilitada la Etapa 6 (Sustentación Pública).',
+          message: 'Se notificó al asesor, tesista y jurados. Queda habilitada la calificación en la Etapa 6 (Sustentación Pública).',
           variant: 'success'
         });
       }
       setExpedientes(dbService.getExpedientes());
     } catch (err: any) {
       emitAppToast({ title: 'Atención', message: err?.message || 'Acción no disponible.', variant: 'warning' });
+    }
+  };
+
+  const handleConfirmarFechaSustentacionUi = async () => {
+    if (!confirmandoSustExp) return;
+    if (!fechaSustInput.trim() || !horaSustInput.trim() || !lugarSustInput.trim()) {
+      emitAppToast({
+        title: 'Campos obligatorios',
+        message: 'Completa fecha, hora y lugar o auditorio de sustentación.',
+        variant: 'warning'
+      });
+      return;
+    }
+    setBusyActionId(confirmandoSustExp.id);
+    try {
+      const apiRes = await proyectosApi
+        .programarSustentacionYElevarDecanato(confirmandoSustExp.id, {
+          fecha: fechaSustInput.trim(),
+          hora: horaSustInput.trim(),
+          lugar: lugarSustInput.trim(),
+          modalidad: modSustInput
+        })
+        .catch(() => null);
+
+      const res = dbService.confirmarFechaSustentacionYElevarDecanatoUI(confirmandoSustExp.id, {
+        fecha: fechaSustInput.trim(),
+        hora: horaSustInput.trim(),
+        lugar: lugarSustInput.trim(),
+        modalidad: modSustInput
+      });
+      if (!res.ok && !apiRes?.ok) {
+        emitAppToast({
+          title: 'No se pudo programar ni elevar',
+          message: res.error || 'Verifica que Mesa de Partes haya derivado el expediente a la Unidad de Investigación.',
+          variant: 'warning'
+        });
+        return;
+      }
+      setExpedientes(dbService.getExpedientes());
+      emitAppToast({
+        title: `Fecha programada e ${apiRes?.numeroInforme || 'Informe UI'} elevado a Decanato`,
+        message: 'La programación se guardó en PostgreSQL y Decanato ya puede emitir la Resolución Decanal de Sustentación.',
+        variant: 'success'
+      });
+      setConfirmandoSustExp(null);
+    } catch (err: any) {
+      emitAppToast({
+        title: 'Error',
+        message: err?.message || 'No se pudo programar la sustentación ni elevar el informe a Decanato.',
+        variant: 'warning'
+      });
+    } finally {
+      setBusyActionId(null);
     }
   };
 
@@ -461,25 +640,56 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
         solicitante: exp.tesista_nombre,
         descripcion: `Solicitud de terna de jurado • ${exp.titulo}`,
         diasRestantes: estimateDaysRemaining(exp.fecha_creacion, 7),
-        accionLabel: 'Elevar a Comité',
-        onAction: () => void handleElevarComite(exp)
+        accionLabel: 'Designar Jurados',
+        onAction: () => void abrirModalDesignarJurado(exp)
       });
     }
 
     for (const exp of expedientes) {
       const sust = dbService.getSustentacionByExpediente(exp.id);
+      const jurExp = dbService.getJuradoByExpedienteId(exp.id);
+
+      // 3b. Etapa 3: Jurados aprobaron el proyecto -> UI revisa y eleva a Decanato para RD de Aprobación
+      if (
+        exp.etapa_actual === 3 &&
+        !exp.resolucion_aprobacion_proyecto &&
+        !(exp as any).elevado_decanato_aprobacion_proyecto
+      ) {
+        const votosJur = [
+          exp.dictamenes_detallados?.presidente?.sentido || jurExp?.dictamen_presidente || 'PENDIENTE',
+          exp.dictamenes_detallados?.secretario?.sentido || jurExp?.dictamen_secretario || 'PENDIENTE',
+          exp.dictamenes_detallados?.vocal?.sentido || jurExp?.dictamen_vocal || 'PENDIENTE'
+        ];
+        const todosVotaron = votosJur.every(v => v !== 'PENDIENTE');
+        const aprobJur = votosJur.filter(v => v === 'APROBADO').length;
+        const obsJur = votosJur.filter(v => v === 'OBSERVADO').length;
+        if (todosVotaron && aprobJur >= 2 && obsJur === 0) {
+          items.push({
+            id: `elevar-proy-${exp.id}`,
+            codigo: exp.codigo_proyecto_institucional || exp.codigo_std || exp.id,
+            solicitante: exp.tesista_nombre,
+            descripcion: `Proyecto aprobado por el Jurado (${aprobJur}/3) — remitir a Decanato para Resolución de Aprobación`,
+            diasRestantes: 5,
+            accionLabel: 'Elevar a Decanato',
+            onAction: () => setElevandoProyExp(exp)
+          });
+        }
+      }
+
       const listoNotificarRdAsesor =
-        exp.etapa_actual === 1 &&
         Boolean(exp.resolucion_asesor_nro) &&
-        (Boolean(exp.resolucion_asesor_data?.derivado_a_ui_por) ||
+        !exp.resolucion_asesor_data?.recepcionada_ui &&
+        (exp.etapa_actual === 1 ||
           exp.subactividad_etapa1 === 'RD_ASESOR_DERIVADA_UI' ||
-          !exp.resolucion_asesor_data?.recepcionada_ui);
+          Boolean(exp.resolucion_asesor_data?.derivado_a_ui_por));
       const listoEnviarJurados =
-        exp.etapa_actual === 2 && Boolean(exp.resolucion_jurado_nro);
+        !listoNotificarRdAsesor && exp.etapa_actual === 2 && Boolean(exp.resolucion_jurado_nro);
       const listoNotificarRdProyecto =
         exp.etapa_actual === 3 && Boolean(exp.resolucion_aprobacion_proyecto);
       const listoNotificarRdSustentacion =
-        exp.etapa_actual === 5 && Boolean(sust?.resolucion_sustentacion || exp.resolucion_sustentacion_nro);
+        (exp.etapa_actual === 5 || exp.etapa_actual === 6) &&
+        Boolean(sust?.resolucion_sustentacion || exp.resolucion_sustentacion_nro) &&
+        !exp.resolucion_sustentacion_data?.recepcionada_ui;
 
       if (listoNotificarRdAsesor || listoEnviarJurados || listoNotificarRdProyecto || listoNotificarRdSustentacion) {
         const desc = listoNotificarRdAsesor
@@ -495,44 +705,40 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
           solicitante: exp.tesista_nombre,
           descripcion: desc,
           diasRestantes: 5,
-          accionLabel: 'Notificar RD',
-          onAction: () => handleNotificarRdPendiente(exp)
+          accionLabel: 'Ver RD y Notificar',
+          onAction: () => setRevisandoRdExp(exp)
         });
       }
 
-      // 5. Consolidar expediente final de Etapa 5 (FUT Sustentación derivado por STD + pago TUPA aprobado) y elevar a Decanato
+      // 5. Paso 4: F.U.T. + TUPA N° 401 + Constancia Similitud derivado por STD a UI -> Programar fecha/hora/lugar y elevar Informe a Decanato
+      const futSustDerivadoStd =
+        dbService
+          .getTramitesMesaPartes()
+          .some(t => t.expediente_id === exp.id && t.tipo_tramite === 'FUT_FECHA_SUSTENTACION' && t.estado_std === 'DERIVADO_A_UI') ||
+        Boolean((exp as any).fut_sustentacion_derivado_ui);
       const listoConsolidarSust =
-        exp.etapa_actual === 5 &&
+        (exp.etapa_actual === 5 || exp.etapa_actual === 6) &&
         sust?.aptitud_jurado === 'APTO' &&
-        Boolean(sust?.pago_tasas_validado) &&
         !sust?.resolucion_sustentacion &&
         !exp.resolucion_sustentacion_nro &&
         exp.subactividad_etapa5 !== 'RESOLUCION_PROGRAMACION_SUSTENTACION' &&
-        (exp.turno_rol === 'Unidad de Investigación' ||
-          dbService
-            .getTramitesMesaPartes()
-            .some(t => t.expediente_id === exp.id && t.tipo_tramite === 'FUT_FECHA_SUSTENTACION' && t.estado_std === 'DERIVADO_A_UI'));
+        futSustDerivadoStd;
 
       if (listoConsolidarSust) {
         items.push({
           id: `consolidar-sust-${exp.id}`,
           codigo: exp.codigo_proyecto_institucional || exp.codigo_std || exp.id,
           solicitante: exp.tesista_nombre,
-          descripcion: 'Consolidar expediente final (FUT de sustentación + pago TUPA aprobado) y elevar a Decanato para RD',
-          diasRestantes: 3,
-          accionLabel: 'Consolidar y Elevar a Decanato',
+          descripcion: 'Expediente derivado por Mesa de Partes (F.U.T. + TUPA N° 401 + Similitud) — Asignar fecha/hora/lugar y elevar Informe a Decanato',
+          diasRestantes: 2,
+          accionLabel: 'Programar Fecha y Elevar a Decanato',
           onAction: () => {
-            const res = dbService.enviarSolicitudSustentacionTesista(exp.id, true);
-            if (!res.ok) {
-              emitAppToast({ title: 'No se pudo consolidar', message: res.error || 'Error', variant: 'warning' });
-            } else {
-              emitAppToast({
-                title: 'Expediente consolidado y elevado a Decanato',
-                message: `${exp.codigo_proyecto_institucional || exp.codigo_std} pasó a Decanato para firma de la RD de Sustentación.`,
-                variant: 'success'
-              });
-              setExpedientes(dbService.getExpedientes());
-            }
+            const defaultFecha = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+            setConfirmandoSustExp(exp);
+            setFechaSustInput(sust?.fecha_defensa || defaultFecha);
+            setHoraSustInput(sust?.hora_defensa || '10:00');
+            setLugarSustInput(sust?.lugar_defensa || 'Auditorio Principal UNDC - Campus Académico');
+            setModSustInput((sust?.modalidad_defensa as 'PRESENCIAL' | 'VIRTUAL') || 'PRESENCIAL');
           }
         });
       }
@@ -633,16 +839,132 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
         filename: `Cargo_${revisandoExp.codigo_tramite_std_externo || 'STD'}.pdf`
       });
     }
+
+    const expAny = revisandoExp as any;
+    const infDoc = docsRevision.find(d => d.tipo_documento === 'INFORME_TECNICO_ASESOR');
+    const infUrl = infDoc?.archivo_url || (expAny.informe_tecnico_subido_ui ? expAny.informe_tecnico_pdf_url : undefined);
+    if (infUrl) {
+      tabs.push({
+        id: 'informe-tecnico-ui',
+        label: 'Informe Técnico UI',
+        url: infUrl,
+        filename: infDoc?.nombre_archivo || expAny.informe_tecnico_nombre || 'Informe_Tecnico_UI.pdf'
+      });
+    }
+
+    const constDoc = docsRevision.find(d => d.tipo_documento === 'CONSTANCIA_NO_DUPLICIDAD');
+    const constUrl = constDoc?.archivo_url || (expAny.constancia_duplicidad_subida_ui ? expAny.constancia_duplicidad_pdf_url : undefined);
+    if (constUrl) {
+      tabs.push({
+        id: 'constancia-duplicidad-ui',
+        label: 'Constancia No Duplicidad',
+        url: constUrl,
+        filename: constDoc?.nombre_archivo || expAny.constancia_duplicidad_nombre || 'Constancia_No_Duplicidad.pdf'
+      });
+    }
+
     return tabs;
   }, [revisandoExp, docsRevision, tramitesRevision]);
 
-  const handleAprobarRequisitos = async (exp: ExpedienteTitulacion, docente: DocenteDisponibilidadItem) => {
+  const handleSubirFormato01FirmadoUi = async (exp: ExpedienteTitulacion, file: File) => {
     setBusyActionId(exp.id);
     try {
-      // 1. Asignar / confirmar Docente Asesor en PostgreSQL (valida tope máximo 3/3)
-      await proyectosApi.asignarAsesorUI(exp.id, docente.id);
+      await proyectosApi.subirFormato01FirmadoAsesor(exp.id, file);
+      setExpedientes(dbService.getExpedientes());
+      emitAppToast({
+        title: 'Formato N° 1 actualizado',
+        message: `Se registró el Formato N° 1 firmado por el asesor para ${exp.codigo_proyecto_institucional || exp.codigo_std}.`,
+        variant: 'success'
+      });
+    } catch (err: any) {
+      emitAppToast({
+        title: 'No se pudo subir el Formato N° 1',
+        message: err?.message || 'Verifique que el archivo sea un PDF válido.',
+        variant: 'warning'
+      });
+    } finally {
+      setBusyActionId(null);
+    }
+  };
 
-      // 2. Marcar documentos cargados como verificados
+  const handleAsignarSoloAsesor = async (exp: ExpedienteTitulacion, docente: DocenteDisponibilidadItem) => {
+    setBusyActionId(exp.id);
+    try {
+      const resAsesor = await proyectosApi.asignarAsesorUI(exp.id, docente.id);
+      const pideFirmaAsesor = Boolean((resAsesor as any)?.formato01_firma_asesor_pendiente);
+      setAsesorModalExp(null);
+      setExpedientes(dbService.getExpedientes());
+      emitAppToast({
+        title: 'Asesor asignado',
+        message: pideFirmaAsesor
+          ? `Se asignó a ${docente.nombre} y se actualizó el Formato N° 1 con su nombre.`
+          : `Se confirmó a ${docente.nombre} como asesor del proyecto.`,
+        variant: 'success'
+      });
+    } catch (err: any) {
+      emitAppToast({
+        title: 'No se pudo asignar el asesor',
+        message: err?.message || 'Verifique la disponibilidad del docente.',
+        variant: 'warning'
+      });
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const handleSubirDocumentoUi = async (
+    exp: ExpedienteTitulacion,
+    tipoDoc: 'INFORME_TECNICO_ASESOR' | 'CONSTANCIA_NO_DUPLICIDAD' | 'INFORME_SUSTENTACION',
+    file: File
+  ) => {
+    setBusyActionId(exp.id);
+    try {
+      const upRes = await proyectosApi.subirDocumentoUiPdf(exp.id, tipoDoc, file);
+      const refreshedList = dbService.getExpedientes();
+      setExpedientes(refreshedList);
+      if (tipoDoc === 'INFORME_SUSTENTACION' && confirmandoSustExp?.id === exp.id) {
+        const updatedExp = refreshedList.find(e => e.id === exp.id) || exp;
+        setConfirmandoSustExp({
+          ...updatedExp,
+          ...(upRes?.archivo_url
+            ? ({
+                informe_sustentacion_pdf_url: upRes.archivo_url,
+                informe_sustentacion_url: upRes.archivo_url,
+                informe_sustentacion_nombre: upRes.nombre_archivo || file.name,
+                informe_sustentacion_subido_ui: true
+              } as any)
+            : {})
+        });
+      }
+      const det = await proyectosApi.fetchProyectoExpediente(exp.id).catch(() => null);
+      if (Array.isArray(det?.documentos_checklist) && det.documentos_checklist.length > 0) {
+        setDocsRevision(det.documentos_checklist as DocumentoExpediente[]);
+      }
+      emitAppToast({
+        title:
+          tipoDoc === 'INFORME_TECNICO_ASESOR'
+            ? 'Informe Técnico adjuntado'
+            : tipoDoc === 'INFORME_SUSTENTACION'
+            ? 'Informe de Sustentación adjuntado'
+            : 'Constancia adjuntada',
+        message: `${file.name} quedó cargado en el expediente.`,
+        variant: 'success'
+      });
+    } catch (err: any) {
+      emitAppToast({
+        title: 'No se pudo subir el documento',
+        message: err?.message || 'Verifique que sea un archivo PDF válido.',
+        variant: 'warning'
+      });
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const handleEnviarADecanato = async (exp: ExpedienteTitulacion) => {
+    setBusyActionId(exp.id);
+    try {
+      // 1. Marcar documentos cargados como verificados
       for (const doc of docsRevision) {
         if (doc.archivo_url && doc.estado_verificacion !== 'VERIFICADO') {
           try {
@@ -653,27 +975,32 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
         }
       }
 
-      // 3. Aprobar Fase 1
+      const expAny = exp as any;
+      const infUrl =
+        docsRevision.find(d => d.tipo_documento === 'INFORME_TECNICO_ASESOR')?.archivo_url ||
+        expAny.informe_tecnico_pdf_url;
+
+      // 2. Aprobar Fase 1 y derivar el expediente completo a Decanato
       await proyectosApi
         .avanzarFase(
           exp.id,
           'VERIFICAR_REQUISITOS',
           'APROBAR',
-          `Requisitos verificados conformes. Asesor asignado: ${docente.nombre}. Pase a Decanato para emisión de Resolución de Asesor.`
+          `Requisitos verificados conformes. Asesor asignado: ${exp.asesor_nombre || 'Designado'}. Informe Técnico y Constancia de No Duplicidad adjuntos. Pase a Decanato.`
         )
         .catch(() => {});
 
       const num = Math.floor(100 + Math.random() * 899);
       try {
         dbService.emitirInformeTecnico(exp.id, {
-          numero_informe: `INF-UI-${num}-2026`,
+          numero_informe: expAny.informe_tecnico_data?.numero_informe || `INF-UI-${num}-2026`,
           fecha_emision: new Date().toISOString().substring(0, 10),
           expediente_id: exp.id,
           pronunciamiento: 'PROCEDENTE',
-          analisis_viabilidad: `Requisitos completos y asesor asignado (${docente.nombre}) disponible dentro del tope reglamentario (máx. 3 tesistas).`,
-          verificacion_renacyt: Boolean(docente.es_renacyt),
+          analisis_viabilidad: `Requisitos completos y asesor asignado (${exp.asesor_nombre || 'Docente UNDC'}).`,
+          verificacion_renacyt: true,
           linea_pertinencia: true,
-          resolucion_propuesta: `Emitir Resolución Decanal de designación de asesor a favor de ${docente.nombre}.`,
+          resolucion_propuesta: `Emitir Resolución Decanal de designación de asesor a favor de ${exp.asesor_nombre || 'Docente UNDC'}.`,
           firma_directora: currentUser.nombre
         });
       } catch {
@@ -681,22 +1008,25 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
       }
 
       emitAppToast({
-        title: 'Requisitos aprobados y asesor asignado',
-        message: `Se asignó a ${docente.nombre} y el expediente continuó su proceso hacia Decanato.`,
+        title: 'Expediente enviado a Decanato',
+        message: `Se derivaron los requisitos, el Informe Técnico y la Constancia de No Duplicidad a Decanato.`,
         variant: 'success'
       });
-      setAsesorModalExp(null);
       setRevisandoExpId(null);
       setExpedientes(dbService.getExpedientes());
     } catch (err: any) {
       emitAppToast({
-        title: 'No se pudo asignar / aprobar',
-        message: err?.message || 'Verifique la disponibilidad del asesor y los documentos.',
+        title: 'No se pudo enviar a Decanato',
+        message: err?.message || 'Verifique los documentos adjuntos.',
         variant: 'warning'
       });
     } finally {
       setBusyActionId(null);
     }
+  };
+
+  const handleAprobarRequisitos = async (exp: ExpedienteTitulacion, docente: DocenteDisponibilidadItem) => {
+    await handleAsignarSoloAsesor(exp, docente);
   };
 
   const handleObservarRequisitos = async (exp: ExpedienteTitulacion) => {
@@ -753,7 +1083,7 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
           Unidad de Investigación
         </h1>
         <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-          Apruebe cuentas de acceso, verifique requisitos de proyectos y derive expedientes al Comité.
+          Apruebe cuentas de acceso, verifique requisitos de proyectos y designe jurados evaluadores.
         </p>
       </div>
       {section !== 'ui-resumen' && (
@@ -794,7 +1124,7 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
       },
       {
         id: 'kpi-comite',
-        label: 'Por elevar a Comité',
+        label: 'Por designar jurados',
         value: expedientesPorElevarComite.length,
         icon: Send,
         circleCls: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300',
@@ -898,12 +1228,25 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
               <p className="text-slate-500 mt-1">
                 Tesista: <strong className="text-slate-800 dark:text-slate-200">{revisandoExp.tesista_nombre}</strong>
               </p>
-              <p className="text-slate-500">
-                Asesor propuesto:{' '}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-slate-500">Asesor:</span>
                 <strong className="text-slate-800 dark:text-slate-200">
-                  {revisandoExp.asesor_nombre || 'Por asignar'}
+                  {revisandoExp.asesor_nombre || 'Sin asignar'}
                 </strong>
-              </p>
+                {!revisandoExp.asesor_nombre ? (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[10px]">
+                    Pendiente de designación por UI
+                  </span>
+                ) : (revisandoExp as any).asesor_autorizado_ui || (revisandoExp as any).asesor_asignado_ui ? (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">
+                    Autorizado por UI
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full bg-blue-50 text-[#0b5394] border border-blue-200 font-bold text-[10px]">
+                    Propuesto por tesista (pendiente autorización UI)
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Checklist limpio de requisitos */}
@@ -945,71 +1288,185 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
               })}
             </div>
 
-            {/* Cuadro de observación si pulsa Observar */}
-            {mostrarObservar && (
-              <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  Detalle de las correcciones requeridas *
-                </label>
-                <textarea
-                  rows={3}
-                  value={motivoObservacion}
-                  onChange={e => setMotivoObservacion(e.target.value)}
-                  placeholder="Indique con claridad qué documento o firma debe corregir el tesista..."
-                  className="w-full p-3 rounded-xl border border-amber-300 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
-                />
-              </div>
-            )}
+            {/* Preparación y envío de documentos de Unidad de Investigación a Decanato */}
+            {(() => {
+              const expAny = revisandoExp as any;
+              const asesorAutorizado = Boolean(expAny.asesor_autorizado_ui || expAny.asesor_asignado_ui);
+              const infDoc = docsRevision.find(d => d.tipo_documento === 'INFORME_TECNICO_ASESOR');
+              const constDoc = docsRevision.find(d => d.tipo_documento === 'CONSTANCIA_NO_DUPLICIDAD');
+              const infAdjunto = Boolean(infDoc?.archivo_url || expAny.informe_tecnico_subido_ui);
+              const constAdjunta = Boolean(constDoc?.archivo_url || expAny.constancia_duplicidad_subida_ui);
+              const listoEnviarDecanato = asesorAutorizado && infAdjunto && constAdjunta;
 
-            {/* Botones principales claros: Aprobar / Observar */}
-            <div className="pt-2 space-y-2">
-              {!mostrarObservar ? (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    disabled={busyActionId === revisandoExp.id}
-                    onClick={() => setAsesorModalExp(revisandoExp)}
-                    className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors"
-                  >
-                    {busyActionId === revisandoExp.id ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+              return (
+                <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold text-slate-700 dark:text-slate-300">
+                      Documentos para Decanato
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setAsesorModalExp(revisandoExp)}
+                      className="px-2.5 py-1 rounded-lg border border-[#0b5394] text-[#0b5394] dark:text-sky-300 dark:border-sky-400 hover:bg-blue-50 dark:hover:bg-slate-800 text-[11px] font-bold"
+                    >
+                      {asesorAutorizado ? 'Cambiar asesor' : 'Asignar asesor'}
+                    </button>
+                  </div>
+
+                  {/* Informe Técnico UI */}
+                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-800 dark:text-slate-200">
+                        Informe Técnico de Asesor
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          infAdjunto
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-slate-100 text-slate-500 border border-slate-200'
+                        }`}
+                      >
+                        {infAdjunto ? 'Adjunto' : 'Pendiente'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditorDocUi({ expediente: revisandoExp, tipo: 'INFORME_TECNICO' })}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold text-[11px] inline-flex items-center gap-1"
+                      >
+                        <FileEdit className="w-3.5 h-3.5 text-[#0b5394]" />
+                        <span>Editar / Descargar</span>
+                      </button>
+                      <label className="px-2.5 py-1.5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{infAdjunto ? 'Reemplazar PDF' : 'Subir PDF'}</span>
+                        <input
+                          type="file"
+                          accept="application/pdf,.pdf"
+                          className="hidden"
+                          disabled={busyActionId === revisandoExp.id}
+                          onChange={e => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) void handleSubirDocumentoUi(revisandoExp, 'INFORME_TECNICO_ASESOR', f);
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Constancia de Verificación de No Duplicidad */}
+                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-800 dark:text-slate-200">
+                        Constancia de No Duplicidad
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          constAdjunta
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-slate-100 text-slate-500 border border-slate-200'
+                        }`}
+                      >
+                        {constAdjunta ? 'Adjunto' : 'Pendiente'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditorDocUi({ expediente: revisandoExp, tipo: 'CONSTANCIA_DUPLICIDAD' })}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold text-[11px] inline-flex items-center gap-1"
+                      >
+                        <FileEdit className="w-3.5 h-3.5 text-[#0b5394]" />
+                        <span>Editar / Descargar</span>
+                      </button>
+                      <label className="px-2.5 py-1.5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{constAdjunta ? 'Reemplazar PDF' : 'Subir PDF'}</span>
+                        <input
+                          type="file"
+                          accept="application/pdf,.pdf"
+                          className="hidden"
+                          disabled={busyActionId === revisandoExp.id}
+                          onChange={e => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) void handleSubirDocumentoUi(revisandoExp, 'CONSTANCIA_NO_DUPLICIDAD', f);
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Cuadro de observación si pulsa Observar */}
+                  {mostrarObservar && (
+                    <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <label className="block font-bold text-slate-700 dark:text-slate-300">
+                        Detalle de las correcciones requeridas *
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={motivoObservacion}
+                        onChange={e => setMotivoObservacion(e.target.value)}
+                        placeholder="Indique con claridad qué documento debe corregir el tesista..."
+                        className="w-full p-3 rounded-xl border border-amber-300 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                  )}
+
+                  {/* Botones principales claros: Enviar a Decanato / Observar */}
+                  <div className="pt-1 space-y-2">
+                    {!mostrarObservar ? (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          disabled={!listoEnviarDecanato || busyActionId === revisandoExp.id}
+                          onClick={() => void handleEnviarADecanato(revisandoExp)}
+                          className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                        >
+                          {busyActionId === revisandoExp.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Send className="w-4 h-4" />
+                          )}
+                          <span>Enviar a Decanato</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={busyActionId === revisandoExp.id}
+                          onClick={() => setMostrarObservar(true)}
+                          className="py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                        >
+                          <AlertTriangle className="w-4 h-4" />
+                          <span>Observar</span>
+                        </button>
+                      </div>
                     ) : (
-                      <CheckCircle2 className="w-4 h-4" />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setMostrarObservar(false)}
+                          className="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyActionId === revisandoExp.id}
+                          onClick={() => void handleObservarRequisitos(revisandoExp)}
+                          className="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold inline-flex items-center justify-center gap-1.5"
+                        >
+                          {busyActionId === revisandoExp.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>Enviar observación</span>
+                        </button>
+                      </div>
                     )}
-                    <span>Aprobar</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={busyActionId === revisandoExp.id}
-                    onClick={() => setMostrarObservar(true)}
-                    className="py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors"
-                  >
-                    <AlertTriangle className="w-4 h-4" />
-                    <span>Observar</span>
-                  </button>
+                  </div>
                 </div>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setMostrarObservar(false)}
-                    className="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyActionId === revisandoExp.id}
-                    onClick={() => void handleObservarRequisitos(revisandoExp)}
-                    className="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold inline-flex items-center justify-center gap-1.5"
-                  >
-                    {busyActionId === revisandoExp.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>Enviar observación</span>
-                  </button>
-                </div>
-              )}
-            </div>
+              );
+            })()}
           </div>
         </div>
 
@@ -1021,6 +1478,305 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
             onConfirm={docente => handleAprobarRequisitos(asesorModalExp, docente)}
           />
         )}
+
+        {editorDocUi && (
+          <DocumentoOficialEditorModal
+            isOpen={Boolean(editorDocUi)}
+            expedienteId={editorDocUi.expediente.id}
+            codigoProyecto={
+              editorDocUi.expediente.codigo_proyecto_institucional ||
+              editorDocUi.expediente.codigo_std ||
+              editorDocUi.expediente.id
+            }
+            tipo={editorDocUi.tipo}
+            onClose={() => setEditorDocUi(null)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // VISTA DIVIDIDA (60/40): REVISAR DICTÁMENES DEL JURADO Y ELEVAR A DECANATO
+  // =========================================================================
+  if (elevandoProyExp) {
+    const exp = expedientes.find(e => e.id === elevandoProyExp.id) || elevandoProyExp;
+    const jur = dbService.getJuradoByExpedienteId(exp.id);
+    const det = exp.dictamenes_detallados;
+    const miembros = [
+      {
+        cargo: 'Presidente',
+        nombre: jur?.presidente_nombre || det?.presidente?.jurado_nombre || 'Presidente',
+        sentido: det?.presidente?.sentido || jur?.dictamen_presidente || 'PENDIENTE'
+      },
+      {
+        cargo: 'Secretario',
+        nombre: jur?.secretario_nombre || det?.secretario?.jurado_nombre || 'Secretario',
+        sentido: det?.secretario?.sentido || jur?.dictamen_secretario || 'PENDIENTE'
+      },
+      {
+        cargo: 'Vocal',
+        nombre: jur?.vocal_nombre || det?.vocal?.jurado_nombre || 'Vocal',
+        sentido: det?.vocal?.sentido || jur?.dictamen_vocal || 'PENDIENTE'
+      }
+    ];
+    const pdfTabs: EmbeddedPdfTabItem[] = [];
+    const proyUrl = exp.proyecto_subsanado_url || exp.proyecto_url;
+    if (proyUrl) {
+      pdfTabs.push({
+        id: 'anteproyecto',
+        label: 'Proyecto Evaluado',
+        url: proyUrl,
+        filename: exp.proyecto_subsanado_nombre || exp.proyecto_nombre || `Proyecto_${exp.codigo_proyecto_institucional || exp.codigo_std}.pdf`
+      });
+    }
+    const rdJurUrl = exp.resolucion_jurados_data?.archivo_pdf_url;
+    if (rdJurUrl) {
+      pdfTabs.push({
+        id: 'rd-jurado',
+        label: 'Resolución de Jurado',
+        url: rdJurUrl,
+        filename: exp.resolucion_jurados_data?.archivo_pdf_nombre || 'Resolucion_Jurado.pdf'
+      });
+    }
+
+    return (
+      <div className="space-y-4">
+        {renderHeader()}
+
+        <button
+          type="button"
+          onClick={() => setElevandoProyExp(null)}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-[#0b5394] dark:text-sky-400 hover:bg-slate-50"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Volver a pendientes</span>
+        </button>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-7">
+            <EmbeddedPdfPreview
+              tabs={pdfTabs}
+              fallbackTitle="Proyecto de Tesis Evaluado"
+              fallbackSubtitle={exp.titulo}
+              heightClass="h-[68vh]"
+            />
+          </div>
+
+          <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4 text-xs">
+            <div className="border-b border-slate-100 dark:border-slate-800 pb-3 space-y-1">
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px]">
+                Aprobado por el Jurado Evaluador
+              </span>
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white leading-snug">
+                Remitir a Decanato para Resolución de Aprobación
+              </h3>
+              <p className="font-mono font-bold text-[#0b5394] dark:text-sky-300">
+                {exp.codigo_proyecto_institucional || exp.codigo_std}
+              </p>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+              <p className="font-bold text-slate-900 dark:text-white">{exp.tesista_nombre}</p>
+              <p className="text-slate-600 dark:text-slate-300 leading-snug">{exp.titulo}</p>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold uppercase text-slate-500">Dictámenes del Jurado</p>
+              {miembros.map(m => (
+                <div
+                  key={m.cargo}
+                  className="px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/20 flex items-center justify-between gap-2"
+                >
+                  <div>
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">{m.cargo}</span>
+                    <span className="font-bold text-slate-900 dark:text-white">{m.nombre}</span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>{m.sentido === 'APROBADO' ? 'Aprobado' : m.sentido}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const res = dbService.elevarProyectoADecanato(exp.id);
+                if (!res.ok) {
+                  emitAppToast({ title: 'No se pudo elevar', message: res.error || 'Error', variant: 'warning' });
+                  return;
+                }
+                emitAppToast({
+                  title: 'Expediente remitido a Decanato',
+                  message: `${exp.codigo_proyecto_institucional || exp.codigo_std} fue remitido a Decanato para la emisión de la Resolución de Aprobación de Proyecto.`,
+                  variant: 'success'
+                });
+                setElevandoProyExp(null);
+                setExpedientes(dbService.getExpedientes());
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#0b5394] hover:bg-[#083e70] text-white font-bold inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <Send className="w-4 h-4" />
+              <span>Remitir a Decanato</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // VISTA DIVIDIDA (60/40): REVISAR RESOLUCIÓN DECANAL Y NOTIFICAR A TESISTA/ASESOR
+  // =========================================================================
+  if (revisandoRdExp) {
+    const exp = expedientes.find(e => e.id === revisandoRdExp.id) || revisandoRdExp;
+    const sust = dbService.getSustentacionByExpediente(exp.id);
+    const resolucionesDec = dbService.getResolucionesFirmadasDecanato();
+
+    const esRdAsesorPend =
+      Boolean(exp.resolucion_asesor_nro) &&
+      !exp.resolucion_asesor_data?.recepcionada_ui &&
+      (exp.etapa_actual === 1 ||
+        exp.subactividad_etapa1 === 'RD_ASESOR_DERIVADA_UI' ||
+        Boolean(exp.resolucion_asesor_data?.derivado_a_ui_por));
+
+    const stepIdRd: 'paso-d1' | 'paso-d2' | 'paso-d3' | 'paso-d4' =
+      esRdAsesorPend || exp.etapa_actual === 1
+        ? 'paso-d1'
+        : exp.etapa_actual === 2
+        ? 'paso-d2'
+        : exp.etapa_actual === 3
+        ? 'paso-d3'
+        : 'paso-d4';
+
+    const nroRd =
+      stepIdRd === 'paso-d1'
+        ? exp.resolucion_asesor_nro || exp.resolucion_asesor_data?.numero_resolucion || 'RD de Asesor'
+        : stepIdRd === 'paso-d2'
+        ? exp.resolucion_jurado_nro || exp.resolucion_jurados_data?.numero_resolucion || 'RD de Jurado'
+        : stepIdRd === 'paso-d3'
+        ? exp.resolucion_aprobacion_proyecto || exp.resolucion_aprobacion_proyecto_data?.numero_resolucion || 'RD de Proyecto'
+        : sust?.resolucion_sustentacion || exp.resolucion_sustentacion_nro || exp.resolucion_sustentacion_data?.numero_resolucion || 'RD de Sustentación';
+
+    const regDec = Object.values(resolucionesDec).find(r => r.expedienteId === exp.id && r.stepId === stepIdRd);
+    const pdfUrlRd =
+      (stepIdRd === 'paso-d1'
+        ? exp.resolucion_asesor_data?.archivo_pdf_url
+        : stepIdRd === 'paso-d2'
+        ? exp.resolucion_jurados_data?.archivo_pdf_url
+        : stepIdRd === 'paso-d3'
+        ? exp.resolucion_aprobacion_proyecto_data?.archivo_pdf_url
+        : exp.resolucion_sustentacion_data?.archivo_pdf_url) ||
+      regDec?.archivoPdfUrl ||
+      `/api/plantillas/resolucion-decanato-preview?expedienteId=${encodeURIComponent(exp.id)}&stepId=${stepIdRd}&numero=${encodeURIComponent(nroRd)}`;
+
+    const pdfNameRd =
+      (stepIdRd === 'paso-d1'
+        ? exp.resolucion_asesor_data?.archivo_pdf_nombre
+        : stepIdRd === 'paso-d2'
+        ? exp.resolucion_jurados_data?.archivo_pdf_nombre
+        : stepIdRd === 'paso-d3'
+        ? exp.resolucion_aprobacion_proyecto_data?.archivo_pdf_nombre
+        : exp.resolucion_sustentacion_data?.archivo_pdf_nombre) ||
+      regDec?.archivoPdfNombre ||
+      `${nroRd.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+
+    const tituloRdLabel =
+      stepIdRd === 'paso-d1'
+        ? 'Resolución de Designación de Asesor'
+        : stepIdRd === 'paso-d2'
+        ? 'Resolución de Designación de Jurado'
+        : stepIdRd === 'paso-d3'
+        ? 'Resolución de Aprobación de Proyecto'
+        : 'Resolución de Programación de Sustentación';
+
+    const destinatariosTexto =
+      stepIdRd === 'paso-d2'
+        ? 'Jurado Evaluador (Presidente, Secretario y Vocal), Asesor y Tesista'
+        : `Tesista (${exp.tesista_nombre}) y Docente Asesor (${exp.asesor_nombre || 'Designado'})`;
+
+    const botonNotificarTexto =
+      stepIdRd === 'paso-d2'
+        ? 'Remitir a Jurados y Tesista'
+        : 'Notificar al Tesista y al Asesor';
+
+    return (
+      <div className="space-y-4">
+        {renderHeader()}
+
+        <button
+          type="button"
+          onClick={() => setRevisandoRdExp(null)}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-[#0b5394] dark:text-sky-400 hover:bg-slate-50"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Volver a pendientes</span>
+        </button>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* IZQUIERDA (60%): PDF real de la Resolución emitida por Decanato */}
+          <div className="lg:col-span-7">
+            <EmbeddedPdfPreview
+              url={pdfUrlRd}
+              filename={pdfNameRd}
+              fallbackTitle={`${tituloRdLabel} — ${nroRd}`}
+              fallbackSubtitle={exp.titulo}
+              heightClass="h-[68vh]"
+            />
+          </div>
+
+          {/* DERECHA (40%): Detalle y envío oficial al Tesista y Asesor */}
+          <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4 text-xs">
+            <div className="border-b border-slate-100 dark:border-slate-800 pb-3 space-y-1.5">
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px]">
+                Emitida por Decanato
+              </span>
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white leading-snug">
+                {tituloRdLabel}
+              </h3>
+              <p className="font-mono font-black text-[#0b5394] dark:text-sky-300 text-sm">
+                {nroRd}
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-500">Código de proyecto</span>
+                <span className="font-mono font-bold text-[#0b5394] dark:text-sky-300">
+                  {exp.codigo_proyecto_institucional || exp.codigo_std || exp.id}
+                </span>
+              </div>
+              <div>
+                <span className="text-[11px] font-semibold text-slate-500 block">Proyecto</span>
+                <p className="text-slate-800 dark:text-slate-200 font-semibold leading-snug mt-0.5">
+                  {exp.titulo}
+                </p>
+              </div>
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+                <span className="text-[11px] font-semibold text-slate-500 block">Destinatarios de notificación</span>
+                <p className="font-bold text-slate-900 dark:text-white mt-0.5">
+                  {destinatariosTexto}
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-1 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  handleNotificarRdPendiente(exp);
+                  setRevisandoRdExp(null);
+                }}
+                className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors"
+              >
+                <Send className="w-4 h-4" />
+                <span>{botonNotificarTexto}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -1029,11 +1785,12 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
   // VISTA DETALLE DE PROYECTO EN "TODOS LOS PROYECTOS"
   // =========================================================================
   if (verProyectoDetalle) {
+    const freshDetalle = expedientes.find(e => e.id === verProyectoDetalle.id) || verProyectoDetalle;
     return (
       <div className="space-y-4">
         {renderHeader()}
         <ExpedienteSeguimientoView
-          expediente={verProyectoDetalle}
+          expediente={freshDetalle}
           currentUser={currentUser}
           onBack={() => setVerProyectoDetalle(null)}
           onRefresh={() => setExpedientes(dbService.getExpedientes())}
@@ -1144,9 +1901,26 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
         </section>
       )}
 
-      {/* 2. SOLICITUDES DE USUARIO */}
+      {/* 2. SOLICITUDES DE ACCESO (FUT DE TESISTAS) */}
       {section === 'ui-solicitudes-usuario' && (
         <SolicitudesUsuarioUiPanel onUpdated={() => setDbVersion(v => v + 1)} />
+      )}
+
+      {/* 2B. GESTIÓN DE USUARIOS DEL SISTEMA */}
+      {section === 'ui-gestion-usuarios' && (
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+              Gestión de Usuarios del Sistema
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Cree cuentas de Docentes (Asesor / Jurado), personal de oficinas o Tesistas, active/desactive cuentas o cambie contraseñas
+            </p>
+          </div>
+          <div className="p-4 sm:p-5">
+            <GestionUsuariosUiPanel onUpdated={() => setDbVersion(v => v + 1)} />
+          </div>
+        </section>
       )}
 
       {/* 3. REVISAR REQUISITOS */}
@@ -1203,22 +1977,22 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
         </section>
       )}
 
-      {/* 4. ELEVAR A COMITÉ */}
+      {/* 4. DESIGNAR JURADOS (DIRECTO POR UNIDAD DE INVESTIGACIÓN -> DECANATO) */}
       {section === 'ui-elevar-comite' && (
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
             <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-              Solicitudes listas para elevar al Comité de Investigación
+              Solicitudes listas para Designar Jurados Evaluadores
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Proyectos con visto bueno del asesor derivados por Mesa de Partes para designación de jurado
+              Proyectos con V°B° del asesor y F.U.T. derivado por Mesa de Partes. Registre la terna (Presidente, Secretario y Vocal) para remitirla directo a Decanato.
             </p>
           </div>
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {expedientesPorElevarComite.length === 0 ? (
               <div className="py-10 px-4 text-center text-xs text-slate-500">
                 <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto mb-1.5" />
-                No hay solicitudes pendientes de elevación al Comité.
+                No hay solicitudes pendientes de designación de jurados.
               </div>
             ) : (
               expedientesPorElevarComite.map(exp => (
@@ -1235,19 +2009,29 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
                       Tesista: {exp.tesista_nombre} • Asesor: {exp.asesor_nombre}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={busyActionId === exp.id}
-                    onClick={() => void handleElevarComite(exp)}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 shrink-0"
-                  >
-                    {busyActionId === exp.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Send className="w-3.5 h-3.5" />
-                    )}
-                    <span>Elevar a Comité</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setVerProyectoDetalle(exp)}
+                      className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-[#0b5394]" />
+                      <span>Ver expediente</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyActionId === exp.id}
+                      onClick={() => void abrirModalDesignarJurado(exp)}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5"
+                    >
+                      {busyActionId === exp.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Users className="w-3.5 h-3.5" />
+                      )}
+                      <span>Designar Jurados</span>
+                    </button>
+                  </div>
                 </div>
               ))
             )}
@@ -1306,7 +2090,21 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {proyectosFiltrados.map(exp => (
+                {proyectosFiltrados.map(exp => {
+                  const sustRow = dbService.getSustentacionByExpediente(exp.id);
+                  const tieneRdPendiente =
+                    (Boolean(exp.resolucion_asesor_nro) &&
+                      !exp.resolucion_asesor_data?.recepcionada_ui &&
+                      (exp.etapa_actual === 1 ||
+                        exp.subactividad_etapa1 === 'RD_ASESOR_DERIVADA_UI' ||
+                        Boolean(exp.resolucion_asesor_data?.derivado_a_ui_por))) ||
+                    (exp.etapa_actual === 2 && Boolean(exp.resolucion_jurado_nro)) ||
+                    (exp.etapa_actual === 3 && Boolean(exp.resolucion_aprobacion_proyecto)) ||
+                    ((exp.etapa_actual === 5 || exp.etapa_actual === 6) &&
+                      Boolean(sustRow?.resolucion_sustentacion || exp.resolucion_sustentacion_nro) &&
+                      !exp.resolucion_sustentacion_data?.recepcionada_ui);
+
+                  return (
                   <tr key={exp.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                     <td className="py-3.5 px-4 font-mono font-bold text-[#0b5394] dark:text-sky-300 whitespace-nowrap">
                       {exp.codigo_proyecto_institucional || exp.codigo_std || exp.id}
@@ -1323,17 +2121,63 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
                       </span>
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => setVerProyectoDetalle(exp)}
-                        className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1.5"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-[#0b5394]" />
-                        <span>Ver seguimiento</span>
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                        {tieneRdPendiente && (
+                          <button
+                            type="button"
+                            onClick={() => setRevisandoRdExp(exp)}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5 shadow-2xs"
+                          >
+                            <FileCheck className="w-3.5 h-3.5" />
+                            <span>Ver RD y Notificar</span>
+                          </button>
+                        )}
+                        {(exp as any).formato01_firma_asesor_pendiente && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void downloadRealPdf(
+                                  `/api/plantillas/formato-01-blanco?expedienteId=${encodeURIComponent(exp.id)}`,
+                                  `Formato_N01_${exp.codigo_proyecto_institucional || exp.codigo_std || exp.id}.pdf`
+                                )
+                              }
+                              title="Descargar Formato N° 1 con nombre del asesor asignado"
+                              className="px-2.5 py-1.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold inline-flex items-center gap-1"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Formato 01</span>
+                            </button>
+                            <label className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer">
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>{busyActionId === exp.id ? 'Subiendo...' : 'Subir F01 firmado'}</span>
+                              <input
+                                type="file"
+                                accept="application/pdf,.pdf"
+                                className="hidden"
+                                disabled={busyActionId === exp.id}
+                                onChange={e => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (f) void handleSubirFormato01FirmadoUi(exp, f);
+                                }}
+                              />
+                            </label>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setVerProyectoDetalle(exp)}
+                          className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1.5"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-[#0b5394]" />
+                          <span>Ver seguimiento</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1346,6 +2190,186 @@ export const UnidadInvestigacionDashboard: React.FC<UnidadInvestigacionDashboard
           isSubmitting={busyActionId === asesorModalExp.id}
           onClose={() => setAsesorModalExp(null)}
           onConfirm={docente => handleAprobarRequisitos(asesorModalExp, docente)}
+        />
+      )}
+
+      {juradoModalExp && (
+        <DesignarJuradosModal
+          expediente={juradoModalExp}
+          isSubmitting={busyActionId === juradoModalExp.id}
+          onClose={() => setJuradoModalExp(null)}
+          onConfirm={handleConfirmarTernaJuradoUi}
+        />
+      )}
+
+      {confirmandoSustExp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 bg-[#0b5394] text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Clock className="w-5 h-5" />
+                <div>
+                  <h3 className="text-sm font-black tracking-tight">Programar Sustentación y Elevar a Decanato</h3>
+                  <p className="text-[11px] text-blue-100">
+                    {confirmandoSustExp.codigo_proyecto_institucional || confirmandoSustExp.codigo_std || confirmandoSustExp.id} • {confirmandoSustExp.tesista_nombre}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmandoSustExp(null)}
+                className="p-1.5 rounded-lg hover:bg-white/15 transition-colors"
+                aria-label="Cerrar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200">
+                Mesa de Partes (STD) derivó el expediente completo (<strong>F.U.T.</strong> + <strong>Voucher TUPA N° 401</strong> + <strong>Constancia de Similitud / Antiplagio</strong>). Asigne fecha, hora y lugar para generar el Informe de UI y elevarlo a <strong>Decanato</strong>.
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="font-bold text-slate-700 dark:text-slate-300">Fecha de Sustentación</span>
+                  <input
+                    type="date"
+                    value={fechaSustInput}
+                    onChange={e => setFechaSustInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-bold text-slate-700 dark:text-slate-300">Hora de Inicio</span>
+                  <input
+                    type="time"
+                    value={horaSustInput}
+                    onChange={e => setHoraSustInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="font-bold text-slate-700 dark:text-slate-300">Modalidad</span>
+                <select
+                  value={modSustInput}
+                  onChange={e => setModSustInput(e.target.value as 'PRESENCIAL' | 'VIRTUAL')}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                >
+                  <option value="PRESENCIAL">Presencial (Auditorio / Campus UNDC)</option>
+                  <option value="VIRTUAL">Virtual (Sala Institucional)</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="font-bold text-slate-700 dark:text-slate-300">
+                  {modSustInput === 'VIRTUAL' ? 'Enlace o Sala Virtual' : 'Auditorio / Lugar de Sustentación'}
+                </span>
+                <input
+                  type="text"
+                  value={lugarSustInput}
+                  onChange={e => setLugarSustInput(e.target.value)}
+                  placeholder="Ej. Auditorio Principal UNDC - Campus Académico"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                />
+              </label>
+
+              {/* Informe de Sustentación (UI -> Decanato) */}
+              {(() => {
+                const expAny = confirmandoSustExp as any;
+                const infSubido = Boolean(expAny.informe_sustentacion_pdf_url || expAny.informe_sustentacion_subido_ui);
+                return (
+                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-800 dark:text-slate-200">
+                        Informe de Sustentación (UI -&gt; Decanato)
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          infSubido
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-blue-50 text-[#0b5394] border border-blue-200'
+                        }`}
+                      >
+                        {infSubido ? 'PDF Adjunto' : 'Formato oficial listo'}
+                      </span>
+                    </div>
+                    {infSubido && expAny.informe_sustentacion_nombre && (
+                      <p className="text-[11px] text-emerald-700 dark:text-emerald-400 truncate font-medium">
+                        {expAny.informe_sustentacion_nombre}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditorDocUi({ expediente: confirmandoSustExp, tipo: 'INFORME_SUSTENTACION' })}
+                        disabled={busyActionId === confirmandoSustExp.id}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold text-[11px] inline-flex items-center gap-1"
+                      >
+                        <FileEdit className="w-3.5 h-3.5 text-[#0b5394]" />
+                        <span>Editar / Descargar</span>
+                      </button>
+                      <label className="px-2.5 py-1.5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{infSubido ? 'Reemplazar PDF' : 'Subir Informe PDF'}</span>
+                        <input
+                          type="file"
+                          accept="application/pdf,.pdf"
+                          className="hidden"
+                          disabled={busyActionId === confirmandoSustExp.id}
+                          onChange={e => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) void handleSubirDocumentoUi(confirmandoSustExp, 'INFORME_SUSTENTACION', f);
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmandoSustExp(null)}
+                disabled={busyActionId === confirmandoSustExp.id}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmarFechaSustentacionUi()}
+                disabled={busyActionId === confirmandoSustExp.id}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {busyActionId === confirmandoSustExp.id ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                <span>Programar Fecha y Elevar a Decanato</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editorDocUi && (
+        <DocumentoOficialEditorModal
+          isOpen={Boolean(editorDocUi)}
+          expedienteId={editorDocUi.expediente.id}
+          codigoProyecto={
+            editorDocUi.expediente.codigo_proyecto_institucional ||
+            editorDocUi.expediente.codigo_std ||
+            editorDocUi.expediente.id
+          }
+          tipo={editorDocUi.tipo}
+          onClose={() => setEditorDocUi(null)}
         />
       )}
     </div>

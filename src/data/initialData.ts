@@ -80,7 +80,7 @@ export const INITIAL_SOLICITUDES_USUARIO: SolicitudUsuarioGEDIPI[] = [
     escuela_profesional: 'Ingeniería de Sistemas e Informática',
     fecha_solicitud: '2026-11-08 14:30:00',
     estado: 'PENDIENTE',
-    observaciones: 'Egresado con 220 créditos aprobados. Solicita cuenta GEDIPI para iniciar Etapa 1.'
+    observaciones: 'Egresado con 220 créditos aprobados. Solicita cuenta INGENIA UNDC para iniciar Etapa 1.'
   },
   {
     id: 'sol-gedipi-002',
@@ -110,8 +110,8 @@ export const ETAPAS_TITULACION: InfoEtapa[] = [
     numero: 2,
     titulo: 'Etapa 2: Proyecto y Jurado',
     subtitulo: 'Subida de proyecto y propuesta de 3 jurados',
-    descripcion: 'Con firma del asesor, se registra el proyecto de tesis. El bot GEDIPI valida originalidad. El Comité de Investigación evalúa el tema y propone la terna de 3 jurados, oficializados por Decanato.',
-    documentosClave: ['Proyecto de Tesis PDF', 'Reporte Antiplagio GEDIPI', 'Propuesta de Terna del Comité', 'RD de Designación de Jurado'],
+    descripcion: 'Con firma del asesor, se registra el proyecto de tesis. El bot INGENIA UNDC valida originalidad. El Comité de Investigación evalúa el tema y propone la terna de 3 jurados, oficializados por Decanato.',
+    documentosClave: ['Proyecto de Tesis PDF', 'Reporte Antiplagio INGENIA UNDC', 'Propuesta de Terna del Comité', 'RD de Designación de Jurado'],
     responsables: ['Tesista', 'Asesor', 'Comité de Investigación', 'Decanato']
   },
   {
@@ -126,7 +126,7 @@ export const ETAPAS_TITULACION: InfoEtapa[] = [
     numero: 4,
     titulo: 'Etapa 4: Ejecución e Informes Parciales',
     subtitulo: 'Monitoreo de 3 informes cada 90 días (90, 180, 270 d)',
-    descripcion: 'Etapa experimental y trabajo de campo. El tesista sube obligatoriamente 3 informes de avance a los 90, 180 y 270 días. Cada uno requiere conformidad explícita del asesor en GEDIPI.',
+    descripcion: 'Etapa experimental y trabajo de campo. El tesista sube obligatoriamente 3 informes de avance a los 90, 180 y 270 días. Cada uno requiere conformidad explícita del asesor en INGENIA UNDC.',
     documentosClave: ['Informe Parcial 1 (90 días)', 'Informe Parcial 2 (180 días)', 'Informe Parcial 3 (270 días)', 'Conformidades de Asesor'],
     responsables: ['Tesista', 'Asesor', 'Unidad de Investigación']
   },
@@ -629,7 +629,7 @@ export const INITIAL_EXPEDIENTES: ExpedienteTitulacion[] = [
     fecha_creacion: '2026-11-08',
     facultad: 'Facultad de Ingeniería',
     escuela_profesional: 'Ingeniería de Sistemas e Informática',
-    comentarios_recientes: 'Propuesta registrada en GEDIPI. Pendiente verificación de duplicidad con BOT GEDIPI y pase a STD.'
+    comentarios_recientes: 'Propuesta registrada en INGENIA UNDC. Pendiente verificación de duplicidad con BOT INGENIA UNDC y pase a STD.'
   }
 ];
 
@@ -648,7 +648,7 @@ export const INITIAL_JURADOS: JuradosAsignados[] = [
     dictamen_vocal: 'APROBADO',
     observaciones: [
       'Se recomienda ampliar la validación de robustez ante imágenes tomadas con baja iluminación en campo.',
-      'Asegurar el cumplimiento estricto del cronograma de 3 informes de 90 días en la plataforma GEDIPI.'
+      'Asegurar el cumplimiento estricto del cronograma de 3 informes de 90 días en la plataforma INGENIA UNDC.'
     ],
     fecha_asignacion: '2026-09-28'
   },
@@ -736,7 +736,7 @@ export const INITIAL_SUSTENTACIONES: SustentacionesYCierre[] = [
 ];
 
 export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
-  // --- ETAPA 0: CREACIÓN DE USUARIO GEDIPI ---
+  // --- ETAPA 0: CREACIÓN DE USUARIO INGENIA UNDC ---
   {
     id: 'std-notif-000',
     expediente_id: 'exp-undc-2026-001',
@@ -749,7 +749,7 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     destinoRol: 'Unidad de Investigación',
     tipo_documento: 'SOLICITUD',
     canal: 'Correo Electrónico',
-    asunto: 'Solicitud de Creación de Usuario en la Plataforma GEDIPI — Bach. Carlos Mendoza',
+    asunto: 'Solicitud de Creación de Usuario en la Plataforma INGENIA UNDC — Bach. Carlos Mendoza',
     mensaje: 'El egresado solicita apertura de cuenta y credenciales institucionales para iniciar trámite de titulación profesional.',
     leido: true,
     leidoPorDestino: true,
@@ -770,8 +770,8 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     destinoRol: 'Tesista',
     tipo_documento: 'NOTIFICACION',
     canal: 'Correo Electrónico',
-    asunto: 'Confirmación y Credenciales de Acceso a la Plataforma GEDIPI — UNDC',
-    mensaje: 'Su solicitud de usuario GEDIPI ha sido aprobada. Su usuario oficial es carlos.mendoza@undc.edu.pe. Ingrese para completar sus datos.',
+    asunto: 'Confirmación y Credenciales de Acceso a la Plataforma INGENIA UNDC',
+    mensaje: 'Su solicitud de usuario INGENIA UNDC ha sido aprobada. Su usuario oficial es carlos.mendoza@undc.edu.pe. Ingrese para completar sus datos.',
     leido: true,
     leidoPorDestino: true,
     moduloDestinoId: 'paso-t2',
@@ -831,7 +831,7 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     tipo_documento: 'INFORME_TECNICO',
     canal: 'Ambos',
     asunto: 'Informe Técnico N° 082-2026-UI-FIA/UNDC: Procedencia de Asesoría de Tesis',
-    mensaje: 'Se declara PROCEDENTE la designación del Dr. Víctor Sánchez Paredes como asesor principal tras validación del BOT GEDIPI (0% duplicidad). Se eleva a Decanato.',
+    mensaje: 'Se declara PROCEDENTE la designación del Dr. Víctor Sánchez Paredes como asesor principal tras validación del BOT INGENIA UNDC (0% duplicidad). Se eleva a Decanato.',
     leido: true,
     leidoPorDestino: true,
     moduloDestinoId: 'paso-d1',
@@ -1054,7 +1054,7 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     tipo_documento: 'SOLICITUD',
     canal: 'Ambos',
     asunto: 'Presentación de Informe Parcial 1 de Avance (Mes 3 / 90 Días) para V°B°',
-    mensaje: 'El tesista ha cargado en GEDIPI el Informe Parcial 1 con 35% de avance experimental dentro del plazo de 90 días reglamentarios.',
+    mensaje: 'El tesista ha cargado en INGENIA UNDC el Informe Parcial 1 con 35% de avance experimental dentro del plazo de 90 días reglamentarios.',
     leido: true,
     leidoPorDestino: true,
     moduloDestinoId: 'paso-a3',
@@ -1073,7 +1073,7 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     destinoRol: 'Unidad de Investigación',
     tipo_documento: 'DICTAMEN',
     canal: 'Ambos',
-    asunto: 'Conformidad y Aprobación de Informe Parcial 1 (Mes 3 / 90 días) en GEDIPI',
+    asunto: 'Conformidad y Aprobación de Informe Parcial 1 (Mes 3 / 90 días) en INGENIA UNDC',
     mensaje: 'El tesista Carlos Mendoza ha completado satisfactoriamente el primer informe trimestral con 35% de avance experimental. Aprobado en sistema.',
     leido: true,
     leidoPorDestino: true,
@@ -1095,7 +1095,7 @@ export const INITIAL_STD_NOTIFICACIONES: TramiteSTDNotificacion[] = [
     tipo_documento: 'DICTAMEN',
     canal: 'Ambos',
     asunto: 'Conformidad Otorgada para Informe Parcial 1 (90 Días) — Habilitado Informe 2',
-    mensaje: 'Se ha registrado la conformidad técnica de su Informe Parcial 1 en GEDIPI. Ya puede iniciar la redacción del Informe Parcial 2 (Mes 6 / 180 días).',
+    mensaje: 'Se ha registrado la conformidad técnica de su Informe Parcial 1 en INGENIA UNDC. Ya puede iniciar la redacción del Informe Parcial 2 (Mes 6 / 180 días).',
     leido: false,
     leidoPorDestino: false,
     moduloDestinoId: 'paso-t6',

@@ -55,7 +55,7 @@ export const VboAsesorPanel: React.FC<VboAsesorPanelProps> = ({
         );
         setMensajeExito(
           aprobado
-            ? '¡Visto Bueno (V°B°) otorgado con éxito! Se ha notificado al tesista en GEDIPI y STD.'
+            ? '¡Visto Bueno (V°B°) otorgado con éxito! Se ha notificado al tesista en INGENIA UNDC y STD.'
             : 'Observaciones registradas. Se ha notificado al tesista para subsanación.'
         );
         onRefresh();

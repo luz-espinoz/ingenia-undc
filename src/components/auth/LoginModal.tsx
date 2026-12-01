@@ -63,12 +63,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       const apiRes = await proyectosApi.loginBackend(identifier.trim(), password);
       if (apiRes?.token && apiRes?.user) {
         sessionStorage.setItem('gedipi_auth_token', apiRes.token);
-        await dbService.syncFromPostgres().catch(() => {});
+        await dbService.syncFromPostgres().catch(() => { });
         const syncedUser: Usuario = {
           ...apiRes.user,
           nombre: apiRes.user.nombre || apiRes.user.nombres_apellidos || identifier.trim()
         };
-        dbService.setCurrentUser(syncedUser);
+        dbService.setCurrentUser(syncedUser, apiRes.token);
         onLoginSuccess(syncedUser);
         setSubmitting(false);
         onClose();
@@ -90,7 +90,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   const handleQuickRoleLogin = (user: Usuario) => {
     dbService.setCurrentUser(user);
-    dbService.authenticateSessionWithBackend(user).catch(() => {});
+    dbService.authenticateSessionWithBackend(user).catch(() => { });
     onLoginSuccess(user);
     onClose();
   };
@@ -104,8 +104,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       const res = await proyectosApi.loginGoogleBackend(credential);
       if (res.status === 'AUTHENTICATED') {
         sessionStorage.setItem('gedipi_auth_token', res.token);
-        await dbService.syncFromPostgres().catch(() => {});
-        dbService.setCurrentUser(res.user);
+        await dbService.syncFromPostgres().catch(() => { });
+        dbService.setCurrentUser(res.user, res.token);
         onLoginSuccess(res.user);
         onClose();
         return;
@@ -163,7 +163,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 <UndcLogo size="sm" />
                 <div>
                   <h2 className="text-sm font-black tracking-wide uppercase">INICIAR SESIÓN</h2>
-                  <p className="text-[11px] text-sky-100">Plataforma GEDIPI — UNDC</p>
+                  <p className="text-[11px] text-sky-100">Plataforma INGENIA UNDC</p>
                 </div>
               </div>
               <button
@@ -231,8 +231,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                           {googleTramite.estado_flujo === 'DERIVADO_A_UI'
                             ? 'En Unidad de Investigación'
                             : googleTramite.estado_flujo === 'OBSERVADO_STD'
-                            ? 'Observado en Mesa de Partes'
-                            : 'En Mesa de Partes'}
+                              ? 'Observado en Mesa de Partes'
+                              : 'En Mesa de Partes'}
                         </span>
                       </div>
                       {googleTramite.motivo_observacion && (
@@ -256,7 +256,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
                   {googleRequiere && (
                     <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
-                      <p className="font-bold text-slate-900">Tu correo aún no tiene acceso en GEDIPI</p>
+                      <p className="font-bold text-slate-900">Tu correo aún no tiene acceso en INGENIA UNDC</p>
                       <p className="text-slate-700">
                         Correo verificado: <strong>{googleRequiere.email}</strong>
                       </p>
@@ -276,7 +276,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   )}
 
                   {/* Formulario limpio */}
-                  <form onSubmit={handleStandardLogin} className="space-y-3">
+                  <form onSubmit={handleStandardLogin} autoComplete="on" className="space-y-3">
                     {error && (
                       <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg flex items-center gap-2">
                         <AlertCircle className="w-4 h-4 shrink-0" />
@@ -285,11 +285,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     )}
 
                     <div>
-                      <label className="block font-bold text-slate-700 mb-1">Usuario o Correo</label>
+                      <label htmlFor="gedipi-modal-username" className="block font-bold text-slate-700 mb-1">
+                        Usuario o Correo
+                      </label>
                       <div className="relative">
                         <User className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                         <input
+                          id="gedipi-modal-username"
+                          name="username"
                           type="text"
+                          autoComplete="username"
                           required
                           placeholder="Ej. MBARRIENTOSF o usuario@gmail.com"
                           value={identifier}
@@ -301,7 +306,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="block font-bold text-slate-700">Contraseña</label>
+                        <label htmlFor="gedipi-modal-password" className="block font-bold text-slate-700">
+                          Contraseña
+                        </label>
                         <button
                           type="button"
                           onClick={() => {
@@ -316,7 +323,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       <div className="relative">
                         <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                         <input
+                          id="gedipi-modal-password"
+                          name="password"
                           type="password"
+                          autoComplete="current-password"
                           required
                           placeholder="••••••••"
                           value={password}
@@ -367,11 +377,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                             key={user.id}
                             type="button"
                             onClick={() => handleQuickRoleLogin(user)}
-                            className={`p-2 rounded-lg text-left border transition-all flex items-center justify-between group ${
-                              isActive
-                                ? 'border-amber-400 bg-amber-50/50'
-                                : 'border-slate-200 hover:border-[#0b5394] hover:bg-slate-50'
-                            }`}
+                            className={`p-2 rounded-lg text-left border transition-all flex items-center justify-between group ${isActive
+                              ? 'border-amber-400 bg-amber-50/50'
+                              : 'border-slate-200 hover:border-[#0b5394] hover:bg-slate-50'
+                              }`}
                           >
                             <div className="min-w-0 pr-2">
                               <p className="text-xs font-bold text-slate-800 truncate">{user.rol}</p>

@@ -7,19 +7,21 @@ import {
   CheckCircle2,
   Bot,
   Send,
-  ExternalLink,
   ArrowRight,
   Clock,
   X,
   Inbox,
   History,
-  Check
+  Check,
+  FileText
 } from 'lucide-react';
-import { TramiteSTDNotificacion, RolUsuario } from '../../types';
-import { dbService, matchesRol } from '../../services/db';
+import { TramiteSTDNotificacion, RolUsuario, TipoDocumentoOficial } from '../../types';
+import { dbService } from '../../services/db';
+import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { isRealPdfUrl } from '../../utils/pdfViewer';
 
 interface NotificationDropdownProps {
-  onOpenSTDBandeja: () => void;
+  onOpenSTDBandeja?: () => void;
   onSelectExpediente?: (expedienteId: string) => void;
   currentUserRole: RolUsuario;
   currentUserId?: string;
@@ -30,7 +32,6 @@ type MainTab = 'RECIBIDOS' | 'ENVIADOS';
 type SubFilter = 'TODAS' | 'BOT' | 'STD' | 'EMAIL';
 
 export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
-  onOpenSTDBandeja,
   onSelectExpediente,
   currentUserRole,
   currentUserId,
@@ -40,12 +41,25 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
   const [mainTab, setMainTab] = useState<MainTab>('RECIBIDOS');
   const [subFilter, setSubFilter] = useState<SubFilter>('TODAS');
   const [, setTick] = useState(0);
+  const [pdfModal, setPdfModal] = useState<{
+    isOpen: boolean;
+    tipo: TipoDocumentoOficial;
+    data: any;
+    pdfUrl: string | null;
+    pdfNombre?: string;
+  }>({ isOpen: false, tipo: 'RESOLUCION_ASESOR', data: null, pdfUrl: null });
 
   useEffect(() => {
     const update = () => setTick(t => t + 1);
     const unsubscribe = dbService.subscribe(update);
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      void dbService.syncFromPostgres();
+    }
+  }, [isOpen]);
 
   // Separate received vs sent based strictly on current user's role and identity
   const notificacionesRecibidas = dbService.getNotificacionesRecibidas(currentUserRole, currentUserId);
@@ -62,7 +76,13 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
   const filteredList = currentList.filter(n => {
     if (subFilter === 'BOT') {
       const text = `${n.asunto} ${n.mensaje} ${n.origen_rol} ${n.origen_nombre}`.toLowerCase();
-      return text.includes('bot') || text.includes('duplicidad') || text.includes('gedipi');
+      return (
+        text.includes('bot') ||
+        text.includes('duplicidad') ||
+        text.includes('similitud') ||
+        text.includes('ingenia') ||
+        text.includes('gedipi')
+      );
     }
     if (subFilter === 'STD') {
       return n.canal === 'STD' || n.canal === 'Ambos';
@@ -78,9 +98,45 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
     if (notif.expediente_id && onSelectExpediente) {
       onSelectExpediente(notif.expediente_id);
     }
-    if (notif.moduloDestinoId && onSelectStepId) {
-      onSelectStepId(notif.moduloDestinoId);
+    if (onSelectStepId) {
+      if (currentUserRole === 'Tesista' && notif.tipo_documento === 'RESOLUCION') {
+        onSelectStepId('est-presentar-proyecto');
+      } else if (
+        (currentUserRole === 'Asesor / Coasesor' || currentUserRole === 'Jurado Evaluador') &&
+        notif.tipo_documento === 'RESOLUCION'
+      ) {
+        onSelectStepId('doc-mis-asesorados');
+      } else if (notif.moduloDestinoId) {
+        onSelectStepId(notif.moduloDestinoId);
+      }
     }
+    setIsOpen(false);
+  };
+
+  const handleOpenNotifPdf = (notif: TramiteSTDNotificacion) => {
+    dbService.marcarNotificacionLeida(notif.id);
+    const exp = notif.expediente_id ? dbService.getExpedienteById(notif.expediente_id) : undefined;
+    const asuntoLower = String(notif.asunto || '').toLowerCase();
+    const tipoDoc: TipoDocumentoOficial =
+      notif.tipo_documento === 'RESOLUCION'
+        ? asuntoLower.includes('jurado')
+          ? 'RESOLUCION_JURADOS'
+          : asuntoLower.includes('sustent')
+          ? 'RESOLUCION_SUSTENTACION'
+          : asuntoLower.includes('aprobación') || asuntoLower.includes('aprobacion')
+          ? 'RESOLUCION_APROBACION_PROYECTO'
+          : 'RESOLUCION_ASESOR'
+        : notif.tipo_documento === 'FUT'
+        ? 'FUT'
+        : 'INFORME_TECNICO';
+
+    setPdfModal({
+      isOpen: true,
+      tipo: tipoDoc,
+      data: exp || { id: notif.expediente_id, codigo_std: notif.codigo_std },
+      pdfUrl: notif.documento_url || null,
+      pdfNombre: notif.documento_nombre || `${notif.codigo_std}.pdf`
+    });
     setIsOpen(false);
   };
 
@@ -115,7 +171,7 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
         type="button"
         onClick={() => setIsOpen(prev => !prev)}
         className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-all hover:scale-105 border border-white/15 relative flex-shrink-0 focus:outline-none focus:ring-2 focus:ring-undc-accent"
-        title={`Notificaciones y Bandeja STD (${unreadIncomingCount} pendientes)`}
+        title={`Notificaciones (${unreadIncomingCount} pendientes)`}
         aria-label="Centro de Notificaciones"
       >
         <Bell className="w-4 h-4 text-undc-accent" />
@@ -155,7 +211,7 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
                   </div>
                   <div>
                     <h4 className="text-sm font-black leading-tight flex items-center gap-1.5">
-                      <span>Notificaciones GEDIPI</span>
+                      <span>Notificaciones INGENIA UNDC</span>
                       {unreadIncomingCount > 0 && (
                         <span className="bg-rose-500 text-white text-[10px] font-black px-1.5 py-0.2 rounded-full">
                           {unreadIncomingCount} pendientes
@@ -286,7 +342,7 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
                 }`}
               >
                 <Bot className="w-3 h-3 text-emerald-600" />
-                <span>BOT / GEDIPI</span>
+                <span>BOT / INGENIA UNDC</span>
               </button>
               <button
                 onClick={() => setSubFilter('STD')}
@@ -376,7 +432,7 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
                           </div>
                           <span className="text-[9px] text-slate-400 whitespace-nowrap flex items-center gap-1">
                             <Clock className="w-2.5 h-2.5" />
-                            {notif.fecha.substring(5, 16)}
+                            {String(notif.fecha || (notif as any).fecha_envio || (notif as any).created_at || '').substring(5, 16)}
                           </span>
                         </div>
 
@@ -392,19 +448,31 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
 
                         {/* Footer de Tarjeta según Pestaña */}
                         {mainTab === 'RECIBIDOS' ? (
-                          <div className="mt-2 flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                            <span className="text-[10px] text-slate-500 truncate max-w-[170px]">
+                          <div className="mt-2 flex items-center justify-between gap-2 pt-1 border-t border-slate-100 flex-wrap">
+                            <span className="text-[10px] text-slate-500 truncate max-w-[140px]">
                               De: <strong className="text-slate-800">{notif.origen_rol}</strong>
                             </span>
 
-                            <button
-                              type="button"
-                              onClick={() => handleAtender(notif)}
-                              className="px-2.5 py-1 bg-undc-primary hover:bg-undc-primaryDark text-white text-[10px] font-bold rounded-lg shadow-sm flex items-center gap-1 transition-all hover:scale-[1.02] flex-shrink-0"
-                            >
-                              <span>Ir al Módulo para Atender</span>
-                              <ArrowRight className="w-3 h-3 text-undc-accent" />
-                            </button>
+                            <div className="flex items-center gap-1.5 flex-shrink-0">
+                              {isRealPdfUrl(notif.documento_url) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenNotifPdf(notif)}
+                                  className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold rounded-lg shadow-sm flex items-center gap-1 transition-all"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>Ver PDF</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleAtender(notif)}
+                                className="px-2.5 py-1 bg-undc-primary hover:bg-undc-primaryDark text-white text-[10px] font-bold rounded-lg shadow-sm flex items-center gap-1 transition-all hover:scale-[1.02]"
+                              >
+                                <span>Ir al Módulo</span>
+                                <ArrowRight className="w-3 h-3 text-undc-accent" />
+                              </button>
+                            </div>
                           </div>
                         ) : (
                           <div className="mt-2 flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[10px]">
@@ -424,24 +492,19 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
                 })
               )}
             </div>
-
-            {/* Footer con Acceso Directo a Bandeja STD */}
-            <div className="p-2.5 bg-slate-50 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsOpen(false);
-                  onOpenSTDBandeja();
-                }}
-                className="w-full py-2 px-3 bg-undc-primary hover:bg-undc-primaryDark text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-all"
-              >
-                <Building className="w-3.5 h-3.5 text-undc-accent" />
-                <span>Abrir Bandeja Oficial STD / Mesa de Partes</span>
-                <ExternalLink className="w-3 h-3 ml-1" />
-              </button>
-            </div>
           </div>
         </>
+      )}
+
+      {pdfModal.isOpen && (
+        <DocumentViewerModal
+          isOpen={pdfModal.isOpen}
+          onClose={() => setPdfModal(prev => ({ ...prev, isOpen: false }))}
+          tipo={pdfModal.tipo}
+          data={pdfModal.data}
+          pdfUrl={pdfModal.pdfUrl}
+          pdfNombre={pdfModal.pdfNombre}
+        />
       )}
     </div>
   );

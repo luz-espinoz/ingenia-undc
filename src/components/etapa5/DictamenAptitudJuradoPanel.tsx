@@ -182,7 +182,7 @@ export const DictamenAptitudJuradoPanel: React.FC<DictamenAptitudJuradoPanelProp
                 ACTIVIDAD 5.2
               </span>
               <span className="text-xs text-blue-200">
-                Rol: Jurado Evaluador • Recurso: Correo Electrónico / GEDIPI
+                Rol: Jurado Evaluador • Recurso: Correo Electrónico / INGENIA UNDC
               </span>
             </div>
             <h3 className="text-base font-bold text-white mt-0.5">

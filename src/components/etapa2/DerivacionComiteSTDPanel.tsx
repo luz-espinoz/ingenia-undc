@@ -129,7 +129,7 @@ export const DerivacionComiteSTDPanel: React.FC<DerivacionComiteSTDPanelProps> =
               <strong>Proyecto:</strong> <em>"{expediente.titulo}"</em>
             </p>
             <p>
-              <strong>Docente Asesor:</strong> {expediente.asesor_nombre} (Con V°B° registrado en GEDIPI)
+              <strong>Docente Asesor:</strong> {expediente.asesor_nombre} (Con V°B° registrado en INGENIA UNDC)
             </p>
             <p>
               <strong>Línea de Investigación:</strong> {expediente.linea_investigacion}

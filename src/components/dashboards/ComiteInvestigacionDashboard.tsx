@@ -348,7 +348,8 @@ export const ComiteInvestigacionDashboard: React.FC<ComiteInvestigacionDashboard
   const formatOptionLabel = (d: DocenteInvestigador): string => {
     const disp = esDocenteHabilitado(d);
     const carga = `${d.jurados_activos ?? 0}/${d.tope_jurados ?? 5}`;
-    return `${d.nombre} — Carga: ${carga} · ${disp ? 'Disponible' : 'No disponible'}`;
+    const correo = d.email ? ` (${d.email})` : '';
+    return `${d.nombre}${correo} — Carga: ${carga} · ${disp ? 'Disponible' : 'No disponible'}`;
   };
 
   const renderHeaderComite = () => (

@@ -82,7 +82,7 @@ export const ContenedorHabilitacionInformeFinal: React.FC<ContenedorHabilitacion
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">
-                    FASE: HABILITACIÓN • REGLA AUTOMÁTICA GEDIPI
+                    FASE: HABILITACIÓN • REGLA AUTOMÁTICA INGENIA UNDC
                   </span>
                   <span className="text-xs text-slate-500 font-semibold">
                     {informesAprobadosCount} de 3 informes aprobados
@@ -185,7 +185,7 @@ export const ContenedorHabilitacionInformeFinal: React.FC<ContenedorHabilitacion
               <div className="flex flex-wrap items-center gap-2">
                 <span className="bg-undc-accent text-slate-950 text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider flex items-center gap-1.5 shadow-sm">
                   <Sparkles className="w-4 h-4 text-slate-950" />
-                  REGLA AUTOMÁTICA GEDIPI CUMPLIDA • 100%
+                  REGLA AUTOMÁTICA INGENIA UNDC CUMPLIDA • 100%
                 </span>
                 <span className="text-xs text-emerald-300 font-bold bg-emerald-500/20 px-2.5 py-1 rounded-full border border-emerald-400/30">
                   Etapa 4: Ejecución Concluida Exitosamente
@@ -198,7 +198,7 @@ export const ContenedorHabilitacionInformeFinal: React.FC<ContenedorHabilitacion
                   Habilitado: Subir Informe Final de Tesis
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-200 mt-1 max-w-2xl leading-relaxed">
-                  El Asesor ha emitido la conformidad aprobatoria a los tres informes parciales de 90, 180 y 270 días. Se ha desbloqueado la <strong>Etapa 5: Informe Final y Programación de Sustentación</strong> en la Plataforma GEDIPI.
+                  El Asesor ha emitido la conformidad aprobatoria a los tres informes parciales de 90, 180 y 270 días. Se ha desbloqueado la <strong>Etapa 5: Informe Final y Programación de Sustentación</strong> en la Plataforma INGENIA UNDC.
                 </p>
               </div>
 

@@ -26,13 +26,22 @@ export function getPdfDisplayName(url?: string | null, fallbackName = 'Documento
 }
 
 function normalizeBackendFileUrl(url: string): string {
+  const isLocalProxy =
+    typeof window !== 'undefined' &&
+    window.location &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
+    (window.location.port === '3000' || window.location.port === '5173' || window.location.port === '4173' || window.location.port === '4000');
+
+  // Si la URL viene absoluta apuntando a localhost:4000/api/..., convertirla a relativa /api/... en dev/proxy
+  if (isLocalProxy) {
+    const matchLocal = url.match(/^https?:\/\/(?:localhost|127\.0\.0\.1):4000(\/api\/.+)$/i);
+    if (matchLocal) {
+      return matchLocal[1];
+    }
+  }
+
   if (url.startsWith('/api/files/') || url.startsWith('/api/plantillas/')) {
-    if (
-      typeof window !== 'undefined' &&
-      window.location &&
-      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
-      (window.location.port === '3000' || window.location.port === '5173' || window.location.port === '4173' || window.location.port === '4000')
-    ) {
+    if (isLocalProxy) {
       return url;
     }
     return `${BACKEND_ORIGIN}${url}`;
@@ -44,7 +53,7 @@ function normalizeBackendFileUrl(url: string): string {
  * Construye un archivo binario %PDF-1.4 real y válido en formato Data URI (application/pdf)
  * con tabla xref exacta para expedientes semilla de demostración y pruebas E2E sin rutas rotas.
  */
-export function buildMinimalInstitutionalPdfDataUrl(title: string, subtitle = 'Expediente Oficial GEDIPI - UNDC'): string {
+export function buildMinimalInstitutionalPdfDataUrl(title: string, subtitle = 'Expediente Oficial INGENIA UNDC - UNDC'): string {
   const toAsciiPdf = (raw: string) =>
     String(raw || '')
       .normalize('NFD')
@@ -61,7 +70,7 @@ export function buildMinimalInstitutionalPdfDataUrl(title: string, subtitle = 'E
     'BT',
     '/F1 13 Tf',
     '54 750 Td',
-    '(UNIVERSIDAD NACIONAL DE CANETE - PLATAFORMA GEDIPI) Tj',
+    '(UNIVERSIDAD NACIONAL DE CANETE - PLATAFORMA INGENIA UNDC) Tj',
     '0 -24 Td',
     '/F1 11 Tf',
     `(${safeTitle}) Tj`,

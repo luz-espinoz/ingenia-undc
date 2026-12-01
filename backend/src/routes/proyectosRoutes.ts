@@ -17,9 +17,9 @@ import {
 } from '../services/proyectosService';
 import { analizarDuplicidadProyecto } from '../services/duplicidadService';
 import {
-  buildFormatoF1PdfSpec,
   buildFutDesignacionAsesorPdfSpec,
   generarPdfInformeTecnicoAsesorBuffer,
+  saveFormato01PdfToUploads,
   saveGeneratedPdfToUploads
 } from '../utils/pdfGenerator';
 import { parseMultipartFormData, validateAndSavePdfBuffer, MAX_UPLOAD_BYTES } from '../utils/uploadHelper';
@@ -838,9 +838,11 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
         return res.status(400).json({ ok: false, error: cascada.error });
       }
 
-      // 3. Validar asesor disponible
+      // 3. Validar asesor propuesto (opcional: el tesista puede solicitar designación directa por UI)
       let resolvedAsesor: any = null;
-      const requestedAsesorId = body.asesor_id ? String(body.asesor_id).trim() : '';
+      const solicitarDesignacionUi = body.solicitar_designacion_ui === true || body.solicitar_designacion_ui === 'true';
+      const requestedAsesorId = solicitarDesignacionUi ? '' : (body.asesor_id ? String(body.asesor_id).trim() : '');
+      const requestedAsesorNombre = solicitarDesignacionUi ? '' : (body.asesor_nombre ? String(body.asesor_nombre).trim() : '');
       if (requestedAsesorId) {
         const docCatalog = await buildEnrichedDocentesCatalog(pool);
         const docMatch = docCatalog.find((d: any) => d.id === requestedAsesorId || d.usuario_id === requestedAsesorId);
@@ -884,42 +886,34 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
       const { codigo, correlativo } = await generarCodigoProyectoTransaccional(client, escuelaRow.id, anioActual);
       const proyectoId = incomingId || `exp-undc-${anioActual}-${String(correlativo).padStart(4, '0')}-${crypto.randomBytes(2).toString('hex')}`;
       const codigoStd = '';
-      const asesorUserId = resolvedAsesor?.usuario_id || resolvedAsesor?.id || 'user-asesor-1';
-      const asesorNombre = resolvedAsesor?.nombre || String(body.asesor_nombre || 'Dr. Víctor Raúl Sánchez Paredes');
+      const tieneAsesorPropuesto = !solicitarDesignacionUi && Boolean(resolvedAsesor || requestedAsesorId || requestedAsesorNombre);
+      const asesorUserId = tieneAsesorPropuesto ? (resolvedAsesor?.usuario_id || resolvedAsesor?.id || requestedAsesorId || null) : null;
+      const asesorNombre = tieneAsesorPropuesto ? (resolvedAsesor?.nombre || requestedAsesorNombre) : '';
       const validadaIso = new Date().toISOString();
 
       const nivelFinal = nivelAcademicoInput || (String(escuelaRow.nivel || '').toUpperCase().includes('POS') ? 'POSTGRADO' : 'PREGRADO');
 
-      // 6. Generación automática de borradores descargables: Formato N° 01 + F.U.T. Designación de Asesor (Etapa 1)
-      const f1Spec = buildFormatoF1PdfSpec({
-        codigoInstitucional: codigo,
-        codigoStd: '',
-        facultad: escuelaRow.facultad,
-        escuela: escuelaRow.nombre,
-        tesistaNombre: u.nombres_apellidos,
-        tesistaCodigo: u.datos_adicionales?.codigo_universitario || '-',
-        tesistaDni: u.codigo_dni || u.datos_adicionales?.dni || '-',
+      // 6. Generación automática de borradores descargables: Formato N° 01 oficial UNDC + F.U.T. Designación de Asesor (Etapa 1)
+      const savedPdf = saveFormato01PdfToUploads(uploadsDir, `Formato_N01_${codigo}`, {
+        codigoAlumno: u.datos_adicionales?.codigo_universitario || u.codigo_dni || u.datos_adicionales?.dni || '',
+        apellidosNombres: u.nombres_apellidos,
+        emailAlumno: u.email || u.datos_adicionales?.email || '',
+        coautorCodigo: body.coautor_codigo ? String(body.coautor_codigo).trim() : undefined,
         coautorNombre: body.coautor_nombre ? String(body.coautor_nombre).trim() : undefined,
-        asesorNombre,
-        coasesorNombre: body.coasesor_nombre ? String(body.coasesor_nombre).trim() : undefined,
-        titulo,
+        coautorEmail: body.coautor_email ? String(body.coautor_email).trim() : undefined,
+        modalidad: tipoProyectoNombre || modalidadNombre || 'Tesis',
+        universidad: 'UNIVERSIDAD NACIONAL DE CAÑETE',
+        facultad: escuelaRow.facultad || 'FACULTAD DE INGENIERIA',
+        escuelaProfesional: escuelaRow.nombre,
+        asesor: asesorNombre,
+        tituloProyecto: titulo,
+        codigoProyecto: codigo,
         resumen,
         objetivoGeneral,
         objetivosEspecificos,
-        areaNombre: `${cascada.area.codigo} — ${cascada.area.nombre}`,
-        lineaNombre: `${cascada.linea.codigo} — ${cascada.linea.nombre}`,
-        sublineaNombre: `${cascada.sublinea.codigo} — ${cascada.sublinea.nombre}`,
-        nivelAcademico: nivelFinal,
-        modalidad: submodalidadLabel ? `${submodalidadLabel} (${modalidadNombre})` : modalidadNombre,
-        tipoProyecto: tipoProyectoNombre,
-        tipoDiseno: tdRes.rows[0].nombre,
-        tipoInvestigacion: tiRes.rows[0].nombre,
-        financiamiento: tfRes.rows[0]?.nombre || 'Autofinanciado',
-        duracionMeses: duracionNum,
-        similitudPorcentaje: duplicidad.porcentaje_maximo,
-        duplicidadValidadaEn: validadaIso
+        areaInvestigacion: `${cascada.area.codigo} - ${cascada.area.nombre}`,
+        lineaInvestigacion: `${cascada.linea.codigo} - ${cascada.linea.nombre}`
       });
-      const savedPdf = saveGeneratedPdfToUploads(uploadsDir, `Formato_N01_${codigo}`, f1Spec);
       const hostHeader = req.get('host') || `localhost:${port}`;
       const protocol = req.protocol || 'http';
       const relativeF1Path = `/api/files/${encodeURIComponent(savedPdf.filename)}`;
@@ -968,7 +962,7 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
         tipoFinanciamientoNombre: tfRes.rows[0]?.nombre || 'Autofinanciado',
         tesistaId: u.id,
         tesistaNombre: u.nombres_apellidos,
-        asesorId: asesorUserId,
+        asesorId: asesorUserId || '',
         asesorNombre,
         coautorNombre: body.coautor_nombre ? String(body.coautor_nombre).trim() : undefined,
         coautorDni: body.coautor_dni ? String(body.coautor_dni).trim() : undefined,
@@ -996,6 +990,14 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
         futDesignacionNombre: savedFutPdf.filename,
         codigoTramiteStdExterno: null,
         estadoStdEtapa1: 'PENDIENTE_MESA_PARTES'
+      });
+
+      Object.assign(expLegacy, {
+        asesor_propuesto_por_tesista: tieneAsesorPropuesto,
+        asesor_autorizado_ui: false,
+        asesor_asignado_ui: false,
+        estado_asesor: tieneAsesorPropuesto ? 'PROPUESTO_TESISTA' : 'PENDIENTE_DESIGNACION_UI',
+        formato01_firma_asesor_pendiente: !tieneAsesorPropuesto
       });
 
       // 7. Persistir en `expedientes_titulacion` (codigo_tramite_std_externo = NULL, turno_rol = 'Tesista')
@@ -2694,7 +2696,7 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
     try {
       await client.query('BEGIN');
       const expRes = await client.query(
-        'SELECT id, tesista_id, codigo_expediente, codigo_proyecto_institucional, estado_std_etapa1, estado_general FROM expedientes_titulacion WHERE id = $1 OR codigo_proyecto_institucional = $1 LIMIT 1',
+        'SELECT id, tesista_id, codigo_expediente, codigo_proyecto_institucional, estado_std_etapa1, estado_general, etapa_actual, datos_adicionales FROM expedientes_titulacion WHERE id = $1 OR codigo_proyecto_institucional = $1 LIMIT 1',
         [id]
       );
       if (expRes.rowCount === 0) {
@@ -2719,6 +2721,23 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
       if (!fase) {
         await client.query('ROLLBACK');
         return res.status(404).json({ ok: false, error: `Fase "${codigoFase}" no encontrada.` });
+      }
+
+      if (codigoFase === 'PRESENTACION_ANTEPROYECTO') {
+        const expDataUpload = expRowUpload.datos_adicionales || {};
+        const rdNotificada =
+          Boolean(expDataUpload.resolucion_asesor_nro) &&
+          (Boolean(expDataUpload.resolucion_asesor_data?.recepcionada_ui) ||
+            expDataUpload.subactividad_etapa1 === 'RD_ASESOR_RECEPCIONADA_UI' ||
+            Number(expRowUpload.etapa_actual || 1) >= 3);
+        if (!rdNotificada && !['EN_PROCESO', 'OBSERVADO'].includes(String(fase.estado_fase || ''))) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            ok: false,
+            error:
+              'La Presentación de Anteproyecto se habilita únicamente cuando la Unidad de Investigación notifica la Resolución de Designación de Asesor.'
+          });
+        }
       }
 
       // REGLA FÍSICA DE INMUTABILIDAD — HTTP 409 Conflict + Auditoría OTI
@@ -3188,6 +3207,67 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
         // Usar endpoint dinámico como respaldo
       }
 
+      const prevAsesorNombreNorm = String(expData.asesor_nombre || '').trim().toLowerCase();
+      const asesorCambioOEsNuevo =
+        !prevAsesorId ||
+        (!yaEsAsesorDeEsteExp && prevAsesorNombreNorm !== String(doc.nombre || '').trim().toLowerCase());
+
+      // Regenerar Formato N° 1 oficial ahora con el asesor autorizado por UI
+      let nuevoFormatoF1Url = String(expRow.formato_f1_url || expData.formato_f1_url || '');
+      let nuevoFormatoF1Nombre = String(expData.formato_f1_nombre || `Formato_N01_${codigoGedipi}.pdf`);
+      try {
+        const f01Res = await client.query(
+          `SELECT u.nombres_apellidos AS u_nombre, u.email AS u_email, u.codigo_dni AS u_dni, u.datos_adicionales AS u_extra,
+                  p.resumen AS p_resumen, p.objetivo_general AS p_obj_gen, p.objetivos_especificos AS p_obj_esp,
+                  ar.codigo AS ar_cod, ar.nombre AS ar_nom, li.codigo AS li_cod, li.nombre AS li_nom,
+                  tp.nombre AS tp_nom, ep.facultad AS ep_fac, ep.nombre AS ep_nom
+           FROM expedientes_titulacion e
+           LEFT JOIN usuarios u ON u.id = e.tesista_id
+           LEFT JOIN proyectos p ON p.expediente_id = e.id
+           LEFT JOIN areas_investigacion ar ON ar.id = p.area_id
+           LEFT JOIN lineas_investigacion li ON li.id = p.linea_id
+           LEFT JOIN tipos_proyecto tp ON tp.id = p.tipo_proyecto_id
+           LEFT JOIN escuelas_profesionales ep ON ep.id = p.escuela_profesional_id
+           WHERE e.id = $1 LIMIT 1`,
+          [expId]
+        );
+        const f01Row = f01Res.rows[0] || {};
+        const uExtra = f01Row.u_extra || {};
+        const a1 = expData.formato_a1_data || {};
+        const savedF01 = saveFormato01PdfToUploads(uploadsDir, `Formato_N01_${codigoGedipi}`, {
+          codigoAlumno: uExtra.codigo_universitario || a1.tesista_codigo || f01Row.u_dni || '',
+          apellidosNombres: f01Row.u_nombre || tesistaNombre,
+          emailAlumno: f01Row.u_email || uExtra.email || '',
+          coautorCodigo: expData.coautor_codigo || undefined,
+          coautorNombre: expData.coautor_nombre || undefined,
+          coautorEmail: expData.coautor_email || undefined,
+          modalidad: f01Row.tp_nom || expData.modalidad_titulacion || expData.tipo_proyecto_nombre || expRow.modalidad || 'Tesis',
+          universidad: 'UNIVERSIDAD NACIONAL DE CAÑETE',
+          facultad: f01Row.ep_fac || expData.facultad || 'FACULTAD DE INGENIERIA',
+          escuelaProfesional: f01Row.ep_nom || programaEstudios,
+          asesor: doc.nombre,
+          tituloProyecto,
+          codigoProyecto: codigoGedipi,
+          resumen: f01Row.p_resumen || expData.resumen || a1.resumen_proyecto || '',
+          objetivoGeneral: f01Row.p_obj_gen || expData.objetivo_general || expData.objetivos || a1.objetivo_general || '',
+          objetivosEspecificos: f01Row.p_obj_esp || expData.objetivos_especificos || a1.objetivos_especificos || '',
+          areaInvestigacion:
+            f01Row.ar_cod && f01Row.ar_nom
+              ? `${f01Row.ar_cod} - ${f01Row.ar_nom}`
+              : (expData.area_investigacion_nombre || expData.area_investigacion || ''),
+          lineaInvestigacion:
+            f01Row.li_cod && f01Row.li_nom
+              ? `${f01Row.li_cod} - ${f01Row.li_nom}`
+              : (expRow.linea_investigacion || expData.linea_investigacion || '')
+        });
+        const hostHeader = req.get('host') || `localhost:${port}`;
+        const protocol = req.protocol || 'http';
+        nuevoFormatoF1Url = `${protocol}://${hostHeader}/api/files/${encodeURIComponent(savedF01.filename)}`;
+        nuevoFormatoF1Nombre = savedF01.filename;
+      } catch {
+        // Mantener URL previa si falla regeneración en disco
+      }
+
       const extraPatch = {
         asesor_id: resolvedAsesorId,
         asesor_catalogo_id: doc.id,
@@ -3195,8 +3275,14 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
         asesor_orcid: doc.orcid || undefined,
         asesor_especialidad: doc.especialidad || undefined,
         asesor_asignado_ui: true,
+        asesor_autorizado_ui: true,
+        estado_asesor: 'AUTORIZADO_UI',
         asesor_asignado_en: ahora,
         asesor_asignado_por: actor.email || actor.usuarioId || 'Unidad de Investigación',
+        formato_f1_url: nuevoFormatoF1Url,
+        formato_f1_nombre: nuevoFormatoF1Nombre,
+        formato01_regenerado_con_asesor_url: nuevoFormatoF1Url,
+        formato01_firma_asesor_pendiente: asesorCambioOEsNuevo,
         subactividad_etapa1: 'INFORME_TECNICO_EMITIDO',
         informe_tecnico_pdf_url: informePdfUrl,
         informe_tecnico_data: {
@@ -3216,11 +3302,54 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
       await client.query(
         `UPDATE expedientes_titulacion
          SET asesor_id = $2,
+             formato_f1_url = COALESCE(NULLIF($4, ''), formato_f1_url),
              datos_adicionales = datos_adicionales || $3::jsonb,
              updated_at = NOW()
          WHERE id = $1`,
-        [expId, resolvedAsesorId, JSON.stringify(extraPatch)]
+        [expId, resolvedAsesorId, JSON.stringify(extraPatch), nuevoFormatoF1Url]
       );
+
+      // Si UI asignó un asesor nuevo o cambió al propuesto, notificar al docente para que firme el Formato N° 1
+      if (asesorCambioOEsNuevo) {
+        const notifId = `not-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+        const notifPayload = {
+          id: notifId,
+          expediente_id: expId,
+          codigo_std: codigoGedipi,
+          origen_rol: 'Unidad de Investigación',
+          origen_nombre: actor.email || directorUiNombre,
+          destino_rol: 'Asesor / Coasesor',
+          destinatario_usuario_id: resolvedAsesorId,
+          asunto: `Solicitud de firma de Formato N° 1 — Proyecto ${codigoGedipi}`,
+          mensaje: `La Unidad de Investigación lo ha designado como Docente Asesor del proyecto "${tituloProyecto}" (Tesista: ${tesistaNombre}). Ingrese a su portal para descargar y subir el Formato N° 1 firmado.`,
+          tipo_documento: 'NOTIFICACION',
+          canal: 'STD',
+          fecha_hora: ahora,
+          leido: false,
+          url_documento: nuevoFormatoF1Url
+        };
+        await client.query('SAVEPOINT sp_notif_firma_asesor');
+        try {
+          await client.query(
+            `INSERT INTO tramites_std_notificaciones (
+               id, expediente_id, codigo_tramite_std, asunto, mensaje, remitente_rol,
+               destinatario_rol, destinatario_usuario_id, estado_entrega, tipo_evento, leido, fecha_hora, datos_adicionales
+             ) VALUES ($1, $2, $3, $4, $5, 'Unidad de Investigación', 'Asesor / Coasesor', $6, 'ENVIADO', 'FIRMA_FORMATO_01_ASESOR', FALSE, NOW(), $7::jsonb)`,
+            [
+              notifId,
+              expId,
+              codigoGedipi,
+              notifPayload.asunto,
+              notifPayload.mensaje,
+              resolvedAsesorId,
+              JSON.stringify(notifPayload)
+            ]
+          );
+          await client.query('RELEASE SAVEPOINT sp_notif_firma_asesor');
+        } catch {
+          await client.query('ROLLBACK TO SAVEPOINT sp_notif_firma_asesor');
+        }
+      }
 
       // Sincronizar tabla relacional proyecto_asesores usando SAVEPOINT para nunca abortar la transacción principal
       await client.query('SAVEPOINT sp_sync_proyecto_asesores');
@@ -3273,7 +3402,9 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
           orcid: doc.orcid || '',
           asesorias_activas: yaEsAsesorDeEsteExp ? cargaActual : cargaActual + 1,
           tope_asesorias: tope
-        }
+        },
+        formato_f1_url: nuevoFormatoF1Url,
+        formato01_firma_asesor_pendiente: asesorCambioOEsNuevo
       });
     } catch (err: any) {
       await client.query('ROLLBACK').catch(() => {});
@@ -3285,6 +3416,462 @@ export function createProyectosRouter(deps: ProyectosRouterDeps): Router {
 
   router.post('/expedientes/:id/asignar-asesor', verifyMutationAuthMiddleware, handleAsignarAsesorUI);
   router.post('/proyectos/:id/asignar-asesor', verifyMutationAuthMiddleware, handleAsignarAsesorUI);
+
+  // =========================================================================
+  // SUBIDA DE FORMATO N° 1 FIRMADO POR ASESOR (Vía A: Asesor / Vía B: UI)
+  // =========================================================================
+  const handleSubirFormato01FirmadoAsesor = async (req: Request, res: Response) => {
+    const actor = (req as any).auditActor;
+    const isUi = matchesRolLocal(['Unidad de Investigación', 'SISTEMA'], actor.rol);
+    const isAsesorRol = matchesRolLocal(['Asesor / Coasesor'], actor.rol);
+    if (!isUi && !isAsesorRol) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Solo la Unidad de Investigación o el Asesor designado pueden subir el Formato N° 1 firmado por el asesor.'
+      });
+    }
+
+    const { id } = req.params;
+    const client = await pool.connect();
+    try {
+      const parsed = await parseMultipartFormData(req, MAX_UPLOAD_BYTES);
+      const uploaded = parsed.file;
+      if (!uploaded || uploaded.buffer.length === 0) {
+        return res.status(400).json({ ok: false, error: 'Adjunte el archivo PDF del Formato N° 1 firmado.' });
+      }
+
+      await client.query('BEGIN');
+      const expRes = await client.query(
+        `SELECT id, codigo_expediente, codigo_proyecto_institucional, titulo_tesis, asesor_id, formato_f1_url, datos_adicionales
+         FROM expedientes_titulacion
+         WHERE id = $1 OR proyecto_id = $1 OR codigo_proyecto_institucional = $1 OR codigo_expediente = $1
+         LIMIT 1`,
+        [id]
+      );
+      if (expRes.rowCount === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ ok: false, error: 'Expediente no encontrado.' });
+      }
+
+      const expRow = expRes.rows[0];
+      const expId = expRow.id;
+      const expData = expRow.datos_adicionales || {};
+
+      if (isAsesorRol && !isUi) {
+        const expAsesorId = String(expRow.asesor_id || expData.asesor_id || '').trim();
+        const actorId = String(actor.usuarioId || '').trim();
+        const autorizado = Boolean(expData.asesor_autorizado_ui || expData.asesor_asignado_ui || expData.resolucion_asesor_nro);
+        if (!autorizado || (expAsesorId && actorId && expAsesorId !== actorId)) {
+          await client.query('ROLLBACK');
+          return res.status(403).json({
+            ok: false,
+            error: 'Solo el docente asesor autorizado por la Unidad de Investigación puede subir este Formato N° 1.'
+          });
+        }
+      }
+
+      const saved = validateAndSavePdfBuffer({
+        filename: uploaded.originalName || 'Formato_N01_Firmado_Asesor.pdf',
+        buffer: uploaded.buffer,
+        mimeType: uploaded.contentType || 'application/pdf',
+        reqProtocol: req.protocol || 'http',
+        reqHost: req.get('host') || `localhost:${port}`
+      });
+      if (!saved.ok || !saved.url) {
+        await client.query('ROLLBACK');
+        return res.status(saved.statusCode || 400).json({ ok: false, error: saved.error || 'Archivo PDF inválido.' });
+      }
+      const fileUrl = saved.url;
+      const nombreArchivoFinal = uploaded.originalName || saved.safeFilename || 'Formato_N01_Firmado_Asesor.pdf';
+      const hashFinal = saved.hashSha256 || '';
+      const sizeBytesFinal = saved.sizeBytes || uploaded.buffer.length;
+      const ahora = new Date().toISOString();
+
+      // Preservar el PDF previo subido por el tesista antes de actualizar
+      const docPrevRes = await client.query(
+        `SELECT id, archivo_url, nombre_archivo FROM documentos_expediente WHERE expediente_id = $1 AND tipo_documento = 'FORMATO_01_FIRMADO' LIMIT 1`,
+        [expId]
+      );
+      const docPrev = docPrevRes.rows[0];
+      const previoTesistaUrl = expData.formato01_tesista_previo_url || docPrev?.archivo_url || expRow.formato_f1_url || '';
+
+      const docId = docPrev?.id || `doc-${expId}-FORMATO_01_FIRMADO`;
+      const docPayload = {
+        id: docId,
+        expediente_id: expId,
+        tipo_documento: 'FORMATO_01_FIRMADO',
+        titulo_requisito: '2. Formato 01 firmado por Tesista y Asesor',
+        nombre_archivo: nombreArchivoFinal,
+        archivo_url: fileUrl,
+        hash_sha256: hashFinal,
+        tamano_bytes: sizeBytesFinal,
+        obligatorio: true,
+        estado_verificacion: 'VERIFICADO',
+        fecha_carga: ahora,
+        actualizado_por: actor.rol,
+        formato01_tesista_previo_url: previoTesistaUrl || undefined
+      };
+
+      await client.query(
+        `INSERT INTO documentos_expediente (
+           id, expediente_id, tipo_documento, nombre_archivo, archivo_url, hash_sha256, tamano_bytes,
+           obligatorio, estado_verificacion, updated_at, datos_adicionales
+         ) VALUES ($1, $2, 'FORMATO_01_FIRMADO', $3, $4, $5, $6, TRUE, 'VERIFICADO', NOW(), $7::jsonb)
+         ON CONFLICT (id) DO UPDATE SET
+           nombre_archivo = EXCLUDED.nombre_archivo,
+           archivo_url = EXCLUDED.archivo_url,
+           hash_sha256 = EXCLUDED.hash_sha256,
+           tamano_bytes = EXCLUDED.tamano_bytes,
+           estado_verificacion = 'VERIFICADO',
+           updated_at = NOW(),
+           datos_adicionales = documentos_expediente.datos_adicionales || EXCLUDED.datos_adicionales`,
+        [docId, expId, nombreArchivoFinal, fileUrl, hashFinal, sizeBytesFinal, JSON.stringify(docPayload)]
+      );
+
+      const patchExp = {
+        formato_f1_url: fileUrl,
+        formato_f1_nombre: nombreArchivoFinal,
+        formato01_firmado_asesor_url: fileUrl,
+        formato01_firmado_asesor_en: ahora,
+        formato01_firmado_asesor_por: actor.email || actor.rol,
+        formato01_tesista_previo_url: previoTesistaUrl || undefined,
+        formato01_firma_asesor_pendiente: false
+      };
+
+      await client.query(
+        `UPDATE expedientes_titulacion
+         SET formato_f1_url = $2,
+             datos_adicionales = datos_adicionales || $3::jsonb,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [expId, fileUrl, JSON.stringify(patchExp)]
+      );
+
+      if (isAsesorRol) {
+        const codigoGedipi = expRow.codigo_proyecto_institucional || expRow.codigo_expediente || expId;
+        const notifId = `not-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+        const notifPayload = {
+          id: notifId,
+          expediente_id: expId,
+          codigo_std: codigoGedipi,
+          origen_rol: 'Asesor / Coasesor',
+          origen_nombre: actor.email || expData.asesor_nombre || 'Asesor UNDC',
+          destino_rol: 'Unidad de Investigación',
+          asunto: `Formato N° 1 firmado por Asesor — Proyecto ${codigoGedipi}`,
+          mensaje: `El docente asesor (${expData.asesor_nombre || actor.email}) subió el Formato N° 1 firmado para el proyecto "${expRow.titulo_tesis || ''}".`,
+          tipo_documento: 'NOTIFICACION',
+          canal: 'STD',
+          fecha_hora: ahora,
+          leido: false,
+          url_documento: fileUrl
+        };
+        await client.query('SAVEPOINT sp_notif_ui_f01');
+        try {
+          await client.query(
+            `INSERT INTO tramites_std_notificaciones (
+               id, expediente_id, codigo_tramite_std, asunto, mensaje, remitente_rol,
+               destinatario_rol, estado_entrega, tipo_evento, leido, fecha_hora, datos_adicionales
+             ) VALUES ($1, $2, $3, $4, $5, 'Asesor / Coasesor', 'Unidad de Investigación', 'ENVIADO', 'FORMATO_01_FIRMADO_ASESOR', FALSE, NOW(), $6::jsonb)`,
+            [notifId, expId, codigoGedipi, notifPayload.asunto, notifPayload.mensaje, JSON.stringify(notifPayload)]
+          );
+          await client.query('RELEASE SAVEPOINT sp_notif_ui_f01');
+        } catch {
+          await client.query('ROLLBACK TO SAVEPOINT sp_notif_ui_f01');
+        }
+      }
+
+      await client.query(
+        `INSERT INTO bitacora_auditoria_oti (usuario_id, rol_activo, accion, entidad_afectada, registro_id, hash_integridad, detalles)
+         VALUES ($1, $2, 'SUBIR_FORMATO_01_FIRMADO_ASESOR', 'documentos_expediente', $3, $4, $5)`,
+        [actor.usuarioId, actor.rol, expId, hashFinal, JSON.stringify({ fileUrl, nombre: nombreArchivoFinal })]
+      );
+
+      await client.query('COMMIT');
+      return res.json({
+        ok: true,
+        expediente_id: expId,
+        archivo_url: fileUrl,
+        nombre_archivo: nombreArchivoFinal,
+        hash_sha256: hashFinal,
+        formato01_firma_asesor_pendiente: false
+      });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
+      return res.status(400).json({ ok: false, error: err?.message || 'No se pudo subir el Formato N° 1 firmado.' });
+    } finally {
+      client.release();
+    }
+  };
+
+  router.post('/expedientes/:id/formato-01/subir-firmado-asesor', verifyMutationAuthMiddleware, handleSubirFormato01FirmadoAsesor);
+  router.post('/proyectos/:id/formato-01/subir-firmado-asesor', verifyMutationAuthMiddleware, handleSubirFormato01FirmadoAsesor);
+
+  // =========================================================================
+  // SUBIDA DE DOCUMENTOS FIRMADOS DE UNIDAD DE INVESTIGACIÓN
+  // (Informe Técnico de Designación de Asesor / Constancia de No Duplicidad)
+  // =========================================================================
+  const handleSubirDocumentoUi = async (req: Request, res: Response) => {
+    const actor = (req as any).auditActor;
+    if (!matchesRolLocal(['Unidad de Investigación', 'SISTEMA'], actor.rol)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Solo la Unidad de Investigación puede subir el Informe Técnico o la Constancia de No Duplicidad.'
+      });
+    }
+
+    const { id } = req.params;
+    const client = await pool.connect();
+    try {
+      const parsed = await parseMultipartFormData(req, MAX_UPLOAD_BYTES);
+      const uploaded = parsed.file;
+      const tipoRaw = String(parsed.fields.tipoDocumento || parsed.fields.tipo_documento || '').trim().toUpperCase();
+      if (!uploaded || uploaded.buffer.length === 0) {
+        return res.status(400).json({ ok: false, error: 'Adjunte un archivo PDF válido.' });
+      }
+      if (
+        tipoRaw !== 'INFORME_TECNICO_ASESOR' &&
+        tipoRaw !== 'CONSTANCIA_NO_DUPLICIDAD' &&
+        tipoRaw !== 'INFORME_SUSTENTACION'
+      ) {
+        return res.status(400).json({
+          ok: false,
+          error: 'tipoDocumento debe ser INFORME_TECNICO_ASESOR, CONSTANCIA_NO_DUPLICIDAD o INFORME_SUSTENTACION.'
+        });
+      }
+
+      await client.query('BEGIN');
+      const expRes = await client.query(
+        `SELECT id, codigo_expediente, codigo_proyecto_institucional, datos_adicionales
+         FROM expedientes_titulacion
+         WHERE id = $1 OR proyecto_id = $1 OR codigo_proyecto_institucional = $1 OR codigo_expediente = $1
+         LIMIT 1`,
+        [id]
+      );
+      if (expRes.rowCount === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ ok: false, error: 'Expediente no encontrado.' });
+      }
+
+      const expRow = expRes.rows[0];
+      const expId = expRow.id;
+      const expData = expRow.datos_adicionales || {};
+
+      const saved = validateAndSavePdfBuffer({
+        filename: uploaded.originalName || `${tipoRaw}.pdf`,
+        buffer: uploaded.buffer,
+        mimeType: uploaded.contentType || 'application/pdf',
+        reqProtocol: req.protocol || 'http',
+        reqHost: req.get('host') || `localhost:${port}`
+      });
+      if (!saved.ok || !saved.url) {
+        await client.query('ROLLBACK');
+        return res.status(saved.statusCode || 400).json({ ok: false, error: saved.error || 'Archivo PDF inválido.' });
+      }
+
+      const fileUrl = saved.url;
+      const nombreArchivo = uploaded.originalName || saved.safeFilename || `${tipoRaw}.pdf`;
+      const hashFinal = saved.hashSha256 || '';
+      const sizeBytesFinal = saved.sizeBytes || uploaded.buffer.length;
+      const ahora = new Date().toISOString();
+
+      const docId = `doc-${expId}-${tipoRaw}`;
+      const tituloReq =
+        tipoRaw === 'INFORME_TECNICO_ASESOR'
+          ? 'Informe Técnico de Designación de Asesor (UI)'
+          : tipoRaw === 'INFORME_SUSTENTACION'
+          ? 'Informe de Conformidad y Programación de Sustentación (UI)'
+          : 'Constancia de Verificación de No Duplicidad (UI)';
+
+      const docPayload = {
+        id: docId,
+        expediente_id: expId,
+        tipo_documento: tipoRaw,
+        titulo_requisito: tituloReq,
+        nombre_archivo: nombreArchivo,
+        archivo_url: fileUrl,
+        hash_sha256: hashFinal,
+        tamano_bytes: sizeBytesFinal,
+        obligatorio: true,
+        estado_verificacion: 'VERIFICADO',
+        fecha_carga: ahora,
+        subido_por: actor.email || actor.rol
+      };
+
+      await client.query(
+        `INSERT INTO documentos_expediente (
+           id, expediente_id, tipo_documento, nombre_archivo, archivo_url, hash_sha256, tamano_bytes,
+           obligatorio, estado_verificacion, updated_at, datos_adicionales
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE, 'VERIFICADO', NOW(), $8::jsonb)
+         ON CONFLICT (id) DO UPDATE SET
+           nombre_archivo = EXCLUDED.nombre_archivo,
+           archivo_url = EXCLUDED.archivo_url,
+           hash_sha256 = EXCLUDED.hash_sha256,
+           tamano_bytes = EXCLUDED.tamano_bytes,
+           estado_verificacion = 'VERIFICADO',
+           updated_at = NOW(),
+           datos_adicionales = documentos_expediente.datos_adicionales || EXCLUDED.datos_adicionales`,
+        [docId, expId, tipoRaw, nombreArchivo, fileUrl, hashFinal, sizeBytesFinal, JSON.stringify(docPayload)]
+      );
+
+      const patchExp: Record<string, any> =
+        tipoRaw === 'INFORME_TECNICO_ASESOR'
+          ? {
+              informe_tecnico_pdf_url: fileUrl,
+              informe_tecnico_nombre: nombreArchivo,
+              informe_tecnico_subido_ui: true,
+              informe_tecnico_data: {
+                ...(expData.informe_tecnico_data || {}),
+                archivo_pdf_url: fileUrl,
+                fecha_emision: (expData.informe_tecnico_data?.fecha_emision) || ahora.slice(0, 10)
+              }
+            }
+          : tipoRaw === 'INFORME_SUSTENTACION'
+          ? {
+              informe_sustentacion_pdf_url: fileUrl,
+              informe_sustentacion_url: fileUrl,
+              informe_sustentacion_nombre: nombreArchivo,
+              informe_sustentacion_subido_ui: true
+            }
+          : {
+              constancia_duplicidad_pdf_url: fileUrl,
+              constancia_duplicidad_nombre: nombreArchivo,
+              constancia_duplicidad_subida_ui: true
+            };
+
+      await client.query(
+        `UPDATE expedientes_titulacion
+         SET datos_adicionales = datos_adicionales || $2::jsonb,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [expId, JSON.stringify(patchExp)]
+      );
+
+      await client.query(
+        `INSERT INTO bitacora_auditoria_oti (usuario_id, rol_activo, accion, entidad_afectada, registro_id, hash_integridad, detalles)
+         VALUES ($1, $2, $3, 'documentos_expediente', $4, $5, $6)`,
+        [
+          actor.usuarioId,
+          actor.rol,
+          `SUBIR_${tipoRaw}`,
+          expId,
+          hashFinal,
+          JSON.stringify({ tipoDocumento: tipoRaw, nombreArchivo, fileUrl })
+        ]
+      );
+
+      await client.query('COMMIT');
+      return res.json({
+        ok: true,
+        expediente_id: expId,
+        tipo_documento: tipoRaw,
+        archivo_url: fileUrl,
+        nombre_archivo: nombreArchivo,
+        hash_sha256: hashFinal
+      });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
+      return res.status(400).json({ ok: false, error: err?.message || 'No se pudo subir el PDF.' });
+    } finally {
+      client.release();
+    }
+  };
+
+  router.post('/expedientes/:id/documentos-ui/subir', verifyMutationAuthMiddleware, handleSubirDocumentoUi);
+  router.post('/proyectos/:id/documentos-ui/subir', verifyMutationAuthMiddleware, handleSubirDocumentoUi);
+
+  // -------------------------------------------------------------------------
+  // HABILITAR ETAPA 2 (PRESENTACIÓN DE ANTEPROYECTO) TRAS NOTIFICAR RD DE ASESOR
+  // -------------------------------------------------------------------------
+  const handleHabilitarAnteproyecto = async (req: Request, res: Response) => {
+    const actor = (req as any).auditActor;
+    const { id } = req.params;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const expRes = await client.query(
+        `SELECT id, etapa_actual, datos_adicionales
+         FROM expedientes_titulacion
+         WHERE id = $1 OR codigo_proyecto_institucional = $1
+         LIMIT 1`,
+        [id]
+      );
+      if (expRes.rowCount === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ ok: false, error: 'Expediente no encontrado.' });
+      }
+      const row = expRes.rows[0];
+      const expId = row.id;
+      const expData = row.datos_adicionales || {};
+      const nowIso = new Date().toISOString();
+
+      await upsertFasesInicialesParaProyecto(client, expId, 'PRESENTACION_ANTEPROYECTO');
+
+      await client.query(
+        `UPDATE historial_fases_expediente
+         SET estado_fase = 'APROBADO',
+             fecha_cierre = COALESCE(fecha_cierre, NOW()),
+             updated_at = NOW()
+         WHERE expediente_id = $1 AND codigo_fase = 'VERIFICAR_REQUISITOS'`,
+        [expId]
+      );
+
+      await client.query(
+        `UPDATE historial_fases_expediente
+         SET estado_fase = CASE WHEN estado_fase = 'APROBADO' THEN 'APROBADO' ELSE 'EN_PROCESO' END,
+             fecha_inicio = COALESCE(fecha_inicio, NOW()),
+             fecha_limite = COALESCE(fecha_limite, NOW() + (COALESCE(plazo_dias_habiles, 15) || ' days')::interval),
+             updated_at = NOW()
+         WHERE expediente_id = $1 AND codigo_fase = 'PRESENTACION_ANTEPROYECTO'`,
+        [expId]
+      );
+
+      const rdDataUpdated = {
+        ...(expData.resolucion_asesor_data || {}),
+        recepcionada_ui: true,
+        fecha_recepcion_ui: expData.resolucion_asesor_data?.fecha_recepcion_ui || nowIso,
+        usuario_receptor_ui: expData.resolucion_asesor_data?.usuario_receptor_ui || actor?.email || 'Unidad de Investigación'
+      };
+      const turnoDesc = 'Subir el Anteproyecto de Tesis para revisión del Asesor (Etapa 2).';
+
+      await client.query(
+        `UPDATE expedientes_titulacion
+         SET etapa_actual = GREATEST(COALESCE(etapa_actual, 1), 2),
+             estado_general = 'EN_PROCESO',
+             turno_rol = 'Tesista',
+             turno_descripcion = $2,
+             datos_adicionales = COALESCE(datos_adicionales, '{}'::jsonb) || $3::jsonb,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [
+          expId,
+          turnoDesc,
+          JSON.stringify({
+            etapa_actual: Math.max(Number(row.etapa_actual || 1), 2),
+            subactividad_etapa1: 'RD_ASESOR_RECEPCIONADA_UI',
+            turno_rol: 'Tesista',
+            turno_descripcion: turnoDesc,
+            resolucion_asesor_data: rdDataUpdated
+          })
+        ]
+      );
+
+      await client.query('COMMIT');
+      return res.json({
+        ok: true,
+        expediente_id: expId,
+        etapa_actual: Math.max(Number(row.etapa_actual || 1), 2),
+        fase_habilitada: 'PRESENTACION_ANTEPROYECTO'
+      });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
+      return res.status(500).json({ ok: false, error: err?.message || 'No se pudo habilitar la Etapa 2.' });
+    } finally {
+      client.release();
+    }
+  };
+
+  router.post('/expedientes/:id/habilitar-anteproyecto', verifyMutationAuthMiddleware, handleHabilitarAnteproyecto);
+  router.post('/proyectos/:id/habilitar-anteproyecto', verifyMutationAuthMiddleware, handleHabilitarAnteproyecto);
 
   return router;
 }

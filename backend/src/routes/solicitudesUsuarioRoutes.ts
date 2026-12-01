@@ -127,13 +127,13 @@ async function trySendWelcomeSmtpEmail(params: {
       finish(false, 'Tiempo de espera agotado al conectar con el servidor SMTP.');
     }, 6000);
 
-    const subject = `Bienvenido(a) a GEDIPI UNDC — Credenciales de Acceso (${params.username})`;
+    const subject = `Bienvenido(a) a INGENIA UNDC — Credenciales de Acceso (${params.username})`;
     const bodyLines = [
       `Estimado(a) ${params.fullName}:`,
       '',
       `Su solicitud de acceso${params.codigoStd ? ` (${params.codigoStd})` : ''} ha sido aprobada por la Unidad de Investigación de la Universidad Nacional de Cañete.`,
       '',
-      'Credenciales institucionales de acceso a GEDIPI:',
+      'Credenciales institucionales de acceso a INGENIA UNDC:',
       `  • Usuario: ${params.username}`,
       `  • Correo vinculado: ${params.toEmail}`,
       `  • Contraseña temporal: ${params.tempPassword}`,
@@ -146,7 +146,7 @@ async function trySendWelcomeSmtpEmail(params: {
     ].join('\r\n');
 
     const rawMail = [
-      `From: "GEDIPI UNDC" <${user}>`,
+      `From: "INGENIA UNDC" <${user}>`,
       `To: <${params.toEmail}>`,
       `Subject: =?UTF-8?B?${Buffer.from(subject, 'utf-8').toString('base64')}?=`,
       'MIME-Version: 1.0',
@@ -293,7 +293,7 @@ export function createSolicitudesUsuarioRouter(deps: SolicitudesUsuarioRouterDep
       if (String(tokenInfo.aud || '') !== expectedClientId) {
         return res.status(401).json({
           ok: false,
-          error: 'El token de Google no corresponde al cliente autorizado de GEDIPI UNDC.'
+          error: 'El token de Google no corresponde al cliente autorizado de INGENIA UNDC.'
         });
       }
       if (String(tokenInfo.email_verified) !== 'true' || !tokenInfo.email || !tokenInfo.sub) {
@@ -547,7 +547,7 @@ export function createSolicitudesUsuarioRouter(deps: SolicitudesUsuarioRouterDep
         await client.query('ROLLBACK');
         return res.status(409).json({
           ok: false,
-          error: 'El DNI o correo electrónico ingresado ya cuenta con un usuario activo en GEDIPI.'
+          error: 'El DNI o correo electrónico ingresado ya cuenta con un usuario activo en INGENIA UNDC.'
         });
       }
 
@@ -651,7 +651,7 @@ export function createSolicitudesUsuarioRouter(deps: SolicitudesUsuarioRouterDep
         destino_rol: 'Mesa de Partes (STD)',
         tipo_documento: 'SOLICITUD',
         canal: 'STD',
-        asunto: `Solicitud de Acceso GEDIPI (${codigoStd}) — ${nombresApellidos}`,
+        asunto: `Solicitud de Acceso INGENIA UNDC (${codigoStd}) — ${nombresApellidos}`,
         mensaje: `Solicitud de creación de usuario ingresada por Mesa de Partes Virtual. DNI: ${dniCodigo} • Escuela: ${escuelaProfesional}.`,
         fecha_envio: nowIso.replace('T', ' ').substring(0, 16),
         leido: false,
@@ -693,7 +693,7 @@ export function createSolicitudesUsuarioRouter(deps: SolicitudesUsuarioRouterDep
         estado_flujo: 'EN_MESA_PARTES'
       });
     } catch (err: any) {
-      await client.query('ROLLBACK').catch(() => {});
+      await client.query('ROLLBACK').catch(() => { });
       return res.status(500).json({ ok: false, error: err?.message || 'Error al registrar la solicitud de acceso.' });
     } finally {
       client.release();
@@ -889,6 +889,15 @@ export function createSolicitudesUsuarioRouter(deps: SolicitudesUsuarioRouterDep
         });
       }
 
+      const sustentoUrl = sol.sustento_pdf_url || sol.datos_adicionales?.sustento_pdf_url || '';
+      if (!sustentoUrl) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          ok: false,
+          error: 'No se puede derivar a la Unidad de Investigación: falta el documento PDF de sustento/F.U.T. adjunto.'
+        });
+      }
+
       const updatedMeta = {
         ...(sol.datos_adicionales || {}),
         estado: 'PENDIENTE',
@@ -954,7 +963,7 @@ export function createSolicitudesUsuarioRouter(deps: SolicitudesUsuarioRouterDep
         estado_flujo: 'DERIVADO_A_UI'
       });
     } catch (err: any) {
-      await client.query('ROLLBACK').catch(() => {});
+      await client.query('ROLLBACK').catch(() => { });
       return res.status(500).json({ ok: false, error: err?.message || 'Error al derivar la solicitud a la Unidad de Investigación.' });
     } finally {
       client.release();
@@ -1032,8 +1041,87 @@ export function createSolicitudesUsuarioRouter(deps: SolicitudesUsuarioRouterDep
         motivo_observacion: motivo
       });
     } catch (err: any) {
-      await client.query('ROLLBACK').catch(() => {});
+      await client.query('ROLLBACK').catch(() => { });
       return res.status(500).json({ ok: false, error: err?.message || 'Error al registrar la observación.' });
+    } finally {
+      client.release();
+    }
+  });
+
+  // ===========================================================================
+  // 7b. POST /api/solicitudes-usuario/:id/recordar-observacion (Solo Mesa de Partes STD)
+  // ===========================================================================
+  router.post('/solicitudes-usuario/:id/recordar-observacion', verifyMutationAuthMiddleware, async (req: Request, res: Response) => {
+    const actor = (req as any).auditActor;
+    if (!isRoleMatch(['Mesa de Partes (STD)'], actor.rol)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Solo Mesa de Partes (STD) puede reenviar avisos de observación.'
+      });
+    }
+
+    const solicitudId = String(req.params.id || '').trim();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const curRes = await client.query('SELECT * FROM solicitudes_usuario_gedipi WHERE id = $1 FOR UPDATE', [solicitudId]);
+      if (curRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ ok: false, error: 'Solicitud de usuario no encontrada.' });
+      }
+      const sol = curRes.rows[0];
+      if (String(sol.estado_flujo || '') !== 'OBSERVADO_STD') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          ok: false,
+          error: `Solo se puede reenviar aviso a solicitudes observadas (actual: ${sol.estado_flujo}).`
+        });
+      }
+
+      const motivoActual = String(sol.motivo_observacion || sol.datos_adicionales?.motivo_observacion || 'Subsanar documentación de solicitud de cuenta.');
+      const nowIso = new Date().toISOString();
+      const notifId = `notif-sol-rec-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+      const codigoStd = sol.codigo_std || solicitudId;
+      const notifPayload = {
+        id: notifId,
+        codigo_std: codigoStd,
+        origen_rol: 'Mesa de Partes (STD)',
+        origen_nombre: 'Mesa de Partes (STD)',
+        destino_rol: 'Tesista',
+        destinatario_usuario_id: sol.usuario_creado_id || null,
+        asunto: `Recordatorio de observación — Solicitud de cuenta (${codigoStd})`,
+        mensaje: `Mesa de Partes (STD) reenvió el aviso de observación al solicitante ${sol.nombres_apellidos} (${sol.email_institucional}): ${motivoActual}`,
+        tipo_documento: 'NOTIFICACION',
+        canal: 'STD',
+        fecha_hora: nowIso,
+        leido: false
+      };
+
+      await client.query(
+        `INSERT INTO tramites_std_notificaciones (
+           id, expediente_id, codigo_tramite_std, asunto, mensaje, remitente_rol, destinatario_rol, destinatario_usuario_id, leido, datos_adicionales
+         ) VALUES ($1, NULL, $2, $3, $4, 'Mesa de Partes (STD)', 'Tesista', $5, FALSE, $6::jsonb)`,
+        [notifId, codigoStd, notifPayload.asunto, notifPayload.mensaje, sol.usuario_creado_id || null, JSON.stringify(notifPayload)]
+      );
+
+      const auditHash = sha256Hex({ action: 'RECORDAR_OBS_SOL_USUARIO', solicitudId, nowIso });
+      await client.query(
+        `INSERT INTO bitacora_auditoria_oti (usuario_id, rol_activo, accion, entidad_afectada, registro_id, hash_integridad, detalles)
+         VALUES ($1, $2, 'RECORDAR_OBSERVACION_SOLICITUD_USUARIO', 'solicitudes_usuario_gedipi', $3, $4, $5)`,
+        [actor.usuarioId, actor.rol, solicitudId, auditHash, JSON.stringify({ codigo_std: codigoStd, email: sol.email_institucional, motivo: motivoActual })]
+      );
+
+      await client.query('COMMIT');
+      return res.json({
+        ok: true,
+        id: solicitudId,
+        codigo_std: codigoStd,
+        email: sol.email_institucional,
+        mensaje: `Se registró el reenvío de aviso para ${sol.nombres_apellidos} (${sol.email_institucional}).`
+      });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => { });
+      return res.status(500).json({ ok: false, error: err?.message || 'Error al reenviar aviso.' });
     } finally {
       client.release();
     }
@@ -1048,7 +1136,7 @@ export function createSolicitudesUsuarioRouter(deps: SolicitudesUsuarioRouterDep
     if (!isRoleMatch(['Unidad de Investigación'], actor.rol)) {
       return res.status(403).json({
         ok: false,
-        error: 'Permiso denegado: Solo la Unidad de Investigación puede aprobar solicitudes y crear cuentas GEDIPI.'
+        error: 'Permiso denegado: Solo la Unidad de Investigación puede aprobar solicitudes y crear cuentas INGENIA UNDC.'
       });
     }
 
@@ -1237,7 +1325,7 @@ export function createSolicitudesUsuarioRouter(deps: SolicitudesUsuarioRouterDep
         }
       };
     } catch (err: any) {
-      await client.query('ROLLBACK').catch(() => {});
+      await client.query('ROLLBACK').catch(() => { });
       return res.status(500).json({ ok: false, error: err?.message || 'Error al aprobar y crear el usuario.' });
     } finally {
       client.release();
@@ -1329,10 +1417,255 @@ export function createSolicitudesUsuarioRouter(deps: SolicitudesUsuarioRouterDep
         motivo_observacion: motivo
       });
     } catch (err: any) {
-      await client.query('ROLLBACK').catch(() => {});
+      await client.query('ROLLBACK').catch(() => { });
       return res.status(500).json({ ok: false, error: err?.message || 'Error al rechazar la solicitud.' });
     } finally {
       client.release();
+    }
+  });
+
+  // ===========================================================================
+  // 10. GESTIÓN DE USUARIOS (SOLO UNIDAD DE INVESTIGACIÓN)
+  // ===========================================================================
+  router.get('/admin/usuarios', async (_req: Request, res: Response) => {
+    try {
+      const r = await pool.query(
+        `SELECT id, username, nombres_apellidos, codigo_dni, email, rol,
+                escuela_profesional, activo, datos_adicionales, created_at
+         FROM usuarios
+         ORDER BY created_at DESC NULLS LAST, nombres_apellidos ASC`
+      );
+      const usuarios = r.rows.map((row: any) => {
+        const meta = row.datos_adicionales || {};
+        return sanitizeUserRecord({
+          ...meta,
+          id: row.id,
+          username: row.username || meta.username || row.email,
+          nombre: row.nombres_apellidos || meta.nombre || 'Usuario UNDC',
+          dni: row.codigo_dni || meta.dni || '',
+          email: row.email || meta.email || '',
+          rol: row.rol || meta.rol || 'Tesista',
+          escuela_profesional: row.escuela_profesional || meta.escuela_profesional || '',
+          facultad: meta.facultad || 'Facultad de Ingeniería',
+          estado_gedipi: row.activo === false ? 'INACTIVO' : meta.estado_gedipi || 'ACTIVO',
+          activo: row.activo !== false,
+          created_at: row.created_at
+        });
+      });
+      return res.json({ ok: true, count: usuarios.length, usuarios });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || 'Error al listar usuarios.' });
+    }
+  });
+
+  router.post('/admin/usuarios', verifyMutationAuthMiddleware, async (req: Request, res: Response) => {
+    const actor = (req as any).auditActor;
+    if (!isRoleMatch(['Unidad de Investigación'], actor.rol)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Solo la Unidad de Investigación puede crear usuarios del sistema.'
+      });
+    }
+
+    const nombre = String(req.body?.nombre || req.body?.nombres_apellidos || '').trim();
+    const dni = String(req.body?.dni || req.body?.codigo_dni || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '').trim();
+    const rol = String(req.body?.rol || 'Tesista').trim();
+    const facultad = String(req.body?.facultad || 'Facultad de Ingeniería').trim();
+    const escuela = String(req.body?.escuela_profesional || 'Ingeniería de Sistemas').trim();
+    const categoriaDocente = String(req.body?.categoria || 'Asociado').trim();
+    const especialidadDocente = String(req.body?.especialidad || 'Ingeniería y Tecnología').trim();
+
+    if (!nombre || !email || !password) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Complete los campos obligatorios: Nombre completo, correo institucional y contraseña.'
+      });
+    }
+    if (!email.includes('@')) {
+      return res.status(400).json({ ok: false, error: 'Ingrese un correo electrónico válido.' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ ok: false, error: 'La contraseña debe tener al menos 6 caracteres.' });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const dupRes = await client.query(
+        'SELECT id FROM usuarios WHERE LOWER(email) = LOWER($1) LIMIT 1',
+        [email]
+      );
+      if (dupRes.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ ok: false, error: `Ya existe un usuario registrado con el correo ${email}.` });
+      }
+
+      const rolSlug =
+        rol === 'Tesista'
+          ? 'tesista'
+          : rol === 'Asesor / Coasesor' || rol === 'Jurado Evaluador'
+            ? 'docente'
+            : 'staff';
+      const newUserId = `user-${rolSlug}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+      const username = email.split('@')[0] || newUserId;
+      const passwordHash = hashPasswordScrypt(password);
+
+      const userJson = {
+        id: newUserId,
+        username,
+        nombre,
+        email,
+        dni: dni || undefined,
+        rol,
+        facultad,
+        escuela_profesional: escuela,
+        estado_gedipi: 'ACTIVO',
+        debe_cambiar_clave: false,
+        debe_cambiar_password: false,
+        creado_por_ui: actor.email || actor.usuarioId
+      };
+
+      await client.query(
+        `INSERT INTO usuarios (
+           id, username, nombres_apellidos, codigo_dni, email, password_hash,
+           debe_cambiar_clave, debe_cambiar_password, activo,
+           rol, escuela_profesional, datos_adicionales, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, FALSE, FALSE, TRUE, $7, $8, $9::jsonb, NOW())`,
+        [newUserId, username, nombre, dni || null, email, passwordHash, rol, escuela, JSON.stringify(userJson)]
+      );
+
+      // Si es Docente (Asesor / Coasesor o Jurado Evaluador), incorporarlo al catálogo docente UNDC
+      if (rol === 'Asesor / Coasesor' || rol === 'Jurado Evaluador') {
+        const docId = `doc-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+        const docPayload = {
+          id: docId,
+          usuario_id: newUserId,
+          nombre,
+          dni: dni || undefined,
+          email,
+          categoria: categoriaDocente,
+          especialidad: especialidadDocente,
+          escuela,
+          disponible: true,
+          tope_asesorias: 3,
+          tope_jurados: 5,
+          lineas_especialidad: [especialidadDocente]
+        };
+        await client.query(
+          `INSERT INTO catalogo_docentes_undc (
+             id, usuario_id, nombre, dni, email, categoria, especialidad,
+             es_renacyt, carga_asesorias, disponible, tope_asesorias, tope_jurados,
+             escuela, lineas_especialidad, datos_adicionales
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, 0, TRUE, 3, 5, $8, $9::jsonb, $10::jsonb)`,
+          [
+            docId,
+            newUserId,
+            nombre,
+            dni || null,
+            email,
+            categoriaDocente,
+            especialidadDocente,
+            escuela,
+            JSON.stringify([especialidadDocente]),
+            JSON.stringify(docPayload)
+          ]
+        );
+      }
+
+      const auditHash = sha256Hex({ action: 'CREAR_USUARIO_ADMIN', newUserId, email, rol, ts: Date.now() });
+      await client.query(
+        `INSERT INTO bitacora_auditoria_oti (usuario_id, rol_activo, accion, entidad_afectada, registro_id, hash_integridad, detalles)
+         VALUES ($1, $2, 'CREAR_USUARIO_ADMIN', 'usuarios', $3, $4, $5)`,
+        [actor.usuarioId, actor.rol, newUserId, auditHash, JSON.stringify({ nombre, email, rol, escuela })]
+      );
+
+      await client.query('COMMIT');
+      return res.status(201).json({
+        ok: true,
+        usuario: sanitizeUserRecord({ ...userJson, activo: true })
+      });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => { });
+      return res.status(500).json({ ok: false, error: err?.message || 'Error al crear el usuario.' });
+    } finally {
+      client.release();
+    }
+  });
+
+  router.patch('/admin/usuarios/:id/estado', verifyMutationAuthMiddleware, async (req: Request, res: Response) => {
+    const actor = (req as any).auditActor;
+    if (!isRoleMatch(['Unidad de Investigación'], actor.rol)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Solo la Unidad de Investigación puede modificar el estado de usuarios.'
+      });
+    }
+
+    const userId = String(req.params.id || '').trim();
+    const activo = Boolean(req.body?.activo);
+    const estadoGedipi = activo ? 'ACTIVO' : 'INACTIVO';
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const cur = await client.query('SELECT id, datos_adicionales FROM usuarios WHERE id = $1 LIMIT 1', [userId]);
+      if (cur.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ ok: false, error: 'Usuario no encontrado.' });
+      }
+      const meta = { ...(cur.rows[0].datos_adicionales || {}), estado_gedipi: estadoGedipi };
+      await client.query(
+        'UPDATE usuarios SET activo = $1, datos_adicionales = $2::jsonb WHERE id = $3',
+        [activo, JSON.stringify(meta), userId]
+      );
+      await client.query(
+        'UPDATE catalogo_docentes_undc SET disponible = $1 WHERE usuario_id = $2',
+        [activo, userId]
+      );
+      await client.query('COMMIT');
+      return res.json({ ok: true, id: userId, activo, estado_gedipi: estadoGedipi });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => { });
+      return res.status(500).json({ ok: false, error: err?.message || 'No se pudo actualizar el estado del usuario.' });
+    } finally {
+      client.release();
+    }
+  });
+
+  router.post('/admin/usuarios/:id/reset-password', verifyMutationAuthMiddleware, async (req: Request, res: Response) => {
+    const actor = (req as any).auditActor;
+    if (!isRoleMatch(['Unidad de Investigación'], actor.rol)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Solo la Unidad de Investigación puede restablecer contraseñas.'
+      });
+    }
+
+    const userId = String(req.params.id || '').trim();
+    const nuevaPassword = String(req.body?.password || req.body?.nueva_password || '').trim();
+    if (nuevaPassword.length < 6) {
+      return res.status(400).json({ ok: false, error: 'La nueva contraseña debe tener al menos 6 caracteres.' });
+    }
+
+    try {
+      const hash = hashPasswordScrypt(nuevaPassword);
+      const r = await pool.query(
+        `UPDATE usuarios
+         SET password_hash = $1,
+             debe_cambiar_clave = FALSE,
+             debe_cambiar_password = FALSE
+         WHERE id = $2
+         RETURNING id, email`,
+        [hash, userId]
+      );
+      if (r.rowCount === 0) {
+        return res.status(404).json({ ok: false, error: 'Usuario no encontrado.' });
+      }
+      return res.json({ ok: true, id: userId, email: r.rows[0].email });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || 'No se pudo restablecer la contraseña.' });
     }
   });
 

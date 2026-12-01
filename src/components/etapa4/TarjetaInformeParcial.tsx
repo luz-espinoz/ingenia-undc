@@ -462,7 +462,7 @@ export const TarjetaInformeParcial: React.FC<TarjetaInformeParcialProps> = ({
                   >
                     <Send className="w-3.5 h-3.5 text-undc-accent" />
                     <span>
-                      {isSubmitting ? 'Enviando avance...' : 'Enviar Avance a Revisión en GEDIPI'}
+                      {isSubmitting ? 'Enviando avance...' : 'Enviar Avance a Revisión en INGENIA UNDC'}
                     </span>
                   </button>
                 </div>

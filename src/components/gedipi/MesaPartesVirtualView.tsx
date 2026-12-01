@@ -11,7 +11,8 @@ import {
   Loader2,
   Building2,
   Clock,
-  RefreshCw
+  RefreshCw,
+  FileEdit
 } from 'lucide-react';
 import {
   ExpedienteTitulacion,
@@ -23,6 +24,7 @@ import { dbService, matchesRol } from '../../services/db';
 import { proyectosApi } from '../../services/proyectosApi';
 import { downloadRealPdf, isRealPdfUrl } from '../../utils/pdfViewer';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { FutEditorModal } from '../common/FutEditorModal';
 import { emitAppToast } from '../common/ToastContainer';
 
 export interface MesaPartesVirtualViewProps {
@@ -42,6 +44,7 @@ interface PdfSlotState {
   contentBase64?: string;
   archivo_url?: string;
   tamano_bytes?: number;
+  precargado?: boolean;
 }
 
 interface ReciboConfirmacion {
@@ -82,12 +85,16 @@ function buildOfficialAsunto(tipo: TipoTramiteMesaPartes, exp?: ExpedienteTitula
   return `SOLICITO DESIGNACIÓN DE FECHA Y HORA DE SUSTENTACIÓN DE TESIS (${cod}) - ${nombre}`;
 }
 
-function getRequisitosPorTramite(tipo: TipoTramiteMesaPartes, esAsesorExterno?: boolean): PdfSlotState[] {
+function getRequisitosPorTramite(
+  tipo: TipoTramiteMesaPartes,
+  esAsesorExterno?: boolean,
+  requiereBachillerSunedu: boolean = true
+): PdfSlotState[] {
   if (tipo === 'FUT_DESIGNACION_ASESOR') {
     const base: PdfSlotState[] = [
       {
         tipo_documento: 'FUT_DESIGNACION_ASESOR',
-        titulo: '1. F.U.T. firmado',
+        titulo: '1. F.U.T.',
         obligatorio: true
       },
       {
@@ -114,18 +121,41 @@ function getRequisitosPorTramite(tipo: TipoTramiteMesaPartes, esAsesorExterno?: 
     return [
       {
         tipo_documento: 'FUT_DESIGNACION_JURADO',
-        titulo: '1. F.U.T. firmado (Designación de Jurado Evaluador)',
+        titulo: '1. F.U.T. (Designación de Jurado Evaluador)',
         obligatorio: true
+      },
+      {
+        tipo_documento: 'COPIA_DNI',
+        titulo: '2. Copia de DNI (opcional si ya está incluido en el F.U.T.)',
+        obligatorio: false
       }
     ];
   }
-  return [
+  const sustSlots: PdfSlotState[] = [
     {
       tipo_documento: 'FUT_FECHA_SUSTENTACION',
-      titulo: '1. F.U.T. firmado (Fecha y Hora de Sustentación)',
+      titulo: '1. F.U.T. firmado (Solicitud de Fecha y Hora de Sustentación)',
+      obligatorio: true
+    },
+    {
+      tipo_documento: 'VOUCHER_TUPA_401',
+      titulo: '2. Comprobante / Voucher de Pago TUPA N° 401 (S/. 450.00)',
+      obligatorio: true
+    },
+    {
+      tipo_documento: 'CONSTANCIA_SIMILITUD',
+      titulo: '3. Constancia de Similitud / Antiplagio (F-M02.02-VRI-029)',
       obligatorio: true
     }
   ];
+  if (requiereBachillerSunedu) {
+    sustSlots.push({
+      tipo_documento: 'CONSTANCIA_BACHILLER_SUNEDU',
+      titulo: '4. Constancia de Grado de Bachiller en SUNEDU (Art. 28.d)',
+      obligatorio: true
+    });
+  }
+  return sustSlots;
 }
 
 function readPdfAsBase64(file: File): Promise<string> {
@@ -196,6 +226,7 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
   const [submittingSubsanar, setSubmittingSubsanar] = useState(false);
 
   // Visor PDF embebido
+  const [futEditorOpen, setFutEditorOpen] = useState(false);
   const [viewerModal, setViewerModal] = useState<{
     isOpen: boolean;
     pdfUrl: string;
@@ -213,7 +244,11 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
     setErrorMsg(null);
     const sourceExps = expList || expedientesRef.current;
     const expMatch = sourceExps.find(e => e.id === tramite.expediente_id);
-    const reqs = getRequisitosPorTramite(tramite.tipo_tramite, expMatch?.es_asesor_externo);
+    const reqs = getRequisitosPorTramite(
+      tramite.tipo_tramite,
+      expMatch?.es_asesor_externo,
+      !String(expMatch?.modalidad_titulacion || '').toLowerCase().includes('bachiller')
+    );
     const existingArchivos = Array.isArray(tramite.archivos_json) ? tramite.archivos_json : [];
     setSubsanarSlots(
       reqs.map(r => {
@@ -300,21 +335,100 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
 
   useEffect(() => {
     setPdfSlots(prev => {
-      const nuevos = getRequisitosPorTramite(tipoTramite, selectedExp?.es_asesor_externo);
+      const nuevos = getRequisitosPorTramite(
+        tipoTramite,
+        selectedExp?.es_asesor_externo,
+        !String(selectedExp?.modalidad_titulacion || '').toLowerCase().includes('bachiller')
+      );
+      const docsExp = selectedExp ? dbService.getDocumentosPorExpediente(selectedExp.id) : [];
+      const codigoCorto = selectedExp?.codigo_proyecto_institucional || selectedExp?.codigo_std || 'UNDC';
+
+      const resolverPrecargado = (
+        tipoDoc: string
+      ): { archivo_url: string; nombre_archivo: string } | null => {
+        if (!selectedExp) return null;
+        if (tipoDoc === 'CONSTANCIA_SIMILITUD' && selectedExp.constancia_similitud_anexo2_emitida) {
+          return {
+            archivo_url: `/api/plantillas/constancia-similitud-anexo2?expedienteId=${encodeURIComponent(selectedExp.id)}&inline=1`,
+            nombre_archivo: `Constancia_Similitud_F-M02.02-VRI-029_${codigoCorto}.pdf`
+          };
+        }
+        if (tipoDoc === 'ANTEPROYECTO_PDF') {
+          const url = selectedExp.proyecto_subsanado_url || selectedExp.proyecto_url;
+          if (url && isRealPdfUrl(url)) {
+            return {
+              archivo_url: url,
+              nombre_archivo: selectedExp.proyecto_nombre || `Anteproyecto_${codigoCorto}.pdf`
+            };
+          }
+        }
+        if (tipoDoc === 'RESOLUCION_ASESOR') {
+          const savedUrl = selectedExp.resolucion_asesor_data?.archivo_pdf_url;
+          if (savedUrl && isRealPdfUrl(savedUrl)) {
+            return {
+              archivo_url: savedUrl,
+              nombre_archivo:
+                selectedExp.resolucion_asesor_data?.archivo_pdf_nombre ||
+                `RD_Asesor_${codigoCorto}.pdf`
+            };
+          }
+          if (selectedExp.resolucion_asesor_nro) {
+            return {
+              archivo_url: `/api/plantillas/resolucion-decanato-preview?expedienteId=${encodeURIComponent(selectedExp.id)}&stepId=paso-d1&numero=${encodeURIComponent(selectedExp.resolucion_asesor_nro)}`,
+              nombre_archivo: `RD_Asesor_${selectedExp.resolucion_asesor_nro.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`
+            };
+          }
+        }
+        if (tipoDoc === 'COPIA_DNI') {
+          const dniDoc = docsExp.find(
+            d =>
+              (d.tipo_documento === 'COPIA_DNI' || (d.tipo_documento as string) === 'DNI') &&
+              d.archivo_url &&
+              isRealPdfUrl(d.archivo_url)
+          );
+          if (dniDoc?.archivo_url) {
+            return {
+              archivo_url: dniDoc.archivo_url,
+              nombre_archivo: dniDoc.nombre_archivo || `DNI_${codigoCorto}.pdf`
+            };
+          }
+        }
+        return null;
+      };
+
       return nuevos.map(n => {
         const existing = prev.find(p => p.tipo_documento === n.tipo_documento);
-        return existing
+        if (existing?.contentBase64) {
+          return {
+            ...n,
+            nombre_archivo: existing.nombre_archivo,
+            contentBase64: existing.contentBase64,
+            archivo_url: existing.archivo_url,
+            tamano_bytes: existing.tamano_bytes,
+            precargado: false
+          };
+        }
+        const autoDoc = resolverPrecargado(n.tipo_documento);
+        if (autoDoc) {
+          return {
+            ...n,
+            nombre_archivo: autoDoc.nombre_archivo,
+            archivo_url: autoDoc.archivo_url,
+            precargado: true
+          };
+        }
+        return existing?.archivo_url && !existing.precargado
           ? {
               ...n,
               nombre_archivo: existing.nombre_archivo,
-              contentBase64: existing.contentBase64,
               archivo_url: existing.archivo_url,
-              tamano_bytes: existing.tamano_bytes
+              tamano_bytes: existing.tamano_bytes,
+              precargado: false
             }
           : n;
       });
     });
-  }, [tipoTramite, selectedExp?.es_asesor_externo]);
+  }, [tipoTramite, selectedExp]);
 
   // Opciones combinadas para un único selector limpio: IS-2026-XXXX — Solicitud de Designación de Asesor
   const selectorOpciones = useMemo(() => {
@@ -382,7 +496,8 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
                 ...slot,
                 nombre_archivo: file.name,
                 contentBase64: b64,
-                tamano_bytes: file.size
+                tamano_bytes: file.size,
+                precargado: false
               }
             : slot
         )
@@ -475,8 +590,19 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
 
   const handleSubmitSubsanar = async () => {
     if (!tramiteSubsanando) return;
-    const reemplazados = subsanarSlots.filter(s => Boolean(s.contentBase64));
-    if (reemplazados.length === 0) {
+    const obsSet = new Set((tramiteSubsanando.tipos_observados || []).map(x => String(x).toUpperCase()));
+    const tieneObsEspecifica = obsSet.size > 0;
+    const obsSlots = tieneObsEspecifica
+      ? subsanarSlots.filter(s => obsSet.has(String(s.tipo_documento || '').toUpperCase()))
+      : subsanarSlots;
+
+    if (tieneObsEspecifica) {
+      const faltanObs = obsSlots.filter(s => !s.contentBase64);
+      if (faltanObs.length > 0) {
+        setErrorMsg(`Adjunte el PDF corregido de: ${faltanObs.map(f => f.titulo).join(', ')}.`);
+        return;
+      }
+    } else if (subsanarSlots.filter(s => Boolean(s.contentBase64)).length === 0) {
       setErrorMsg('Adjunte al menos un documento PDF corregido.');
       return;
     }
@@ -661,39 +787,132 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
             <strong>Motivo:</strong> {tramiteSubsanando.motivo_observacion || 'Adjunte el documento corregido en PDF.'}
           </div>
 
-          <div className="space-y-2.5">
-            {subsanarSlots.map(slot => (
-              <div
-                key={slot.tipo_documento}
-                className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
+          {/* Accesos rápidos para corregir F.U.T. o Formato 01 solo si fueron observados */}
+          {(() => {
+            const obsSetBar = new Set(
+              (tramiteSubsanando.tipos_observados || []).map(x => String(x).toUpperCase())
+            );
+            const tieneObsEspBar = obsSetBar.size > 0;
+            const futFueObservado = !tieneObsEspBar || Array.from(obsSetBar).some(k => k.includes('FUT'));
+            const f01FueObservado = !tieneObsEspBar || obsSetBar.has('FORMATO_01_FIRMADO');
+            const esTramiteConFut =
+              tramiteSubsanando.tipo_tramite === 'FUT_DESIGNACION_ASESOR' ||
+              tramiteSubsanando.tipo_tramite === 'FUT_DESIGNACION_JURADO' ||
+              tramiteSubsanando.tipo_tramite === 'FUT_FECHA_SUSTENTACION';
+            if (!esTramiteConFut || (!futFueObservado && !(tramiteSubsanando.tipo_tramite === 'FUT_DESIGNACION_ASESOR' && f01FueObservado))) {
+              return null;
+            }
+            return (
+              <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-sky-950/30 border border-blue-200 dark:border-sky-800 flex flex-wrap items-center justify-between gap-2.5 text-xs">
                 <div>
-                  <p className="text-xs font-bold text-slate-900 dark:text-white">{slot.titulo}</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    {slot.contentBase64
-                      ? `Seleccionado: ${slot.nombre_archivo}`
-                      : slot.nombre_archivo
-                      ? `Actual: ${slot.nombre_archivo}`
-                      : 'Sin archivo'}
+                  <p className="font-bold text-[#0b5394] dark:text-sky-300">
+                    ¿Necesitas corregir alguno de tus formatos antes de subirlo?
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    Prepara y descarga tu formato oficial aquí antes de adjuntar el PDF corregido.
                   </p>
                 </div>
-                <label className="cursor-pointer px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 text-slate-800 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0">
-                  <Upload className="w-3.5 h-3.5 text-[#0b5394]" />
-                  <span>{slot.contentBase64 ? 'Cambiar PDF' : 'Adjuntar PDF'}</span>
-                  <input
-                    type="file"
-                    accept="application/pdf,.pdf"
-                    className="hidden"
-                    onChange={e => {
-                      const f = e.target.files?.[0] || null;
-                      void handleFileChange(slot.tipo_documento, f, true);
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  {futFueObservado && (
+                    <button
+                      type="button"
+                      onClick={() => setFutEditorOpen(true)}
+                      className="px-3 py-1.5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-xs inline-flex items-center gap-1.5"
+                    >
+                      <FileEdit className="w-3.5 h-3.5" />
+                      <span>Preparar y Descargar F.U.T.</span>
+                    </button>
+                  )}
+                  {tramiteSubsanando.tipo_tramite === 'FUT_DESIGNACION_ASESOR' && f01FueObservado && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void downloadRealPdf(
+                          `/api/plantillas/formato-01-blanco?expedienteId=${encodeURIComponent(tramiteSubsanando.expediente_id)}`,
+                          `Formato_N01_${tramiteSubsanando.codigo_proyecto || tramiteSubsanando.codigo_std}.pdf`
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-slate-800 dark:text-slate-100 font-bold text-xs inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#0b5394]" />
+                      <span>Formato 01 (PDF)</span>
+                    </button>
+                  )}
+                </div>
               </div>
-            ))}
-          </div>
+            );
+          })()}
+
+          {(() => {
+            const obsSetList = new Set(
+              (tramiteSubsanando.tipos_observados || []).map(x => String(x).toUpperCase())
+            );
+            const tieneObsEsp = obsSetList.size > 0;
+            return (
+              <div className="space-y-2.5">
+                {subsanarSlots.map(slot => {
+                  const esObservado = !tieneObsEsp || obsSetList.has(String(slot.tipo_documento || '').toUpperCase());
+                  return (
+                    <div
+                      key={slot.tipo_documento}
+                      className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        esObservado
+                          ? tieneObsEsp
+                            ? 'border-rose-300 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/20'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'
+                          : 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/15'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <p className="text-xs font-bold text-slate-900 dark:text-white">{slot.titulo}</p>
+                          {tieneObsEsp && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                esObservado
+                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-300'
+                                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300'
+                              }`}
+                            >
+                              {esObservado ? 'Observado' : 'Conforme'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          {slot.contentBase64
+                            ? `Nuevo archivo seleccionado: ${slot.nombre_archivo}`
+                            : slot.nombre_archivo
+                            ? `Archivo actual: ${slot.nombre_archivo}`
+                            : 'Sin archivo'}
+                        </p>
+                      </div>
+                      {esObservado ? (
+                        <label className="cursor-pointer px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 text-slate-800 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0">
+                          <Upload className="w-3.5 h-3.5 text-[#0b5394]" />
+                          <span>{slot.contentBase64 ? 'Cambiar PDF' : 'Adjuntar PDF corregido'}</span>
+                          <input
+                            type="file"
+                            accept="application/pdf,.pdf"
+                            className="hidden"
+                            onChange={e => {
+                              const f = e.target.files?.[0] || null;
+                              void handleFileChange(slot.tipo_documento, f, true);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-100/80 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Se conserva sin cambios</span>
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700">
@@ -908,36 +1127,32 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
               </div>
 
               {/* Descarga directa del FUT oficial prellenado */}
-              {(tipoTramite === 'FUT_DESIGNACION_JURADO' || tipoTramite === 'FUT_DESIGNACION_ASESOR') && (
+              {(tipoTramite === 'FUT_DESIGNACION_JURADO' ||
+                tipoTramite === 'FUT_DESIGNACION_ASESOR' ||
+                tipoTramite === 'FUT_FECHA_SUSTENTACION') && (
                 <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <p className="font-bold text-[#0b5394] dark:text-sky-300">
-                      {tipoTramite === 'FUT_DESIGNACION_JURADO'
+                      {tipoTramite === 'FUT_FECHA_SUSTENTACION'
+                        ? 'Plantilla oficial: F.U.T. de Solicitud de Fecha y Hora de Sustentación'
+                        : tipoTramite === 'FUT_DESIGNACION_JURADO'
                         ? 'Plantilla oficial: F.U.T. de Solicitud de Jurado Evaluador'
                         : 'Plantilla oficial: F.U.T. de Designación de Asesor'}
                     </p>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                      Descarga el F.U.T. prellenado con los datos de tu proyecto, fírmalo y adjúntalo abajo en PDF.
+                      Edita los datos de tu F.U.T. si lo necesitas, descárgalo en PDF, fírmalo y adjúntalo abajo.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const endpoint =
-                        tipoTramite === 'FUT_DESIGNACION_JURADO'
-                          ? `/api/plantillas/fut-designacion-jurado-blanco${expedienteId ? `?expedienteId=${encodeURIComponent(expedienteId)}` : ''}`
-                          : `/api/plantillas/fut-designacion-asesor-blanco${expedienteId ? `?expedienteId=${encodeURIComponent(expedienteId)}` : ''}`;
-                      const nombre =
-                        tipoTramite === 'FUT_DESIGNACION_JURADO'
-                          ? `FUT_Designacion_Jurado_${selectedExp?.codigo_proyecto_institucional || selectedExp?.codigo_std || 'UNDC'}.pdf`
-                          : `FUT_Designacion_Asesor_${selectedExp?.codigo_proyecto_institucional || selectedExp?.codigo_std || 'UNDC'}.pdf`;
-                      void downloadRealPdf(endpoint, nombre);
-                    }}
-                    className="px-3.5 py-2 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0 transition-colors"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Descargar F.U.T. (PDF)</span>
-                  </button>
+                  <div className="flex items-center shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setFutEditorOpen(true)}
+                      className="px-3.5 py-2 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold text-xs inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <FileEdit className="w-3.5 h-3.5" />
+                      <span>Preparar y Descargar F.U.T.</span>
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -952,6 +1167,7 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
 
                 {pdfSlots.map(slot => {
                   const uploaded = Boolean(slot.contentBase64 || slot.archivo_url);
+                  const esPrecargado = Boolean(slot.precargado && !slot.contentBase64 && slot.archivo_url);
                   return (
                     <div
                       key={slot.tipo_documento}
@@ -968,35 +1184,54 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
                           <FileText className="w-4 h-4 text-slate-400 shrink-0" />
                         )}
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-900 dark:text-white">{slot.titulo}</p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white">{slot.titulo}</p>
+                            {esPrecargado && (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold">
+                                Precargado de tu expediente
+                              </span>
+                            )}
+                          </div>
                           {uploaded && (
-                            <p className="text-[11px] text-emerald-700 dark:text-emerald-400 truncate">
+                            <p className="text-[11px] text-emerald-700 dark:text-emerald-400 truncate mt-0.5">
                               {slot.nombre_archivo}
                             </p>
                           )}
                         </div>
                       </div>
 
-                      <label
-                        className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
-                          uploaded
-                            ? 'bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50'
-                            : 'bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-[#0b5394] dark:text-sky-300 hover:bg-blue-50/60'
-                        }`}
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{uploaded ? 'Cambiar PDF' : 'Adjuntar PDF'}</span>
-                        <input
-                          type="file"
-                          accept="application/pdf,.pdf"
-                          className="hidden"
-                          onChange={e => {
-                            const f = e.target.files?.[0] || null;
-                            void handleFileChange(slot.tipo_documento, f, false);
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {esPrecargado && slot.archivo_url && (
+                          <button
+                            type="button"
+                            onClick={() => abrirPdf(slot.archivo_url, slot.nombre_archivo || `${slot.tipo_documento}.pdf`)}
+                            className="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Ver PDF</span>
+                          </button>
+                        )}
+                        <label
+                          className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                            uploaded
+                              ? 'bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50'
+                              : 'bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-[#0b5394] dark:text-sky-300 hover:bg-blue-50/60'
+                          }`}
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{esPrecargado ? 'Reemplazar' : uploaded ? 'Cambiar PDF' : 'Adjuntar PDF'}</span>
+                          <input
+                            type="file"
+                            accept="application/pdf,.pdf"
+                            className="hidden"
+                            onChange={e => {
+                              const f = e.target.files?.[0] || null;
+                              void handleFileChange(slot.tipo_documento, f, false);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
                     </div>
                   );
                 })}
@@ -1120,6 +1355,25 @@ export const MesaPartesVirtualView: React.FC<MesaPartesVirtualViewProps> = ({
           pdfNombre={viewerModal.pdfNombre}
         />
       )}
+
+      <FutEditorModal
+        isOpen={futEditorOpen}
+        expedienteId={tramiteSubsanando?.expediente_id || expedienteId}
+        codigoProyecto={
+          tramiteSubsanando?.codigo_proyecto ||
+          selectedExp?.codigo_proyecto_institucional ||
+          selectedExp?.codigo_std ||
+          ''
+        }
+        tipoFut={
+          (tramiteSubsanando?.tipo_tramite || tipoTramite) === 'FUT_FECHA_SUSTENTACION'
+            ? 'SUSTENTACION'
+            : (tramiteSubsanando?.tipo_tramite || tipoTramite) === 'FUT_DESIGNACION_JURADO'
+            ? 'JURADO'
+            : 'ASESOR'
+        }
+        onClose={() => setFutEditorOpen(false)}
+      />
     </div>
   );
 };

@@ -109,7 +109,7 @@ export const CATALOGO_MODALIDADES_RCU068: ReglaModalidadUNDC[] = [
     maxAutores: 2,
     umbralSimilitudMaximo: 20,
     juradosTitulares: 3,
-    juradosAccesitarios: 1,
+    juradosAccesitarios: 2,
     anexosReferencia: 'Anexos 1 y 2 (RCU N° 068-2026)',
     requisitosEspeciales: 'Conducente al Grado Académico de Bachiller.'
   },
@@ -119,7 +119,7 @@ export const CATALOGO_MODALIDADES_RCU068: ReglaModalidadUNDC[] = [
     maxAutores: 2,
     umbralSimilitudMaximo: 20,
     juradosTitulares: 3,
-    juradosAccesitarios: 1,
+    juradosAccesitarios: 2,
     anexosReferencia: 'Anexos 3 al 6 (RCU N° 068-2026)',
     requisitosEspeciales: '1 o máximo 2 autores; vigencia de proyecto de 2 años + 1 año de prórroga (Art. 26).'
   },
@@ -137,11 +137,11 @@ export const CATALOGO_MODALIDADES_RCU068: ReglaModalidadUNDC[] = [
     modalidad: 'Trabajo de Suficiencia Profesional (TSP)',
     nivelPermitido: ['PREGRADO'],
     maxAutores: 1,
-    umbralSimilitudMaximo: 30,
+    umbralSimilitudMaximo: 20,
     juradosTitulares: 3,
-    juradosAccesitarios: 1,
+    juradosAccesitarios: 2,
     anexosReferencia: 'Anexos 7 y 8 (RCU N° 068-2026)',
-    requisitosEspeciales: 'Individual; >= 3 años de experiencia post-bachiller; informe >= 50 páginas; plazo 3 meses (+2 prórroga); similitud <= 30% validada por Biblioteca Central.'
+    requisitosEspeciales: 'Individual; >= 3 años de experiencia post-bachiller; informe >= 50 páginas; plazo 3 meses (+2 prórroga); similitud <= 20% (Art. 13° RCO N° 503-2025).'
   },
   {
     modalidad: 'Semillero de Investigación',
@@ -149,7 +149,7 @@ export const CATALOGO_MODALIDADES_RCU068: ReglaModalidadUNDC[] = [
     maxAutores: 2,
     umbralSimilitudMaximo: 20,
     juradosTitulares: 3,
-    juradosAccesitarios: 1,
+    juradosAccesitarios: 2,
     anexosReferencia: 'Directiva de Semilleros UNDC',
     requisitosEspeciales: 'Vinculado a grupo de investigación institucional reconocido.'
   },
@@ -198,7 +198,7 @@ export const MANUALES_OFICIALES_GEDIPI: ManualOficialGEDIPI[] = [
   {
     codigo: '001',
     rol: 'Estudiante / Tesista',
-    titulo: 'Manual 001 — Estudiante / Egresado GEDIPI',
+    titulo: 'Manual 001 — Estudiante / Egresado INGENIA UNDC',
     descripcion: 'Solicitudes de usuario, Radar de Pertinencia, Formato A1, avances trimestrales y publicación en Repositorio ALICIA.',
     capitulosClave: ['Registro y primer cambio de clave', 'Etapa 1-2 Proyecto y Filtro RCO 503', 'Informes 90/180/270d y Anexo 9'],
     archivoNombre: 'Manual_GEDIPI_001_Estudiante.html'

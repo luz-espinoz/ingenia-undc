@@ -152,10 +152,10 @@ export const AuditoriaProcesosView: React.FC<AuditoriaProcesosViewProps> = ({
       etapaNumero: 1,
       tipo: 'Gestión',
       fase: 'Solicitud',
-      actividad: 'Solicitud de Creación de Usuario en GEDIPI',
-      descripcion: 'El tesista solicita sus credenciales institucionales de acceso a la plataforma GEDIPI vía correo.',
+      actividad: 'Solicitud de Creación de Usuario en INGENIA UNDC',
+      descripcion: 'El tesista solicita sus credenciales institucionales de acceso a la plataforma INGENIA UNDC vía correo.',
       responsable: 'Tesista / Unidad de Investigación',
-      recursoRegla: 'Correo Electrónico / Plataforma GEDIPI',
+      recursoRegla: 'Correo Electrónico / Plataforma INGENIA UNDC',
       estado: 'COMPLETADO',
       documentoTipo: 'FORMATO_A1',
       documentoData: { codigo_std: exp?.codigo_std }
@@ -195,9 +195,9 @@ export const AuditoriaProcesosView: React.FC<AuditoriaProcesosViewProps> = ({
       etapaNumero: 1,
       tipo: 'Operativa',
       fase: 'Antiplagio',
-      actividad: 'Validación del BOT GEDIPI (Antiplagio y Duplicidad)',
+      actividad: 'Validación del BOT INGENIA UNDC (Antiplagio y Duplicidad)',
       descripcion: 'Análisis automatizado contra el repositorio institucional. Dictamen de 0% duplicidad emitido por el BOT.',
-      responsable: 'BOT GEDIPI (IA Antiplagio)',
+      responsable: 'BOT INGENIA UNDC (IA Antiplagio)',
       recursoRegla: 'Directiva de Integridad Científica y Turnitin UNDC',
       estado: 'COMPLETADO',
       documentoTipo: 'CERTIFICADO_ANTIPLAGIO',
@@ -992,7 +992,7 @@ export const AuditoriaProcesosView: React.FC<AuditoriaProcesosViewProps> = ({
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
             <span>
-              Certificación de Auditoría GEDIPI • Conforme a <strong>SUNEDU</strong> y <strong>SINEACE</strong>
+              Certificación de Auditoría INGENIA UNDC • Conforme a <strong>SUNEDU</strong> y <strong>SINEACE</strong>
             </span>
           </div>
           <div className="font-mono text-slate-700">

@@ -11,6 +11,7 @@ import {
   ArrowRight,
   ArrowLeft,
   Lock,
+  Clock,
   Loader2,
   UploadCloud,
   ExternalLink,
@@ -38,7 +39,6 @@ import { ExpedienteSeguimientoView } from '../gedipi/ExpedienteSeguimientoView';
 import { ModalPreventivoRegistro } from '../gedipi/ModalPreventivoRegistro';
 import { PerfilUsuarioModal } from '../common/PerfilUsuarioModal';
 import { TooltipAyuda } from '../common/TooltipAyuda';
-import { TurnoEstadoBanner } from '../common/TurnoEstadoBanner';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
 import { emitAppToast } from '../common/ToastContainer';
 import { isRealPdfUrl, openRealPdfInNewTab, downloadRealPdf } from '../../utils/pdfViewer';
@@ -99,9 +99,9 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
       (!e.tesista_id && e.tesista_nombre.toLowerCase() === currentUser.nombre.toLowerCase())
   );
 
-  // Modales de selección de modalidad (Nivel -> Submodalidad), requisitos post-duplicidad y perfil
-  const [modalidadModalStep, setModalidadModalStep] = useState<'NIVEL' | 'SUBMODALIDAD' | 'CLOSED'>('NIVEL');
-  const [nivelAcademico, setNivelAcademico] = useState<'PREGRADO' | 'POSTGRADO'>('PREGRADO');
+  // Modal de selección de modalidad (Pregrado), requisitos post-duplicidad y perfil
+  const [modalidadModalStep, setModalidadModalStep] = useState<'SUBMODALIDAD' | 'CLOSED'>('SUBMODALIDAD');
+  const nivelAcademico = 'PREGRADO' as const;
   const [submodalidadLabel, setSubmodalidadLabel] = useState<string>('TÍTULO PROFESIONAL');
   const [modalidadTitulacion, setModalidadTitulacion] = useState<ModalidadTitulacionUNDC>('Tesis de Pregrado');
   const [tipoProyectoNombreSel, setTipoProyectoNombreSel] = useState<string>('Tesis de Pregrado');
@@ -134,10 +134,8 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
   const [coautorNombre, setCoautorNombre] = useState('');
   const [coautorDni, setCoautorDni] = useState('');
   const [asesoresLive, setAsesoresLive] = useState<DocenteInvestigador[]>(() => dbService.getCatalogoDocentes());
-  const [asesorSeleccionado, setAsesorSeleccionado] = useState<DocenteInvestigador | null>(() => {
-    const live = dbService.getCatalogoDocentes();
-    return live.find(d => d.disponible !== false && d.asesorias_activas < (d.tope_asesorias ?? 3)) || live[0] || CATALOGO_DOCENTES_UNDC[0];
-  });
+  const [modoAsesor, setModoAsesor] = useState<'DESIGNACION_UI' | 'PROPONER_DISPONIBLE'>('DESIGNACION_UI');
+  const [asesorSeleccionado, setAsesorSeleccionado] = useState<DocenteInvestigador | null>(null);
   const [coasesorNombre, setCoasesorNombre] = useState('');
   const [docentePickerOpen, setDocentePickerOpen] = useState(false);
   const [docenteQuery, setDocenteQuery] = useState('');
@@ -191,7 +189,7 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
         if (!active || !res?.ok) return;
         setCatalogos(res);
       })
-      .catch(() => {});
+      .catch(() => { });
 
     proyectosApi
       .buscarInvestigadores('')
@@ -200,7 +198,7 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
           setAsesoresLive(res.investigadores);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     return () => {
       active = false;
@@ -249,7 +247,7 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
   useEffect(() => {
     setSelectedExpForVer(null);
     if (section === 'est-nuevo-proyecto') {
-      setModalidadModalStep('NIVEL');
+      setModalidadModalStep('SUBMODALIDAD');
       setRequisitosModalOpen(false);
       setDuplicidadResult(null);
       setWizardStep('DATOS_PRINCIPALES');
@@ -294,15 +292,15 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
             umbral_advertencia: 35,
             coincidencias: localSim.tesisCoincidente
               ? [
-                  {
-                    codigo: localSim.tesisCoincidente.id,
-                    titulo: localSim.tesisCoincidente.titulo,
-                    autor: localSim.tesisCoincidente.autor,
-                    anio: localSim.tesisCoincidente.ano,
-                    origen: 'REPOSITORIO_HISTORICO',
-                    similitud: pct
-                  }
-                ]
+                {
+                  codigo: localSim.tesisCoincidente.id,
+                  titulo: localSim.tesisCoincidente.titulo,
+                  autor: localSim.tesisCoincidente.autor,
+                  anio: localSim.tesisCoincidente.ano,
+                  origen: 'REPOSITORIO_HISTORICO',
+                  similitud: pct
+                }
+              ]
               : []
           });
         })
@@ -506,32 +504,29 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
         e.estado_expediente === 'CONCLUIDO'
           ? 'CONCLUIDO'
           : e.etapa_actual === 1
-          ? 'VERIFICAR_REQUISITOS'
-          : e.etapa_actual === 2
-          ? e.solicitud_jurado_fut_data?.derivado_a_ui || e.anteproyecto_bloqueado
-            ? 'ASIGNAR_Y_EVALUAR_JURADO'
-            : 'PRESENTACION_ANTEPROYECTO'
-          : e.etapa_actual === 3
-          ? 'ASIGNAR_Y_EVALUAR_JURADO'
-          : e.etapa_actual === 4
-          ? 'INFORMES_PARCIALES'
-          : e.etapa_actual === 5
-          ? 'INFORME_FINAL'
-          : e.etapa_actual === 6
-          ? 'SUSTENTACION'
-          : 'CIERRE_REPOSITORIO',
+            ? 'VERIFICAR_REQUISITOS'
+            : e.etapa_actual === 2
+              ? e.solicitud_jurado_fut_data?.derivado_a_ui || e.anteproyecto_bloqueado
+                ? 'ASIGNAR_Y_EVALUAR_JURADO'
+                : 'PRESENTACION_ANTEPROYECTO'
+              : e.etapa_actual === 3
+                ? 'ASIGNAR_Y_EVALUAR_JURADO'
+                : e.etapa_actual === 4
+                  ? 'INFORMES_PARCIALES'
+                  : e.etapa_actual === 5
+                    ? 'INFORME_FINAL'
+                    : e.etapa_actual === 6
+                      ? 'SUSTENTACION'
+                      : 'CIERRE_REPOSITORIO',
       activo: (e.estado_expediente as string) !== 'CONCLUIDO',
       fecha_inicio: e.fecha_creacion,
       etapa_actual: e.etapa_actual
     }));
 
     const rowsToRender = apiProyectos !== null ? apiProyectos : fallbackRows;
-    const primaryExp = ownExpedientes[0];
 
     return (
       <div className="space-y-4">
-        {primaryExp && <TurnoEstadoBanner currentUser={currentUser} expediente={primaryExp} />}
-
         <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
           <div className="bg-[#0b5394] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-black tracking-wide uppercase flex items-center gap-2">
@@ -556,18 +551,16 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                 <button
                   type="button"
                   onClick={() => setSoloActivos(true)}
-                  className={`px-3.5 py-1.5 rounded-md transition-colors ${
-                    soloActivos ? 'bg-white text-[#0b5394] shadow-xs' : 'text-white/90 hover:bg-white/10'
-                  }`}
+                  className={`px-3.5 py-1.5 rounded-md transition-colors ${soloActivos ? 'bg-white text-[#0b5394] shadow-xs' : 'text-white/90 hover:bg-white/10'
+                    }`}
                 >
                   Solo los activos
                 </button>
                 <button
                   type="button"
                   onClick={() => setSoloActivos(false)}
-                  className={`px-3.5 py-1.5 rounded-md transition-colors ${
-                    !soloActivos ? 'bg-white text-[#0b5394] shadow-xs' : 'text-white/90 hover:bg-white/10'
-                  }`}
+                  className={`px-3.5 py-1.5 rounded-md transition-colors ${!soloActivos ? 'bg-white text-[#0b5394] shadow-xs' : 'text-white/90 hover:bg-white/10'
+                    }`}
                 >
                   Todos los proyectos
                 </button>
@@ -602,7 +595,18 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                     </tr>
                   ) : (
                     rowsToRender.map((row, idx) => {
-                      const badge = formatEstadoBadge(row.estado_actual);
+                      const expRow = ownExpedientes.find(e => e.id === row.id);
+                      const rdAsesorNotificada = Boolean(
+                        expRow?.resolucion_asesor_nro &&
+                        (expRow.resolucion_asesor_data?.recepcionada_ui ||
+                          expRow.subactividad_etapa1 === 'RD_ASESOR_RECEPCIONADA_UI' ||
+                          expRow.etapa_actual >= 3)
+                      );
+                      const estadoEfectivo =
+                        row.estado_actual === 'PRESENTACION_ANTEPROYECTO' && !rdAsesorNotificada && !expRow?.proyecto_url
+                          ? 'VERIFICAR_REQUISITOS'
+                          : row.estado_actual;
+                      const badge = formatEstadoBadge(estadoEfectivo);
                       return (
                         <tr key={row.id} className="hover:bg-blue-50/40 dark:hover:bg-slate-800/50 transition-colors">
                           <td className="py-3.5 px-4 font-mono font-bold text-slate-500">{idx + 1}</td>
@@ -652,6 +656,17 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
             )}
           </div>
         </div>
+
+        {docModal.isOpen && (
+          <DocumentViewerModal
+            isOpen={docModal.isOpen}
+            onClose={() => setDocModal(prev => ({ ...prev, isOpen: false }))}
+            tipo={docModal.tipo}
+            data={docModal.data}
+            pdfUrl={docModal.pdfUrl}
+            pdfNombre={docModal.pdfNombre}
+          />
+        )}
       </div>
     );
   }
@@ -731,13 +746,23 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
 
     const handleConfirmarCreacionProyecto = async () => {
       if (isCreatingProject) return;
-      if (asesorSeleccionado && asesorSeleccionado.disponible === false) {
-        emitAppToast({
-          title: 'Docente no disponible',
-          message: `${asesorSeleccionado.nombre} no está disponible actualmente.`,
-          variant: 'warning'
-        });
-        return;
+      if (modoAsesor === 'PROPONER_DISPONIBLE') {
+        if (!asesorSeleccionado) {
+          emitAppToast({
+            title: 'Seleccione el asesor coordinado',
+            message: 'Elija el docente disponible o marque la opción de designación por Unidad de Investigación.',
+            variant: 'warning'
+          });
+          return;
+        }
+        if (asesorSeleccionado.disponible === false) {
+          emitAppToast({
+            title: 'Docente no disponible',
+            message: `${asesorSeleccionado.nombre} no está disponible actualmente.`,
+            variant: 'warning'
+          });
+          return;
+        }
       }
       setIsCreatingProject(true);
       try {
@@ -764,7 +789,11 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
           tipo_financiamiento_id: tipoFinanciamientoId || null,
           monto_financiamiento:
             selectedFinan?.requiere_monto && montoFinanciamiento ? Number(montoFinanciamiento) : null,
-          asesor_id: asesorSeleccionado?.id || asesorSeleccionado?.usuario_id,
+          solicitar_designacion_ui: modoAsesor === 'DESIGNACION_UI',
+          asesor_id:
+            modoAsesor === 'PROPONER_DISPONIBLE'
+              ? (asesorSeleccionado?.id || asesorSeleccionado?.usuario_id)
+              : undefined,
           coasesor_nombre: coasesorNombre.trim() || undefined,
           coautor_nombre: coautorNombre.trim() || undefined,
           coautor_dni: coautorDni.trim() || undefined
@@ -811,71 +840,43 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
       wizardStep === 'DATOS_PRINCIPALES'
         ? 1
         : wizardStep === 'AUTORES_ASESOR'
-        ? 2
-        : wizardStep === 'FINANCIAMIENTO_RESUMEN'
-        ? 3
-        : 4;
+          ? 2
+          : wizardStep === 'FINANCIAMIENTO_RESUMEN'
+            ? 3
+            : 4;
 
-    const submodalidadOpciones =
-      nivelAcademico === 'PREGRADO'
-        ? [
-            {
-              label: 'BACHILLER',
-              modalidad: 'Trabajo de Investigación (Bachiller)' as ModalidadTitulacionUNDC,
-              tipoProyecto: 'Trabajo de Investigación (Bachiller)',
-              tipoProyectoId: 'tp-bachiller',
-              btnClass: 'bg-[#0b5394] hover:bg-[#083e70] text-white'
-            },
-            {
-              label: 'TÍTULO PROFESIONAL',
-              modalidad: 'Tesis de Pregrado' as ModalidadTitulacionUNDC,
-              tipoProyecto: 'Tesis de Pregrado',
-              tipoProyectoId: 'tp-tesis',
-              btnClass: 'bg-[#7c4a1d] hover:bg-[#613813] text-white'
-            },
-            {
-              label: 'SEMILLERO DE INVESTIGACIÓN',
-              modalidad: 'Semillero de Investigación' as ModalidadTitulacionUNDC,
-              tipoProyecto: 'Semillero de Investigación',
-              tipoProyectoId: 'tp-semillero',
-              btnClass: 'bg-teal-700 hover:bg-teal-800 text-white'
-            }
-          ]
-        : [
-            {
-              label: 'MAESTRÍA',
-              modalidad: 'Tesis de Posgrado' as ModalidadTitulacionUNDC,
-              tipoProyecto: 'Maestría',
-              tipoProyectoId: 'tp-posgrado',
-              defaultEscuelaId: 'pg-mgp',
-              btnClass: 'bg-[#0b5394] hover:bg-[#083e70] text-white'
-            },
-            {
-              label: 'DOCTORADO',
-              modalidad: 'Tesis de Posgrado' as ModalidadTitulacionUNDC,
-              tipoProyecto: 'Doctorado',
-              tipoProyectoId: 'tp-posgrado',
-              defaultEscuelaId: 'pg-da',
-              btnClass: 'bg-[#7c4a1d] hover:bg-[#613813] text-white'
-            },
-            {
-              label: 'SEGUNDA ESPECIALIDAD',
-              modalidad: 'Tesis de Pregrado' as ModalidadTitulacionUNDC,
-              tipoProyecto: 'Segunda Especialidad Profesional',
-              tipoProyectoId: 'tp-tesis',
-              defaultEscuelaId: 'se-01',
-              btnClass: 'bg-teal-700 hover:bg-teal-800 text-white'
-            }
-          ];
+    const submodalidadOpciones = [
+      {
+        label: 'BACHILLER',
+        modalidad: 'Trabajo de Investigación (Bachiller)' as ModalidadTitulacionUNDC,
+        tipoProyecto: 'Trabajo de Investigación (Bachiller)',
+        tipoProyectoId: 'tp-bachiller',
+        btnClass: 'bg-[#0b5394] hover:bg-[#083e70] text-white'
+      },
+      {
+        label: 'TÍTULO PROFESIONAL',
+        modalidad: 'Tesis de Pregrado' as ModalidadTitulacionUNDC,
+        tipoProyecto: 'Tesis de Pregrado',
+        tipoProyectoId: 'tp-tesis',
+        btnClass: 'bg-[#7c4a1d] hover:bg-[#613813] text-white'
+      },
+      {
+        label: 'SEMILLERO DE INVESTIGACIÓN',
+        modalidad: 'Semillero de Investigación' as ModalidadTitulacionUNDC,
+        tipoProyecto: 'Semillero de Investigación',
+        tipoProyectoId: 'tp-semillero',
+        btnClass: 'bg-teal-700 hover:bg-teal-800 text-white'
+      }
+    ];
 
     return (
       <div className="max-w-4xl mx-auto space-y-4">
-        {/* Modal 1 — ELIJA MODALIDAD (Nivel Académico: PREGRADO / POSTGRADO) */}
-        {modalidadModalStep === 'NIVEL' && (
+        {/* Modal — ELIJA MODALIDAD (Solo Pregrado UNDC) */}
+        {modalidadModalStep === 'SUBMODALIDAD' && (
           <div className="fixed inset-0 z-[9994] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
             <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-              <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between">
-                <h3 className="text-sm font-black uppercase tracking-wider">ELIJA MODALIDAD</h3>
+              <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-black uppercase tracking-wider">ELIJA MODALIDAD — PREGRADO</h3>
                 <button
                   type="button"
                   onClick={() => onSelectSection?.('est-mis-proyectos')}
@@ -886,63 +887,8 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                 </button>
               </div>
               <div className="p-6 flex flex-col gap-3">
-                <p className="text-xs text-slate-600 dark:text-slate-300 mb-1 text-center font-medium">
-                  Seleccione el nivel académico de su proyecto de investigación:
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNivelAcademico('PREGRADO');
-                    if (escuelaId.startsWith('pg-') || escuelaId === 'se-01') {
-                      setEscuelaId('ep-sistemas');
-                    }
-                    setModalidadModalStep('SUBMODALIDAD');
-                  }}
-                  className="w-full py-3.5 px-5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-black text-sm tracking-wide shadow transition-colors text-center"
-                >
-                  PREGRADO
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNivelAcademico('POSTGRADO');
-                    setModalidadModalStep('SUBMODALIDAD');
-                  }}
-                  className="w-full py-3.5 px-5 rounded-lg bg-[#7c4a1d] hover:bg-[#613813] text-white font-black text-sm tracking-wide shadow transition-colors text-center"
-                >
-                  POSTGRADO
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Modal 2 — ELIJA MODALIDAD (Submodalidad según Nivel) */}
-        {modalidadModalStep === 'SUBMODALIDAD' && (
-          <div className="fixed inset-0 z-[9994] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
-            <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-              <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalidadModalStep('NIVEL')}
-                  className="text-xs font-bold text-slate-300 hover:text-white inline-flex items-center gap-1"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Volver</span>
-                </button>
-                <h3 className="text-sm font-black uppercase tracking-wider">ELIJA MODALIDAD</h3>
-                <button
-                  type="button"
-                  onClick={() => onSelectSection?.('est-mis-proyectos')}
-                  aria-label="Cerrar selector de submodalidad"
-                  className="p-1 rounded-lg hover:bg-white/10 text-white/80 hover:text-white"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="p-6 flex flex-col gap-3">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-center text-slate-500 dark:text-slate-400">
-                  Nivel: {nivelAcademico}
+                  Seleccione la modalidad de investigación (Pregrado):
                 </p>
                 {submodalidadOpciones.map(op => (
                   <button
@@ -953,8 +899,8 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                       setModalidadTitulacion(op.modalidad);
                       setTipoProyectoNombreSel(op.tipoProyecto);
                       setTipoProyectoId(op.tipoProyectoId);
-                      if ('defaultEscuelaId' in op && op.defaultEscuelaId) {
-                        setEscuelaId(op.defaultEscuelaId);
+                      if (escuelaId.startsWith('pg-') || escuelaId === 'se-01') {
+                        setEscuelaId('ep-sistemas');
                       }
                       setModalidadModalStep('CLOSED');
                       setWizardStep('DATOS_PRINCIPALES');
@@ -991,694 +937,734 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
         />
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
-            <div className="bg-[#0b5394] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-sm font-black uppercase tracking-wide">
-                    INICIAR UN NUEVO PROYECTO
-                  </h2>
-                  {wizardStep === 'DATOS_PRINCIPALES' && (
-                    <span className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-[11px] font-bold">
-                      <span>
-                        {nivelAcademico} · {submodalidadLabel}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setModalidadModalStep('NIVEL')}
-                        className="underline text-amber-200 hover:text-white font-semibold"
-                      >
-                        Cambiar
-                      </button>
+          <div className="bg-[#0b5394] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-sm font-black uppercase tracking-wide">
+                  INICIAR UN NUEVO PROYECTO
+                </h2>
+                {wizardStep === 'DATOS_PRINCIPALES' && (
+                  <span className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-[11px] font-bold">
+                    <span>
+                      {nivelAcademico} · {submodalidadLabel}
                     </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-blue-100">
-                  {wizardStep === 'DATOS_PRINCIPALES'
-                    ? 'Paso 1 de 3 — Datos Principales y Taxonomía Académica'
-                    : wizardStep === 'AUTORES_ASESOR'
+                    <button
+                      type="button"
+                      onClick={() => setModalidadModalStep('SUBMODALIDAD')}
+                      className="underline text-amber-200 hover:text-white font-semibold"
+                    >
+                      Cambiar
+                    </button>
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-blue-100">
+                {wizardStep === 'DATOS_PRINCIPALES'
+                  ? 'Paso 1 de 3 — Datos Principales y Taxonomía Académica'
+                  : wizardStep === 'AUTORES_ASESOR'
                     ? 'Paso 2 de 3 — Autores y Designación de Asesor'
                     : wizardStep === 'FINANCIAMIENTO_RESUMEN'
-                    ? 'Paso 3 de 3 — Financiamiento y Confirmación'
-                    : 'Proyecto Registrado'}
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {[1, 2, 3].map(n => (
-                  <span
-                    key={n}
-                    className={`w-7 h-7 rounded-full text-xs font-black flex items-center justify-center ${
-                      stepNumber >= n ? 'bg-white text-[#0b5394]' : 'bg-white/20 text-white'
-                    }`}
-                  >
-                    {n}
-                  </span>
-                ))}
-              </div>
+                      ? 'Paso 3 de 3 — Financiamiento y Confirmación'
+                      : 'Proyecto Registrado'}
+              </p>
             </div>
+            <div className="flex items-center gap-1.5">
+              {[1, 2, 3].map(n => (
+                <span
+                  key={n}
+                  className={`w-7 h-7 rounded-full text-xs font-black flex items-center justify-center ${stepNumber >= n ? 'bg-white text-[#0b5394]' : 'bg-white/20 text-white'
+                    }`}
+                >
+                  {n}
+                </span>
+              ))}
+            </div>
+          </div>
 
-            <div className="p-6">
-              {/* PASO 1: DATOS PRINCIPALES */}
-              {wizardStep === 'DATOS_PRINCIPALES' && (
-                <div className="space-y-4 text-xs">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Escuela Profesional *
-                      </label>
-                      <select
-                        value={escuelaId}
-                        onChange={e => setEscuelaId(e.target.value)}
-                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                      >
-                        {(catalogos?.escuelas_profesionales || []).map(ep => (
+          <div className="p-6">
+            {/* PASO 1: DATOS PRINCIPALES */}
+            {wizardStep === 'DATOS_PRINCIPALES' && (
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Escuela Profesional *
+                    </label>
+                    <select
+                      value={escuelaId}
+                      onChange={e => setEscuelaId(e.target.value)}
+                      className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+                    >
+                      {(catalogos?.escuelas_profesionales || [])
+                        .filter(ep => !ep.id.startsWith('pg-') && ep.id !== 'se-01')
+                        .map(ep => (
                           <option key={ep.id} value={ep.id}>
                             {ep.nombre} ({ep.prefijo})
                           </option>
                         ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Tipo de Proyecto *
-                      </label>
-                      <select
-                        value={tipoProyectoId}
-                        onChange={e => {
-                          const newId = e.target.value;
-                          setTipoProyectoId(newId);
-                          const found = catalogos?.tipos_proyecto?.find(tp => tp.id === newId);
-                          if (found) setTipoProyectoNombreSel(found.nombre);
-                        }}
-                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                      >
-                        {(catalogos?.tipos_proyecto || []).map(tp => (
-                          <option key={tp.id} value={tp.id}>
-                            {tp.nombre}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    </select>
                   </div>
-
-                  {/* Selects dependientes en cascada: Área -> Línea -> Sublínea */}
-                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-3">
-                    <p className="text-[11px] font-black uppercase text-[#0b5394] dark:text-sky-300">
-                      Clasificación Temática en Cascada (Área → Línea → Sublínea)
-                    </p>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                          Área de Investigación / Disciplina *
-                        </label>
-                        <select
-                          value={areaId}
-                          onChange={e => handleAreaChange(e.target.value)}
-                          className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                        >
-                          {(catalogos?.areas_investigacion || []).map(ar => (
-                            <option key={ar.id} value={ar.id}>
-                              {ar.codigo} — {ar.nombre}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                          Línea de Investigación *
-                        </label>
-                        <select
-                          value={lineaId}
-                          onChange={e => handleLineaChange(e.target.value)}
-                          className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                        >
-                          {lineasFiltradas.map(lin => (
-                            <option key={lin.id} value={lin.id}>
-                              {lin.codigo} — {lin.nombre}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                          Sublínea de Investigación *
-                        </label>
-                        <select
-                          value={sublineaId}
-                          onChange={e => setSublineaId(e.target.value)}
-                          className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                        >
-                          {sublineasFiltradas.map(sub => (
-                            <option key={sub.id} value={sub.id}>
-                              {sub.codigo} — {sub.nombre}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Tipo de Diseño & Tipo de Investigación con tooltips ? */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Tipo de Diseño (Según su profundidad) *
-                        <TooltipAyuda
-                          titulo={selectedDiseno?.nombre || 'Tipo de Diseño'}
-                          texto={
-                            selectedDiseno?.descripcion_ayuda ||
-                            'Clasificación metodológica según el grado de intervención sobre las variables o desarrollo tecnológico.'
-                          }
-                        />
-                      </label>
-                      <select
-                        value={tipoDisenoId}
-                        onChange={e => setTipoDisenoId(e.target.value)}
-                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                      >
-                        {(catalogos?.tipos_diseno || []).map(td => (
-                          <option key={td.id} value={td.id}>
-                            {td.nombre}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Tipo de Investigación (Según su naturaleza) *
-                        <TooltipAyuda
-                          titulo={selectedInvest?.nombre || 'Tipo de Investigación'}
-                          texto={
-                            selectedInvest?.descripcion_ayuda ||
-                            'Define si el estudio busca ampliar conocimiento teórico (básica), resolver problemas prácticos (aplicada) o construir soluciones tecnológicas.'
-                          }
-                        />
-                      </label>
-                      <select
-                        value={tipoInvestigacionId}
-                        onChange={e => setTipoInvestigacionId(e.target.value)}
-                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                      >
-                        {(catalogos?.tipos_investigacion || []).map(ti => (
-                          <option key={ti.id} value={ti.id}>
-                            {ti.nombre}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Título de Investigación */}
                   <div>
                     <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      Título de la Investigación *
+                      Tipo de Proyecto *
+                    </label>
+                    <select
+                      value={tipoProyectoId}
+                      onChange={e => {
+                        const newId = e.target.value;
+                        setTipoProyectoId(newId);
+                        const found = catalogos?.tipos_proyecto?.find(tp => tp.id === newId);
+                        if (found) setTipoProyectoNombreSel(found.nombre);
+                      }}
+                      className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+                    >
+                      {(catalogos?.tipos_proyecto || []).map(tp => (
+                        <option key={tp.id} value={tp.id}>
+                          {tp.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Selects dependientes en cascada: Área -> Línea -> Sublínea */}
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-3">
+                  <p className="text-[11px] font-black uppercase text-[#0b5394] dark:text-sky-300">
+                    Clasificación Temática en Cascada (Área → Línea → Sublínea)
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Área de Investigación / Disciplina *
+                      </label>
+                      <select
+                        value={areaId}
+                        onChange={e => handleAreaChange(e.target.value)}
+                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+                      >
+                        {(catalogos?.areas_investigacion || []).map(ar => (
+                          <option key={ar.id} value={ar.id}>
+                            {ar.codigo} — {ar.nombre}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Línea de Investigación *
+                      </label>
+                      <select
+                        value={lineaId}
+                        onChange={e => handleLineaChange(e.target.value)}
+                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+                      >
+                        {lineasFiltradas.map(lin => (
+                          <option key={lin.id} value={lin.id}>
+                            {lin.codigo} — {lin.nombre}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Sublínea de Investigación *
+                      </label>
+                      <select
+                        value={sublineaId}
+                        onChange={e => setSublineaId(e.target.value)}
+                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+                      >
+                        {sublineasFiltradas.map(sub => (
+                          <option key={sub.id} value={sub.id}>
+                            {sub.codigo} — {sub.nombre}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tipo de Diseño & Tipo de Investigación con tooltips ? */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Tipo de Diseño (Según su profundidad) *
                       <TooltipAyuda
-                        titulo="Título de la Investigación"
-                        texto="Debe expresar con claridad el qué, cómo, dónde y propósito del estudio (máximo 25 palabras recomendadas), alineado con la sublínea elegida."
+                        titulo={selectedDiseno?.nombre || 'Tipo de Diseño'}
+                        texto={
+                          selectedDiseno?.descripcion_ayuda ||
+                          'Clasificación metodológica según el grado de intervención sobre las variables o desarrollo tecnológico.'
+                        }
                       />
                     </label>
-                    <textarea
-                      rows={2}
-                      required
-                      value={nuevoTitulo}
-                      onChange={e => setNuevoTitulo(e.target.value)}
-                      placeholder="Ej. Sistema inteligente de monitoreo agrícola en el valle de Cañete..."
+                    <select
+                      value={tipoDisenoId}
+                      onChange={e => setTipoDisenoId(e.target.value)}
                       className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                    />
-                    {checkingDuplicidad && (
-                      <div className="mt-2 p-2.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 text-[11px] font-semibold flex items-center gap-2">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                        <span>Verificando originalidad contra repositorio y trámites activos...</span>
-                      </div>
-                    )}
-                    {!checkingDuplicidad && duplicidadResult && (
-                      <div
-                        className={`mt-2 p-3 rounded-lg border text-[11px] space-y-2 ${
-                          duplicidadResult.bloqueado
-                            ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-300 text-rose-900 dark:text-rose-200'
-                            : duplicidadResult.nivel === 'ADVERTENCIA'
-                            ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 text-amber-900 dark:text-amber-200'
-                            : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 text-emerald-900 dark:text-emerald-200'
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 font-black">
-                          <span className="inline-flex items-center gap-1.5">
-                            {duplicidadResult.bloqueado ? (
-                              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                            ) : (
-                              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                            )}
-                            <span>
-                              {duplicidadResult.bloqueado
-                                ? `BLOQUEADO (${duplicidadResult.porcentaje_maximo}% Similitud >= 50%)`
-                                : duplicidadResult.nivel === 'ADVERTENCIA'
-                                ? `ADVERTENCIA (${duplicidadResult.porcentaje_maximo}% Similitud | ${duplicidadResult.originalidad}% Originalidad)`
-                                : `APROBADO (${duplicidadResult.originalidad}% Originalidad | ${duplicidadResult.porcentaje_maximo}% Similitud)`}
-                            </span>
-                          </span>
-                        </div>
-                        <p className="font-semibold">
-                          {duplicidadResult.bloqueado
-                            ? 'Título duplicado o demasiado similar. Modifica tu título y objetivos para continuar.'
-                            : duplicidadResult.mensaje}
-                        </p>
-                        {duplicidadResult.coincidencias?.length > 0 && (
-                          <div className="space-y-1 pt-1 border-t border-current/15">
-                            <p className="text-[10px] font-bold uppercase opacity-80">
-                              Coincidencias detectadas (Repositorio / Trámites):
-                            </p>
-                            {duplicidadResult.coincidencias.slice(0, 3).map((c, idx) => (
-                              <div key={`${c.codigo}-${idx}`} className="flex items-start justify-between gap-2 text-[10px] bg-white/70 dark:bg-slate-900/60 px-2 py-1 rounded">
-                                <span className="truncate font-semibold">
-                                  [{c.anio} • {c.origen === 'REPOSITORIO_HISTORICO' ? 'Histórico' : 'Activo'}] {c.titulo}
-                                </span>
-                                <span className="font-mono font-black shrink-0">{c.similitud}%</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    >
+                      {(catalogos?.tipos_diseno || []).map(td => (
+                        <option key={td.id} value={td.id}>
+                          {td.nombre}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  {/* Resumen */}
                   <div>
                     <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      Resumen *
+                      Tipo de Investigación (Según su naturaleza) *
                       <TooltipAyuda
-                        titulo="Resumen del Proyecto"
-                        texto="Síntesis breve (150-250 palabras) que describe la problemática, metodología propuesta y alcance esperado de la investigación."
+                        titulo={selectedInvest?.nombre || 'Tipo de Investigación'}
+                        texto={
+                          selectedInvest?.descripcion_ayuda ||
+                          'Define si el estudio busca ampliar conocimiento teórico (básica), resolver problemas prácticos (aplicada) o construir soluciones tecnológicas.'
+                        }
+                      />
+                    </label>
+                    <select
+                      value={tipoInvestigacionId}
+                      onChange={e => setTipoInvestigacionId(e.target.value)}
+                      className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+                    >
+                      {(catalogos?.tipos_investigacion || []).map(ti => (
+                        <option key={ti.id} value={ti.id}>
+                          {ti.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Título de Investigación */}
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Título de la Investigación *
+                    <TooltipAyuda
+                      titulo="Título de la Investigación"
+                      texto="Debe expresar con claridad el qué, cómo, dónde y propósito del estudio (máximo 25 palabras recomendadas), alineado con la sublínea elegida."
+                    />
+                  </label>
+                  <textarea
+                    rows={2}
+                    required
+                    value={nuevoTitulo}
+                    onChange={e => setNuevoTitulo(e.target.value)}
+                    placeholder="Ej. Sistema inteligente de monitoreo agrícola en el valle de Cañete..."
+                    className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+                  />
+                  {checkingDuplicidad && (
+                    <div className="mt-2 p-2.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 text-[11px] font-semibold flex items-center gap-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <span>Verificando originalidad contra repositorio y trámites activos...</span>
+                    </div>
+                  )}
+                  {!checkingDuplicidad && duplicidadResult && (
+                    <div
+                      className={`mt-2 p-3 rounded-lg border text-[11px] space-y-2 ${duplicidadResult.bloqueado
+                        ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-300 text-rose-900 dark:text-rose-200'
+                        : duplicidadResult.nivel === 'ADVERTENCIA'
+                          ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 text-amber-900 dark:text-amber-200'
+                          : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 text-emerald-900 dark:text-emerald-200'
+                        }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-black">
+                        <span className="inline-flex items-center gap-1.5">
+                          {duplicidadResult.bloqueado ? (
+                            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                          ) : (
+                            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                          )}
+                          <span>
+                            {duplicidadResult.bloqueado
+                              ? `BLOQUEADO (${duplicidadResult.porcentaje_maximo}% Similitud >= 50%)`
+                              : duplicidadResult.nivel === 'ADVERTENCIA'
+                                ? `ADVERTENCIA (${duplicidadResult.porcentaje_maximo}% Similitud | ${duplicidadResult.originalidad}% Originalidad)`
+                                : `APROBADO (${duplicidadResult.originalidad}% Originalidad | ${duplicidadResult.porcentaje_maximo}% Similitud)`}
+                          </span>
+                        </span>
+                      </div>
+                      <p className="font-semibold">
+                        {duplicidadResult.bloqueado
+                          ? 'Título duplicado o demasiado similar. Modifica tu título y objetivos para continuar.'
+                          : duplicidadResult.mensaje}
+                      </p>
+                      {duplicidadResult.coincidencias?.length > 0 && (
+                        <div className="space-y-1 pt-1 border-t border-current/15">
+                          <p className="text-[10px] font-bold uppercase opacity-80">
+                            Coincidencias detectadas (Repositorio / Trámites):
+                          </p>
+                          {duplicidadResult.coincidencias.slice(0, 3).map((c, idx) => (
+                            <div key={`${c.codigo}-${idx}`} className="flex items-start justify-between gap-2 text-[10px] bg-white/70 dark:bg-slate-900/60 px-2 py-1 rounded">
+                              <span className="truncate font-semibold">
+                                [{c.anio} • {c.origen === 'REPOSITORIO_HISTORICO' ? 'Histórico' : 'Activo'}] {c.titulo}
+                              </span>
+                              <span className="font-mono font-black shrink-0">{c.similitud}%</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Resumen */}
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Resumen *
+                    <TooltipAyuda
+                      titulo="Resumen del Proyecto"
+                      texto="Síntesis breve (150-250 palabras) que describe la problemática, metodología propuesta y alcance esperado de la investigación."
+                    />
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    value={nuevoResumen}
+                    onChange={e => setNuevoResumen(e.target.value)}
+                    placeholder="Describa de forma concisa la problemática, enfoque metodológico y contribución del proyecto..."
+                    className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+                  />
+                </div>
+
+                {/* Objetivos */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Objetivo General *
+                      <TooltipAyuda
+                        titulo="Objetivo General"
+                        texto="Propósito central de la investigación redactado con un verbo en infinitivo (ej. Desarrollar, Determinar, Diseñar) y coherente con el título."
                       />
                     </label>
                     <textarea
                       rows={3}
                       required
-                      value={nuevoResumen}
-                      onChange={e => setNuevoResumen(e.target.value)}
-                      placeholder="Describa de forma concisa la problemática, enfoque metodológico y contribución del proyecto..."
+                      value={objetivoGeneral}
+                      onChange={e => setObjetivoGeneral(e.target.value)}
+                      placeholder="Ej. Desarrollar un modelo predictivo..."
                       className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
                     />
                   </div>
-
-                  {/* Objetivos */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Objetivo General *
-                        <TooltipAyuda
-                          titulo="Objetivo General"
-                          texto="Propósito central de la investigación redactado con un verbo en infinitivo (ej. Desarrollar, Determinar, Diseñar) y coherente con el título."
-                        />
-                      </label>
-                      <textarea
-                        rows={3}
-                        required
-                        value={objetivoGeneral}
-                        onChange={e => setObjetivoGeneral(e.target.value)}
-                        placeholder="Ej. Desarrollar un modelo predictivo..."
-                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Objetivos Específicos *
+                      <TooltipAyuda
+                        titulo="Objetivos Específicos"
+                        texto="Metas operativas secuenciales necesarias para alcanzar el objetivo general (diagnóstico, diseño/modelado, implementación y validación)."
                       />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Objetivos Específicos *
-                        <TooltipAyuda
-                          titulo="Objetivos Específicos"
-                          texto="Metas operativas secuenciales necesarias para alcanzar el objetivo general (diagnóstico, diseño/modelado, implementación y validación)."
-                        />
-                      </label>
-                      <textarea
-                        rows={3}
-                        required
-                        value={objetivosEspecificos}
-                        onChange={e => setObjetivosEspecificos(e.target.value)}
-                        placeholder="1. Diagnosticar... 2. Diseñar... 3. Validar..."
-                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Duración y Código de publicación */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Duración en meses *
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={60}
-                        step={1}
-                        required
-                        value={duracionMeses}
-                        onChange={e => setDuracionMeses(e.target.value)}
-                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Código de publicación (Opcional - radar de pertinencia)
-                      </label>
-                      <input
-                        type="text"
-                        value={radarCode}
-                        onChange={e => setRadarCode(e.target.value)}
-                        placeholder="Ej. RAD-2026-001"
-                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                    {duplicidadResult?.bloqueado ? (
-                      <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
-                        Título duplicado o demasiado similar. Modifica tu título y objetivos para continuar.
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-slate-500">
-                        Al pulsar Siguiente se validará la originalidad y requisitos de la Fase 1.
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      disabled={Boolean(duplicidadResult?.bloqueado) || checkingDuplicidad}
-                      onClick={handleNextStep1}
-                      className="px-6 py-2.5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold inline-flex items-center gap-2 shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      {checkingDuplicidad ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                      <span>SIGUIENTE</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
+                    </label>
+                    <textarea
+                      rows={3}
+                      required
+                      value={objetivosEspecificos}
+                      onChange={e => setObjetivosEspecificos(e.target.value)}
+                      placeholder="1. Diagnosticar... 2. Diseñar... 3. Validar..."
+                      className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+                    />
                   </div>
                 </div>
-              )}
 
-              {/* PASO 2: AUTORES Y ASESOR */}
-              {wizardStep === 'AUTORES_ASESOR' && (
-                <div className="space-y-4 text-xs">
-                  <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
-                    <div className="bg-[#0b5394] text-white px-4 py-2 font-black uppercase">Autores del Proyecto</div>
-                    <div className="p-4 space-y-3">
-                      <p>
-                        <strong>Autor Principal:</strong> {currentUser.nombre} ({currentUser.email})
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block font-bold text-slate-600 dark:text-slate-300 mb-1">
-                            Segundo Autor / Coautor (Opcional)
-                          </label>
-                          <input
-                            type="text"
-                            value={coautorNombre}
-                            onChange={e => setCoautorNombre(e.target.value)}
-                            placeholder="Dejar vacío si es investigación individual"
-                            className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-bold text-slate-600 dark:text-slate-300 mb-1">
-                            DNI del Coautor (Opcional)
-                          </label>
-                          <input
-                            type="text"
-                            value={coautorDni}
-                            onChange={e => setCoautorDni(e.target.value)}
-                            placeholder="8 dígitos"
-                            className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-mono"
-                          />
-                        </div>
-                      </div>
-                    </div>
+                {/* Duración y Código de publicación */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Duración en meses *
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      step={1}
+                      required
+                      value={duracionMeses}
+                      onChange={e => setDuracionMeses(e.target.value)}
+                      className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-mono"
+                    />
                   </div>
-
-                  <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
-                    <div className="bg-[#0b5394] text-white px-4 py-2 font-black uppercase">Docente Asesor</div>
-                    <div className="p-4 flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <p className="font-bold text-slate-900 dark:text-white text-sm">
-                          {asesorSeleccionado ? asesorSeleccionado.nombre : 'Ningún docente seleccionado'}
-                        </p>
-                        {asesorSeleccionado && (
-                          <p className="text-[11px] text-slate-500 mt-0.5">
-                            {asesorSeleccionado.categoria} • {asesorSeleccionado.escuela} • Carga Art. 7:{' '}
-                            {asesorSeleccionado.asesorias_activas}/{asesorSeleccionado.tope_asesorias ?? 3}
-                          </p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setDocentePickerOpen(true)}
-                        className="px-4 py-2 bg-[#0b5394] hover:bg-[#083e70] text-white font-bold rounded-lg"
-                      >
-                        Seleccionar Docente
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
-                    <div className="bg-[#0b5394] text-white px-4 py-2 font-black uppercase">Co-Asesor (Opcional)</div>
-                    <div className="p-4">
-                      <input
-                        type="text"
-                        value={coasesorNombre}
-                        onChange={e => setCoasesorNombre(e.target.value)}
-                        placeholder="Nombre completo del Co-Asesor (Opcional)"
-                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setWizardStep('DATOS_PRINCIPALES')}
-                      className="px-4 py-2 rounded-lg border border-slate-300 font-bold"
-                    >
-                      Atrás
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setWizardStep('FINANCIAMIENTO_RESUMEN')}
-                      className="px-6 py-2 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold inline-flex items-center gap-2"
-                    >
-                      <span>Siguiente</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Código de publicación (Opcional - radar de pertinencia)
+                    </label>
+                    <input
+                      type="text"
+                      value={radarCode}
+                      onChange={e => setRadarCode(e.target.value)}
+                      placeholder="Ej. RAD-2026-001"
+                      className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-mono"
+                    />
                   </div>
                 </div>
-              )}
 
-              {/* PASO 3: FINANCIAMIENTO OPCIONAL Y CONFIRMACIÓN */}
-              {wizardStep === 'FINANCIAMIENTO_RESUMEN' && (
-                <div className="space-y-4 text-xs">
-                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
-                    <h4 className="font-black uppercase text-[#0b5394] dark:text-sky-300">
-                      Financiamiento (Opcional)
-                    </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  {duplicidadResult?.bloqueado ? (
+                    <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                      Título duplicado o demasiado similar. Modifica tu título y objetivos para continuar.
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-500">
+                      Al pulsar Siguiente se validará la originalidad y requisitos de la Fase 1.
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={Boolean(duplicidadResult?.bloqueado) || checkingDuplicidad}
+                    onClick={handleNextStep1}
+                    className="px-6 py-2.5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold inline-flex items-center gap-2 shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {checkingDuplicidad ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                    <span>SIGUIENTE</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* PASO 2: AUTORES Y ASESOR */}
+            {wizardStep === 'AUTORES_ASESOR' && (
+              <div className="space-y-4 text-xs">
+                <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
+                  <div className="bg-[#0b5394] text-white px-4 py-2 font-black uppercase">Autores del Proyecto</div>
+                  <div className="p-4 space-y-3">
+                    <p>
+                      <strong>Autor Principal:</strong> {currentUser.nombre} ({currentUser.email})
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block font-bold mb-1">Tipo de Financiamiento</label>
-                        <select
-                          value={tipoFinanciamientoId}
-                          onChange={e => setTipoFinanciamientoId(e.target.value)}
+                        <label className="block font-bold text-slate-600 dark:text-slate-300 mb-1">
+                          Segundo Autor / Coautor (Opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={coautorNombre}
+                          onChange={e => setCoautorNombre(e.target.value)}
+                          placeholder="Dejar vacío si es investigación individual"
                           className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
-                        >
-                          {(catalogos?.tipos_financiamiento || []).map(tf => (
-                            <option key={tf.id} value={tf.id}>
-                              {tf.nombre}
-                            </option>
-                          ))}
-                        </select>
+                        />
                       </div>
-                      {selectedFinan?.requiere_monto && (
-                        <div>
-                          <label className="block font-bold mb-1">Monto Estimado (S/)</label>
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            value={montoFinanciamiento}
-                            onChange={e => setMontoFinanciamiento(e.target.value)}
-                            placeholder="Ej. 5000.00"
-                            className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-mono"
-                          />
-                        </div>
-                      )}
+                      <div>
+                        <label className="block font-bold text-slate-600 dark:text-slate-300 mb-1">
+                          DNI del Coautor (Opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={coautorDni}
+                          onChange={e => setCoautorDni(e.target.value)}
+                          placeholder="8 dígitos"
+                          className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-mono"
+                        />
+                      </div>
                     </div>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
-                    <h4 className="font-black uppercase text-slate-700 dark:text-slate-200">Resumen del Proyecto a Registrar</h4>
-                    <p><strong>Título:</strong> {nuevoTitulo}</p>
-                    <p>
-                      <strong>Escuela / Tipo:</strong>{' '}
-                      {catalogos?.escuelas_profesionales.find(e => e.id === escuelaId)?.nombre} •{' '}
-                      {catalogos?.tipos_proyecto.find(t => t.id === tipoProyectoId)?.nombre}
-                    </p>
-                    <p>
-                      <strong>Taxonomía:</strong>{' '}
-                      {catalogos?.areas_investigacion.find(a => a.id === areaId)?.nombre} →{' '}
-                      {catalogos?.lineas_investigacion.find(l => l.id === lineaId)?.nombre} →{' '}
-                      {catalogos?.sublineas_investigacion.find(s => s.id === sublineaId)?.nombre}
-                    </p>
-                    <p><strong>Asesor:</strong> {asesorSeleccionado?.nombre}</p>
-                    <p><strong>Duración:</strong> {duracionMeses} meses</p>
-                  </div>
-
-                  <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
-                    <button
-                      type="button"
-                      disabled={isCreatingProject}
-                      onClick={() => setWizardStep('AUTORES_ASESOR')}
-                      className="px-4 py-2 rounded-lg border border-slate-300 font-bold"
-                    >
-                      Atrás
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isCreatingProject}
-                      onClick={handleConfirmarCreacionProyecto}
-                      className="px-6 py-2.5 rounded-lg bg-[#146c43] hover:bg-[#105736] text-white font-black inline-flex items-center gap-2 shadow disabled:opacity-50"
-                    >
-                      {isCreatingProject ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                      <span>{isCreatingProject ? 'Registrando proyecto...' : 'Registrar Proyecto'}</span>
-                    </button>
                   </div>
                 </div>
-              )}
 
-              {/* PANTALLA PROYECTO REGISTRADO — TARJETA CENTRADA Y MINIMALISTA */}
-              {wizardStep === 'COMPLETADO' && proyectoCreadoInfo && (
-                <div className="max-w-2xl mx-auto py-6 px-2 space-y-6">
-                  {/* Cabecera centrada con check verde y pill de código */}
-                  <div className="text-center space-y-2.5">
-                    <div className="w-14 h-14 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto shadow-2xs">
-                      <CheckCircle2 className="w-8 h-8" />
+                <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
+                  <div className="bg-[#0b5394] text-white px-4 py-2 font-black uppercase">Designación de Docente Asesor</div>
+                  <div className="p-4 space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <label
+                        className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${modoAsesor === 'DESIGNACION_UI'
+                          ? 'border-[#0b5394] bg-blue-50/70 dark:bg-sky-950/30 ring-1 ring-[#0b5394]'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50'
+                          }`}
+                      >
+                        <input
+                          type="radio"
+                          name="modo_asesor"
+                          checked={modoAsesor === 'DESIGNACION_UI'}
+                          onChange={() => {
+                            setModoAsesor('DESIGNACION_UI');
+                            setAsesorSeleccionado(null);
+                          }}
+                          className="mt-0.5 accent-[#0b5394]"
+                        />
+                        <div>
+                          <p className="font-bold text-slate-900 dark:text-white text-xs">
+                            No tengo asesor aún (solicitar designación)
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                            El F.U.T. solicitará designación de asesor y el Formato N° 1 saldrá con el campo de asesor en blanco hasta que la Unidad de Investigación lo asigne.
+                          </p>
+                        </div>
+                      </label>
+
+                      <label
+                        className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${modoAsesor === 'PROPONER_DISPONIBLE'
+                          ? 'border-[#0b5394] bg-blue-50/70 dark:bg-sky-950/30 ring-1 ring-[#0b5394]'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50'
+                          }`}
+                      >
+                        <input
+                          type="radio"
+                          name="modo_asesor"
+                          checked={modoAsesor === 'PROPONER_DISPONIBLE'}
+                          onChange={() => setModoAsesor('PROPONER_DISPONIBLE')}
+                          className="mt-0.5 accent-[#0b5394]"
+                        />
+                        <div>
+                          <p className="font-bold text-slate-900 dark:text-white text-xs">
+                            Ya coordiné con un docente disponible
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                            Proponer al asesor con quien ya conversó para que figure en su F.U.T. y Formato N° 1 (sujeto a autorización de Unidad de Investigación).
+                          </p>
+                        </div>
+                      </label>
                     </div>
-                    <div className="flex items-center justify-center gap-2.5 flex-wrap">
-                      <h3 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                        Proyecto Registrado
-                      </h3>
-                      <span className="px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-mono text-xs font-extrabold">
-                        {proyectoCreadoInfo.codigo}
-                      </span>
-                    </div>
-                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                      Descargue sus formatos para recabar las firmas correspondientes.
-                    </p>
+
+                    {modoAsesor === 'PROPONER_DISPONIBLE' && (
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="font-bold text-slate-900 dark:text-white text-sm">
+                            {asesorSeleccionado ? asesorSeleccionado.nombre : 'Ningún docente seleccionado'}
+                          </p>
+                          {asesorSeleccionado ? (
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              {asesorSeleccionado.categoria} • {asesorSeleccionado.escuela} • Carga Art. 7:{' '}
+                              {asesorSeleccionado.asesorias_activas}/{asesorSeleccionado.tope_asesorias ?? 3}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
+                              Seleccione al docente disponible con quien ya coordinó.
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDocentePickerOpen(true)}
+                          className="px-4 py-2 bg-[#0b5394] hover:bg-[#083e70] text-white font-bold rounded-lg"
+                        >
+                          {asesorSeleccionado ? 'Cambiar Docente' : 'Seleccionar Docente'}
+                        </button>
+                      </div>
+                    )}
                   </div>
+                </div>
 
-                  {/* Dos tarjetas limpias lado a lado */}
+                <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
+                  <div className="bg-[#0b5394] text-white px-4 py-2 font-black uppercase">Co-Asesor (Opcional)</div>
+                  <div className="p-4">
+                    <input
+                      type="text"
+                      value={coasesorNombre}
+                      onChange={e => setCoasesorNombre(e.target.value)}
+                      placeholder="Nombre completo del Co-Asesor (Opcional)"
+                      className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setWizardStep('DATOS_PRINCIPALES')}
+                    className="px-4 py-2 rounded-lg border border-slate-300 font-bold"
+                  >
+                    Atrás
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (modoAsesor === 'PROPONER_DISPONIBLE' && !asesorSeleccionado) {
+                        emitAppToast({
+                          title: 'Seleccione un docente',
+                          message: 'Elija el docente disponible con quien coordinó o seleccione la opción de designación por Unidad de Investigación.',
+                          variant: 'warning'
+                        });
+                        return;
+                      }
+                      setWizardStep('FINANCIAMIENTO_RESUMEN');
+                    }}
+                    className="px-6 py-2 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-bold inline-flex items-center gap-2"
+                  >
+                    <span>Siguiente</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* PASO 3: FINANCIAMIENTO OPCIONAL Y CONFIRMACIÓN */}
+            {wizardStep === 'FINANCIAMIENTO_RESUMEN' && (
+              <div className="space-y-4 text-xs">
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
+                  <h4 className="font-black uppercase text-[#0b5394] dark:text-sky-300">
+                    Financiamiento (Opcional)
+                  </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 flex flex-col justify-between gap-4">
-                      <div className="flex items-start gap-3">
-                        <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[#0b5394] dark:text-sky-400 shrink-0">
-                          <FileText className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                            Formato 01 (PDF)
-                          </h4>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            Propuesta prellenada para firma de Asesor y Tesista.
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const f1Url =
-                            proyectoCreadoInfo.formato_f1_url ||
-                            proyectoCreadoInfo.expediente?.formato_f1_url ||
-                            null;
-                          setDocModal({
-                            isOpen: true,
-                            tipo: 'FORMATO_A1',
-                            data: proyectoCreadoInfo.expediente,
-                            pdfUrl: f1Url && isRealPdfUrl(f1Url) ? f1Url : null,
-                            pdfNombre:
-                              proyectoCreadoInfo.formato_f1_filename ||
-                              `Formato_01_${proyectoCreadoInfo.codigo}.pdf`
-                          });
-                        }}
-                        className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                    <div>
+                      <label className="block font-bold mb-1">Tipo de Financiamiento</label>
+                      <select
+                        value={tipoFinanciamientoId}
+                        onChange={e => setTipoFinanciamientoId(e.target.value)}
+                        className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
                       >
-                        <Eye className="w-4 h-4 text-[#0b5394] dark:text-sky-400" />
-                        <span>Ver / Descargar</span>
-                      </button>
+                        {(catalogos?.tipos_financiamiento || []).map(tf => (
+                          <option key={tf.id} value={tf.id}>
+                            {tf.nombre}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-
-                    <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 flex flex-col justify-between gap-4">
-                      <div className="flex items-start gap-3">
-                        <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 shrink-0">
-                          <FileText className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                            F.U.T. — Designación de Asesor (PDF)
-                          </h4>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            Formulario Único de Trámite listo para su firma.
-                          </p>
-                        </div>
+                    {selectedFinan?.requiere_monto && (
+                      <div>
+                        <label className="block font-bold mb-1">Monto Estimado (S/)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={montoFinanciamiento}
+                          onChange={e => setMontoFinanciamiento(e.target.value)}
+                          placeholder="Ej. 5000.00"
+                          className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-mono"
+                        />
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const futUrl =
-                            proyectoCreadoInfo.fut_designacion_url ||
-                            proyectoCreadoInfo.expediente?.fut_designacion_url ||
-                            null;
-                          setDocModal({
-                            isOpen: true,
-                            tipo: 'FUT',
-                            data: proyectoCreadoInfo.expediente,
-                            pdfUrl: futUrl && isRealPdfUrl(futUrl) ? futUrl : null,
-                            pdfNombre:
-                              proyectoCreadoInfo.fut_designacion_filename ||
-                              `FUT_Designacion_Asesor_${proyectoCreadoInfo.codigo}.pdf`
-                          });
-                        }}
-                        className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
-                      >
-                        <Eye className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                        <span>Ver / Descargar</span>
-                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                  <h4 className="font-black uppercase text-slate-700 dark:text-slate-200">Resumen del Proyecto a Registrar</h4>
+                  <p><strong>Título:</strong> {nuevoTitulo}</p>
+                  <p>
+                    <strong>Escuela / Tipo:</strong>{' '}
+                    {catalogos?.escuelas_profesionales.find(e => e.id === escuelaId)?.nombre} •{' '}
+                    {catalogos?.tipos_proyecto.find(t => t.id === tipoProyectoId)?.nombre}
+                  </p>
+                  <p>
+                    <strong>Taxonomía:</strong>{' '}
+                    {catalogos?.areas_investigacion.find(a => a.id === areaId)?.nombre} →{' '}
+                    {catalogos?.lineas_investigacion.find(l => l.id === lineaId)?.nombre} →{' '}
+                    {catalogos?.sublineas_investigacion.find(s => s.id === sublineaId)?.nombre}
+                  </p>
+                  <p>
+                    <strong>Asesor:</strong>{' '}
+                    {modoAsesor === 'PROPONER_DISPONIBLE' && asesorSeleccionado
+                      ? `${asesorSeleccionado.nombre} (Propuesto — sujeto a autorización de Unidad de Investigación)`
+                      : 'Pendiente de designación por la Unidad de Investigación'}
+                  </p>
+                  <p><strong>Duración:</strong> {duracionMeses} meses</p>
+                </div>
+
+                <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    disabled={isCreatingProject}
+                    onClick={() => setWizardStep('AUTORES_ASESOR')}
+                    className="px-4 py-2 rounded-lg border border-slate-300 font-bold"
+                  >
+                    Atrás
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isCreatingProject}
+                    onClick={handleConfirmarCreacionProyecto}
+                    className="px-6 py-2.5 rounded-lg bg-[#146c43] hover:bg-[#105736] text-white font-black inline-flex items-center gap-2 shadow disabled:opacity-50"
+                  >
+                    {isCreatingProject ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                    <span>{isCreatingProject ? 'Registrando proyecto...' : 'Registrar Proyecto'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* PANTALLA PROYECTO REGISTRADO — TARJETA CENTRADA Y MINIMALISTA */}
+            {wizardStep === 'COMPLETADO' && proyectoCreadoInfo && (
+              <div className="max-w-2xl mx-auto py-6 px-2 space-y-6">
+                {/* Cabecera centrada con check verde y pill de código */}
+                <div className="text-center space-y-2.5">
+                  <div className="w-14 h-14 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto shadow-2xs">
+                    <CheckCircle2 className="w-8 h-8" />
+                  </div>
+                  <div className="flex items-center justify-center gap-2.5 flex-wrap">
+                    <h3 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
+                      Proyecto Registrado
+                    </h3>
+                    <span className="px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-mono text-xs font-extrabold">
+                      {proyectoCreadoInfo.codigo}
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                    Descargue su Formato 01 para recabar las firmas correspondientes.
+                  </p>
+                </div>
+
+                {/* Tarjeta única limpia: Formato 01 (el F.U.T. oficial se edita y descarga en Mesa de Partes Virtual) */}
+                <div className="max-w-md mx-auto">
+                  <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 flex flex-col justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[#0b5394] dark:text-sky-400 shrink-0">
+                        <FileText className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                          Formato 01 (PDF)
+                        </h4>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          {modoAsesor === 'PROPONER_DISPONIBLE'
+                            ? 'Propuesta prellenada para firma de Asesor y Tesista.'
+                            : 'Propuesta prellenada para su firma (el campo de asesor queda libre hasta la designación por Unidad de Investigación).'}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-
-                  {/* Nota suave en azul */}
-                  <div className="p-4 rounded-xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/70 text-xs text-blue-900 dark:text-sky-200 leading-relaxed text-center">
-                    Una vez firmados sus documentos, presente su solicitud junto a su Bachiller o Historial Académico en <strong>Mesa de Partes Virtual</strong>.
-                  </div>
-
-                  {/* Dos botones inferiores */}
-                  <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
                     <button
                       type="button"
                       onClick={() => {
-                        setSelectedExpForVer(null);
-                        onSelectSection?.('est-mis-proyectos');
+                        const expId = proyectoCreadoInfo.id || proyectoCreadoInfo.expediente?.id;
+                        const f1Url = expId
+                          ? `/api/plantillas/formato-01-blanco?expedienteId=${encodeURIComponent(expId)}&inline=1`
+                          : (proyectoCreadoInfo.formato_f1_url ||
+                            proyectoCreadoInfo.expediente?.formato_f1_url ||
+                            null);
+                        setDocModal({
+                          isOpen: true,
+                          tipo: 'FORMATO_A1',
+                          data: proyectoCreadoInfo.expediente,
+                          pdfUrl: f1Url && isRealPdfUrl(f1Url) ? f1Url : null,
+                          pdfNombre:
+                            proyectoCreadoInfo.formato_f1_filename ||
+                            `Formato_N01_${proyectoCreadoInfo.codigo}.pdf`
+                        });
                       }}
-                      className="w-full sm:w-auto px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold transition-colors"
+                      className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
                     >
-                      Ver en Mis Proyectos
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateToMesaPartes(proyectoCreadoInfo.id, 'FUT_DESIGNACION_ASESOR')}
-                      className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#0b5394] hover:bg-[#083e70] text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-colors"
-                    >
-                      <span>Ir a Mesa de Partes Virtual</span>
-                      <ArrowRight className="w-4 h-4" />
+                      <Eye className="w-4 h-4 text-[#0b5394] dark:text-sky-400" />
+                      <span>Ver / Descargar</span>
                     </button>
                   </div>
                 </div>
-              )}
-            </div>
+
+                {/* Nota suave en azul */}
+                <div className="p-4 rounded-xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/70 text-xs text-blue-900 dark:text-sky-200 leading-relaxed text-center">
+                  Una vez firmados sus documentos, presente su solicitud junto a su Bachiller o Historial Académico en <strong>Mesa de Partes Virtual</strong>.
+                </div>
+
+                {/* Dos botones inferiores */}
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedExpForVer(null);
+                      onSelectSection?.('est-mis-proyectos');
+                    }}
+                    className="w-full sm:w-auto px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold transition-colors"
+                  >
+                    Ver en Mis Proyectos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateToMesaPartes(proyectoCreadoInfo.id, 'FUT_DESIGNACION_ASESOR')}
+                    className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#0b5394] hover:bg-[#083e70] text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-colors"
+                  >
+                    <span>Ir a Mesa de Partes Virtual</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
+        </div>
 
         {/* Modal Seleccionar Docente Asesor */}
         {docentePickerOpen && (
@@ -1723,15 +1709,14 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                         </p>
                       </div>
                       <span
-                        className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-bold ${
-                          bloqueado ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
-                        }`}
+                        className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-bold ${bloqueado ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
+                          }`}
                       >
                         {noDisp
                           ? 'NO DISPONIBLE'
                           : excede
-                          ? `Tope ${doc.asesorias_activas}/${doc.tope_asesorias ?? 3}`
-                          : `DISPONIBLE (${doc.asesorias_activas}/${doc.tope_asesorias ?? 3})`}
+                            ? `Tope ${doc.asesorias_activas}/${doc.tope_asesorias ?? 3}`
+                            : `DISPONIBLE (${doc.asesorias_activas}/${doc.tope_asesorias ?? 3})`}
                       </span>
                     </button>
                   );
@@ -1762,8 +1747,8 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
     section === 'est-presentar-parcial'
       ? 'PARCIAL'
       : section === 'est-presentar-final'
-      ? 'FINAL'
-      : 'PROYECTO';
+        ? 'FINAL'
+        : 'PROYECTO';
 
   const handleConfirmUploadAction = async () => {
     if (!uploadModalTarget || isUploadingFile) return;
@@ -1851,17 +1836,36 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
             variant: 'success'
           });
         } else {
-          dbService.subirInformeFinalTesista(expediente.id, {
-            archivoNombre: cleanFileName,
-            archivoUrl: uploadRes.url,
-            hashSha256: uploadRes.hashSha256,
-            paginas: 98
-          });
-          emitAppToast({
-            title: 'Informe Final Cargado',
-            message: `"${cleanFileName}" registrado para evaluación.`,
-            variant: 'success'
-          });
+          const sustActual = dbService.getSustentacionByExpediente(expediente.id);
+          const esSubsanacionFinal =
+            sustActual?.aptitud_jurado === 'NO_APTO' ||
+            expediente.subactividad_etapa5 === 'SUBSANACION_INFORME_FINAL';
+          if (esSubsanacionFinal) {
+            dbService.subsanarInformeFinalTesista(
+              expediente.id,
+              cleanFileName,
+              uploadResumen || 'Subsanación de observaciones formuladas por el Jurado Evaluador.',
+              uploadRes.url,
+              uploadRes.hashSha256
+            );
+            emitAppToast({
+              title: 'Subsanación Enviada al Jurado',
+              message: `"${cleanFileName}" registrado para nueva revisión del Jurado Evaluador.`,
+              variant: 'success'
+            });
+          } else {
+            dbService.subirInformeFinalTesista(expediente.id, {
+              archivoNombre: cleanFileName,
+              archivoUrl: uploadRes.url,
+              hashSha256: uploadRes.hashSha256,
+              paginas: 98
+            });
+            emitAppToast({
+              title: 'Informe Final Cargado',
+              message: `"${cleanFileName}" registrado para evaluación.`,
+              variant: 'success'
+            });
+          }
         }
       }
 
@@ -1895,8 +1899,8 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
               {mode === 'PROYECTO'
                 ? 'PRESENTAR PROYECTO (ANTEPROYECTO)'
                 : mode === 'PARCIAL'
-                ? 'PRESENTAR INFORME PARCIAL'
-                : 'PRESENTAR INFORME FINAL'}
+                  ? 'PRESENTAR INFORME PARCIAL'
+                  : 'PRESENTAR INFORME FINAL'}
             </span>
           </h2>
           <span className="font-mono text-xs bg-white/15 border border-white/25 px-2.5 py-0.5 rounded-full font-bold">
@@ -1905,12 +1909,21 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
         </div>
 
         {mode === 'PROYECTO' && (
-          <div className="m-4 p-3 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200 text-xs flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-            <p className="font-bold">
-              IMPORTANTE: Verifique detenidamente su archivo antes de subirlo. Una vez enviado, no podrá ser modificado, ya que ingresará al proceso de revisión por el jurado.
-            </p>
-          </div>
+          ownExpedientes.length > 0 && presentadosCount >= ownExpedientes.length ? (
+            <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-[11px] flex items-center gap-2">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span className="font-semibold">
+                Anteproyecto enviado — En evaluación según etapa del proceso.
+              </span>
+            </div>
+          ) : (
+            <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-[11px] flex items-center gap-2">
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              <span className="font-semibold">
+                Verifique su archivo PDF antes de enviarlo; una vez registrado no podrá modificarse.
+              </span>
+            </div>
+          )
         )}
 
         <div className="overflow-x-auto">
@@ -1934,8 +1947,20 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                   exp.proyecto_nombre || (exp.proyecto_url ? exp.proyecto_url.split('/').pop() : undefined);
                 let archivoHashActual: string | undefined = exp.proyecto_hash_sha256;
                 let targetNum: 1 | 2 | 3 = 1;
+                let observadoPorAsesor = false;
+                let observacionAsesorTexto = '';
+                let enRevisionAsesor = false;
 
-                if (mode === 'PARCIAL') {
+                if (mode === 'PROYECTO') {
+                  const vboProy = exp.vbo_asesor_proyecto;
+                  if (vboProy && !vboProy.emitido && vboProy.comentarios) {
+                    observadoPorAsesor = true;
+                    observacionAsesorTexto = vboProy.comentarios;
+                  } else if (exp.estado_expediente === 'OBSERVADO' && exp.etapa_actual === 2) {
+                    observadoPorAsesor = true;
+                    observacionAsesorTexto = vboProy?.comentarios || exp.comentarios_recientes || '';
+                  }
+                } else if (mode === 'PARCIAL') {
                   const pending = ([1, 2, 3] as const).find(n => {
                     const i = infs.find(x => x.numero_informe === n);
                     return !i || i.conformidad_asesor !== 'APROBADO';
@@ -1947,12 +1972,26 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                   });
                   const inf = infs.find(x => x.numero_informe === targetNum);
                   yaSubido = Boolean(inf?.archivo_url && inf.conformidad_asesor === 'APROBADO');
+                  observadoPorAsesor = inf?.conformidad_asesor === 'OBSERVADO';
+                  observacionAsesorTexto = inf?.comentarios_asesor || '';
+                  enRevisionAsesor = Boolean(inf?.archivo_url) && inf?.conformidad_asesor === 'PENDIENTE';
                   archivoUrlActual = inf?.archivo_url;
                   archivoNombreActual = inf?.nombre_archivo || (inf?.archivo_url ? inf.archivo_url.split('/').pop() : undefined);
                   archivoHashActual = undefined;
                 } else if (mode === 'FINAL') {
-                  permiso = validarPermisoYPrecondicion('E5_SUBIR_INFORME_FINAL', currentUser.rol, exp, { informes: infs });
+                  const sust = dbService.getSustentacionByExpediente(exp.id);
+                  permiso = validarPermisoYPrecondicion('E5_SUBIR_INFORME_FINAL', currentUser.rol, exp, { informes: infs, sust });
                   yaSubido = Boolean(exp.informe_final_url);
+                  const vboFin = exp.vbo_asesor_informe_final;
+                  if (vboFin && !vboFin.emitido && vboFin.comentarios) {
+                    observadoPorAsesor = true;
+                    observacionAsesorTexto = vboFin.comentarios;
+                  } else if (sust?.aptitud_jurado === 'NO_APTO') {
+                    observadoPorAsesor = true;
+                    observacionAsesorTexto = sust.observaciones_aptitud?.[0] || 'Observado por el Jurado Evaluador. Debe presentar subsanación.';
+                  } else if (yaSubido && !vboFin?.emitido) {
+                    enRevisionAsesor = true;
+                  }
                   archivoUrlActual = exp.informe_final_url;
                   archivoNombreActual =
                     exp.informe_final_nombre || (exp.informe_final_url ? exp.informe_final_url.split('/').pop() : undefined);
@@ -1970,6 +2009,49 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                     </td>
                     <td className="py-3 px-4">
                       <p className="font-bold text-slate-900 dark:text-white">{exp.titulo}</p>
+                      {mode === 'PARCIAL' && exp.etapa_actual >= 4 && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {([1, 2, 3] as const).map(n => {
+                            const iNum = infs.find(x => x.numero_informe === n);
+                            const st = iNum?.conformidad_asesor || 'PENDIENTE';
+                            const cls =
+                              st === 'APROBADO'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : st === 'OBSERVADO'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                  : iNum?.archivo_url
+                                    ? 'bg-blue-50 text-[#0b5394] border-blue-200'
+                                    : 'bg-slate-50 text-slate-500 border-slate-200';
+                            const lbl =
+                              st === 'APROBADO'
+                                ? 'Aprobado'
+                                : st === 'OBSERVADO'
+                                  ? 'Observado'
+                                  : iNum?.archivo_url
+                                    ? 'En revisión'
+                                    : 'Pendiente';
+                            return (
+                              <span
+                                key={n}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${cls}`}
+                              >
+                                Inf. {n}: {lbl}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {observadoPorAsesor && observacionAsesorTexto && (
+                        <div className="mt-2 px-2.5 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                          <div className="min-w-0">
+                            <span className="font-bold">
+                              Observación del Asesor{mode === 'PARCIAL' ? ` (Informe N° ${targetNum})` : ''}:{' '}
+                            </span>
+                            <span>{observacionAsesorTexto}</span>
+                          </div>
+                        </div>
+                      )}
                       {archivoNombreActual && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
                           <span className="inline-flex items-center gap-1 font-mono text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
@@ -2006,17 +2088,50 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                       )}
                     </td>
                     <td className="py-3 px-4">
-                      {anteproyectoBloqueado ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 font-bold text-[10px]">
-                          <Lock className="w-3 h-3" /> INMUTABLE (EN REVISIÓN)
+                      {observadoPorAsesor ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 font-bold text-[10px]">
+                          <AlertTriangle className="w-3 h-3 text-amber-600" />
+                          {mode === 'PARCIAL' ? `INFORME N° ${targetNum} OBSERVADO` : mode === 'FINAL' && dbService.getSustentacionByExpediente(exp.id)?.aptitud_jurado === 'NO_APTO' ? 'OBSERVADO POR JURADO' : 'OBSERVADO POR ASESOR'}
+                        </span>
+                      ) : enRevisionAsesor ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-[#0b5394] border border-blue-200 font-bold text-[10px]">
+                          <Clock className="w-3 h-3" />
+                          {mode === 'PARCIAL' ? `INFORME N° ${targetNum} • EN REVISIÓN` : 'EN REVISIÓN DEL ASESOR'}
+                        </span>
+                      ) : mode === 'FINAL' && !exp.vbo_asesor_informe_final?.emitido ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 font-bold text-[10px]">
+                          <Clock className="w-3 h-3 text-amber-600" /> EN ESPERA DE V°B° Y FIRMA DEL ASESOR
+                        </span>
+                      ) : mode === 'FINAL' && yaSubido ? (
+                        dbService.getSustentacionByExpediente(exp.id)?.aptitud_jurado === 'APTO' ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold text-[10px]">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" /> DECLARADO APTO PARA SUSTENTAR
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-[#0b5394] border border-blue-200 font-bold text-[10px]">
+                            <Clock className="w-3 h-3 text-[#0b5394]" /> PRESENTADO • EN EVALUACIÓN DE JURADOS
+                          </span>
+                        )
+                      ) : mode === 'FINAL' && exp.vbo_asesor_informe_final?.emitido ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold text-[10px]">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" /> V°B° ASESOR OTORGADO — HABILITADO
+                        </span>
+                      ) : mode === 'PROYECTO' && yaSubido ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold text-[10px]">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          {exp.etapa_actual >= 3 ? 'APROBADO POR ASESOR' : 'ENVIADO • EN REVISIÓN DEL ASESOR'}
+                        </span>
+                      ) : anteproyectoBloqueado ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" /> ENVIADO • EN REVISIÓN
                         </span>
                       ) : yaSubido ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">
-                          <CheckCircle2 className="w-3 h-3" /> PRESENTADO
+                          <CheckCircle2 className="w-3 h-3" /> {mode === 'PARCIAL' ? '3/3 APROBADOS' : 'PRESENTADO'}
                         </span>
                       ) : permiso.permitido ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-[#0b5394] border border-blue-200 font-bold text-[10px]">
-                          HABILITADO PARA SUBIR
+                          {mode === 'PARCIAL' ? `INFORME N° ${targetNum} — HABILITADO` : 'HABILITADO PARA SUBIR'}
                         </span>
                       ) : (
                         <div className="space-y-1">
@@ -2038,8 +2153,8 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                             mode === 'PROYECTO'
                               ? `Anteproyecto_${exp.codigo_std}.pdf`
                               : mode === 'PARCIAL'
-                              ? `Informe_Parcial_${targetNum}_${exp.codigo_std}.pdf`
-                              : `Informe_Final_${exp.codigo_std}.pdf`
+                                ? `Informe_Parcial_${targetNum}_${exp.codigo_std}.pdf`
+                                : `Informe_Final_${exp.codigo_std}.pdf`
                           );
                           setUploadResumen('');
                           setUploadModalTarget({
@@ -2048,10 +2163,23 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                             numeroInforme: mode === 'PARCIAL' ? targetNum : undefined
                           });
                         }}
-                        className="px-3.5 py-1.5 bg-[#0b5394] hover:bg-[#083e70] text-white font-bold rounded-lg text-xs inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs"
+                        className={`px-3.5 py-1.5 font-bold rounded-lg text-xs inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs text-white ${observadoPorAsesor
+                          ? 'bg-amber-600 hover:bg-amber-700'
+                          : 'bg-[#0b5394] hover:bg-[#083e70]'
+                          }`}
                       >
                         <Upload className="w-3.5 h-3.5" />
-                        <span>{anteproyectoBloqueado ? 'BLOQUEADO' : yaSubido ? 'REEMPLAZAR PDF' : 'SUBIR ARCHIVO'}</span>
+                        <span>
+                          {anteproyectoBloqueado || (mode === 'FINAL' && yaSubido && exp.vbo_asesor_informe_final?.emitido && !observadoPorAsesor)
+                            ? 'BLOQUEADO'
+                            : observadoPorAsesor
+                              ? 'SUBSANAR PDF'
+                              : mode === 'FINAL' && !exp.vbo_asesor_informe_final?.emitido
+                                ? (yaSubido ? 'ACTUALIZAR BORRADOR' : 'SUBIR BORRADOR')
+                                : enRevisionAsesor || yaSubido
+                                  ? 'REEMPLAZAR PDF'
+                                  : 'SUBIR ARCHIVO'}
+                        </span>
                       </button>
                     </td>
                   </tr>
@@ -2074,8 +2202,8 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                   {uploadModalTarget.tipo === 'PROYECTO'
                     ? 'ANTEPROYECTO'
                     : uploadModalTarget.tipo === 'PARCIAL'
-                    ? `INFORME PARCIAL N° ${uploadModalTarget.numeroInforme}`
-                    : 'INFORME FINAL'}
+                      ? `INFORME PARCIAL N° ${uploadModalTarget.numeroInforme}`
+                      : 'INFORME FINAL'}
                 </span>
               </h4>
               <button
@@ -2093,13 +2221,41 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
             </div>
             <div className="p-5 space-y-4 text-xs">
               {uploadModalTarget.tipo === 'PROYECTO' && (
-                <div className="p-3 rounded-lg bg-rose-50 border border-rose-300 text-rose-900 font-bold flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold flex items-start gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
                   <span>
-                    IMPORTANTE: Verifique detenidamente su archivo antes de subirlo. Una vez enviado, no podrá ser modificado, ya que ingresará al proceso de revisión por el jurado.
+                    Verifique su archivo PDF antes de enviarlo; una vez registrado no podrá modificarse.
                   </span>
                 </div>
               )}
+
+              {(() => {
+                let obsModal = '';
+                if (uploadModalTarget.tipo === 'PARCIAL') {
+                  const infM = dbService
+                    .getInformesByExpediente(uploadModalTarget.expediente.id)
+                    .find(x => x.numero_informe === (uploadModalTarget.numeroInforme || 1));
+                  if (infM?.conformidad_asesor === 'OBSERVADO' && infM.comentarios_asesor) {
+                    obsModal = infM.comentarios_asesor;
+                  }
+                } else if (uploadModalTarget.tipo === 'FINAL') {
+                  const vf = uploadModalTarget.expediente.vbo_asesor_informe_final;
+                  if (vf && !vf.emitido && vf.comentarios) obsModal = vf.comentarios;
+                } else if (uploadModalTarget.tipo === 'PROYECTO') {
+                  const vp = uploadModalTarget.expediente.vbo_asesor_proyecto;
+                  if (vp && !vp.emitido && vp.comentarios) obsModal = vp.comentarios;
+                }
+                if (!obsModal) return null;
+                return (
+                  <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">Observación del Asesor a subsanar:</p>
+                      <p className="mt-0.5">{obsModal}</p>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div
                 onDragOver={e => {
@@ -2112,13 +2268,12 @@ export const EstudianteGedipiPortal: React.FC<EstudianteGedipiPortalProps> = ({
                   setIsDragOverUpload(false);
                   if (!isUploadingFile) validateAndSelectPdfFile(e.dataTransfer.files?.[0] || null);
                 }}
-                className={`rounded-xl border-2 border-dashed p-4 text-center ${
-                  isDragOverUpload
-                    ? 'border-[#0b5ed7] bg-blue-50/70'
-                    : selectedUploadFile
+                className={`rounded-xl border-2 border-dashed p-4 text-center ${isDragOverUpload
+                  ? 'border-[#0b5ed7] bg-blue-50/70'
+                  : selectedUploadFile
                     ? 'border-emerald-400 bg-emerald-50/50'
                     : 'border-slate-300 bg-slate-50 dark:bg-slate-800/50'
-                }`}
+                  }`}
               >
                 <input
                   ref={modalFileInputRef}

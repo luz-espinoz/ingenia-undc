@@ -7,7 +7,8 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "verify-db": "tsx src/verify-db.ts"
+    "verify-db": "tsx src/verify-db.ts",
+    "create-a": " tsx src/apicreacionusuario correo giasn69@g,ai comtrañse "
   },
   "dependencies": {
     "cors": "^2.8.5",

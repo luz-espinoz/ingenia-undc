@@ -339,10 +339,10 @@ export const proyectosApi = {
     const cleanQ = String(q || '').trim().toLowerCase();
     const filtered = cleanQ
       ? (res.docentes || []).filter((d: any) =>
-          [d.nombre, d.especialidad, d.escuela, d.codigo_renacyt, d.orcid, d.email]
-            .filter(Boolean)
-            .some(v => String(v).toLowerCase().includes(cleanQ))
-        )
+        [d.nombre, d.especialidad, d.escuela, d.codigo_renacyt, d.orcid, d.email]
+          .filter(Boolean)
+          .some(v => String(v).toLowerCase().includes(cleanQ))
+      )
       : res.docentes || [];
     return { ok: true, count: filtered.length, docentes: filtered };
   },
@@ -371,7 +371,7 @@ export const proyectosApi = {
       method: 'PUT',
       body: JSON.stringify(payload)
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -418,6 +418,7 @@ export const proyectosApi = {
     tipo_financiamiento_id?: string | null;
     monto_financiamiento?: number | null;
     asesor_id?: string;
+    solicitar_designacion_ui?: boolean;
     coasesor_nombre?: string;
     coautor_nombre?: string;
     coautor_dni?: string;
@@ -441,7 +442,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({ ...payload, escuela_id: payload.escuela_id || payload.escuela_profesional_id })
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -558,7 +559,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify(payload)
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -576,7 +577,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({ proveido: proveido || '' })
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -596,7 +597,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify(payload)
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -623,7 +624,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify(payload)
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -639,7 +640,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({ proveido: proveido || '' })
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -668,7 +669,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify(payload)
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -690,7 +691,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify(payload || {})
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -710,7 +711,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify(payload)
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -727,7 +728,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({ proveido })
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -742,7 +743,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({ motivo })
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -760,7 +761,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({ estado, observacion })
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -788,7 +789,7 @@ export const proyectosApi = {
         body: formData
       }
     );
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -804,7 +805,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({})
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -827,7 +828,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({ observacion })
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -876,7 +877,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({ asesor_id: asesorId })
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -892,7 +893,7 @@ export const proyectosApi = {
     } catch {
       // ignore
     }
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -928,25 +929,25 @@ export const proyectosApi = {
     return data as
       | { ok: true; status: 'AUTHENTICATED'; token: string; user: any }
       | {
-          ok: true;
-          status: 'SOLICITUD_EN_TRAMITE';
-          id: string;
-          codigo_std: string | null;
-          estado_flujo: string;
-          motivo_observacion: string | null;
-          cargo_pdf_url: string | null;
-          nombres_apellidos?: string;
-        }
+        ok: true;
+        status: 'SOLICITUD_EN_TRAMITE';
+        id: string;
+        codigo_std: string | null;
+        estado_flujo: string;
+        motivo_observacion: string | null;
+        cargo_pdf_url: string | null;
+        nombres_apellidos?: string;
+      }
       | {
-          ok: true;
-          status: 'REQUIERE_SOLICITUD';
-          email: string;
-          nombre_google: string;
-          given_name?: string;
-          family_name?: string;
-          google_sub: string;
-          googlePrefillToken: string;
-        };
+        ok: true;
+        status: 'REQUIERE_SOLICITUD';
+        email: string;
+        nombre_google: string;
+        given_name?: string;
+        family_name?: string;
+        google_sub: string;
+        googlePrefillToken: string;
+      };
   },
 
   recuperarPasswordBackend: async (identifier: string) => {
@@ -989,7 +990,7 @@ export const proyectosApi = {
       err.estado_flujo = data?.estado_flujo;
       throw err;
     }
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return data as {
       ok: true;
@@ -1046,7 +1047,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({ proveido: proveido || '' })
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -1062,7 +1063,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({ motivo })
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -1088,7 +1089,7 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({})
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   },
@@ -1104,7 +1105,205 @@ export const proyectosApi = {
       method: 'POST',
       body: JSON.stringify({ motivo })
     });
-    await dbService.syncFromPostgres().catch(() => {});
+    await dbService.syncFromPostgres().catch(() => { });
+    notifyProyectosUpdated();
+    return res;
+  },
+
+  subirFormato01FirmadoAsesor: async (expedienteId: string, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    formData.append('filename', file.name);
+    const res = await apiFetchJson<{
+      ok: boolean;
+      expediente_id: string;
+      archivo_url: string;
+      nombre_archivo: string;
+      hash_sha256: string;
+      formato01_firma_asesor_pendiente: boolean;
+    }>(`/expedientes/${encodeURIComponent(expedienteId)}/formato-01/subir-firmado-asesor`, {
+      method: 'POST',
+      body: formData
+    });
+    await dbService.syncFromPostgres().catch(() => { });
+    notifyProyectosUpdated();
+    return res;
+  },
+
+  recordarObservacionMesaPartes: async (tramiteId: string) => {
+    const res = await apiFetchJson<{
+      ok: boolean;
+      tramite_id: string;
+      codigo_std: string;
+      mensaje: string;
+    }>(`/mesa-partes/${encodeURIComponent(tramiteId)}/recordar-observacion`, {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
+    await dbService.syncFromPostgres().catch(() => { });
+    notifyProyectosUpdated();
+    return res;
+  },
+
+  recordarObservacionSolicitudUsuario: async (solicitudId: string) => {
+    const res = await apiFetchJson<{
+      ok: boolean;
+      id: string;
+      codigo_std: string;
+      email: string;
+      mensaje: string;
+    }>(`/solicitudes-usuario/${encodeURIComponent(solicitudId)}/recordar-observacion`, {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
+    await dbService.syncFromPostgres().catch(() => { });
+    notifyProyectosUpdated();
+    return res;
+  },
+
+  subirDocumentoUiPdf: async (
+    expedienteId: string,
+    tipoDocumento: 'INFORME_TECNICO_ASESOR' | 'CONSTANCIA_NO_DUPLICIDAD' | 'INFORME_SUSTENTACION',
+    file: File
+  ) => {
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    formData.append('filename', file.name);
+    formData.append('tipoDocumento', tipoDocumento);
+    const res = await apiFetchJson<{
+      ok: boolean;
+      expediente_id: string;
+      tipo_documento: string;
+      archivo_url: string;
+      nombre_archivo: string;
+      hash_sha256: string;
+    }>(`/expedientes/${encodeURIComponent(expedienteId)}/documentos-ui/subir`, {
+      method: 'POST',
+      body: formData
+    });
+    await dbService.syncFromPostgres().catch(() => { });
+    notifyProyectosUpdated();
+    return res;
+  },
+
+  subirResolucionDecanalPdf: async (params: {
+    expedienteId?: string;
+    pasoId: string;
+    numeroResolucion: string;
+    codigoStd?: string;
+    firmante?: string;
+    file: File;
+  }) => {
+    const formData = new FormData();
+    formData.append('file', params.file, params.file.name);
+    formData.append('filename', params.file.name);
+    if (params.expedienteId) formData.append('expedienteId', params.expedienteId);
+    formData.append('pasoId', params.pasoId);
+    formData.append('numeroResolucion', params.numeroResolucion);
+    if (params.codigoStd) formData.append('codigoStd', params.codigoStd);
+    if (params.firmante) formData.append('firmante', params.firmante);
+    const res = await apiFetchJson<{
+      ok: boolean;
+      id: string;
+      filename: string;
+      originalName: string;
+      hashSha256: string;
+      url: string;
+    }>('/resoluciones/subir-firmada', {
+      method: 'POST',
+      body: formData
+    });
+    await dbService.syncFromPostgres().catch(() => { });
+    notifyProyectosUpdated();
+    return res;
+  },
+
+  habilitarAnteproyecto: async (expedienteId: string) => {
+    const res = await apiFetchJson<{
+      ok: boolean;
+      expediente_id: string;
+      etapa_actual: number;
+      fase_habilitada: string;
+    }>(`/expedientes/${encodeURIComponent(expedienteId)}/habilitar-anteproyecto`, {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
+    await dbService.syncFromPostgres().catch(() => { });
+    notifyProyectosUpdated();
+    return res;
+  },
+
+  fetchAdminUsuarios: () =>
+    apiFetchJson<{ ok: boolean; count: number; usuarios: any[] }>('/admin/usuarios'),
+
+  crearAdminUsuario: async (payload: {
+    nombre: string;
+    dni?: string;
+    email: string;
+    password: string;
+    rol: string;
+    facultad?: string;
+    escuela_profesional?: string;
+    categoria?: string;
+    especialidad?: string;
+  }) => {
+    const res = await apiFetchJson<{ ok: boolean; usuario: any }>('/admin/usuarios', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    await dbService.syncFromPostgres().catch(() => { });
+    notifyProyectosUpdated();
+    return res;
+  },
+
+  actualizarEstadoUsuario: async (userId: string, activo: boolean) => {
+    const res = await apiFetchJson<{ ok: boolean; id: string; activo: boolean; estado_gedipi: string }>(
+      `/admin/usuarios/${encodeURIComponent(userId)}/estado`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ activo })
+      }
+    );
+    await dbService.syncFromPostgres().catch(() => { });
+    notifyProyectosUpdated();
+    return res;
+  },
+
+  resetearPasswordUsuario: async (userId: string, password: string) => {
+    const res = await apiFetchJson<{ ok: boolean; id: string; email: string }>(
+      `/admin/usuarios/${encodeURIComponent(userId)}/reset-password`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ password })
+      }
+    );
+    return res;
+  },
+
+  programarSustentacionYElevarDecanato: async (
+    expedienteId: string,
+    payload: {
+      fecha: string;
+      hora: string;
+      lugar: string;
+      modalidad: 'PRESENCIAL' | 'VIRTUAL' | 'HIBRIDA';
+      numero_informe?: string;
+    }
+  ) => {
+    const res = await apiFetchJson<{
+      ok: boolean;
+      expedienteId: string;
+      numeroInforme: string;
+      informeUrl: string;
+      fecha_defensa: string;
+      hora_defensa: string;
+      lugar_defensa: string;
+      modalidad_defensa: string;
+    }>(`/sustentaciones/${encodeURIComponent(expedienteId)}/programar-y-elevar`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    await dbService.syncFromPostgres().catch(() => { });
     notifyProyectosUpdated();
     return res;
   }

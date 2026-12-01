@@ -104,7 +104,7 @@ export const tokenizarTituloSimilitud = (text: string): string[] =>
     .filter(w => w.length > 2 && !STOPWORDS_ES.has(w));
 
 /**
- * Motor unificado de cálculo de similitud léxica y semántica (BOT GEDIPI UNDC)
+ * Motor unificado de cálculo de similitud léxica y semántica (BOT INGENIA UNDC)
  * Consumido por DBService, TesistaDashboard y BotDuplicidadEngine.
  */
 export function calcularSimilitudPropuesta(
@@ -196,7 +196,7 @@ export function calcularSimilitudPropuesta(
     ? `ALERTA DE DUPLICIDAD DETECTADA (${maxSimilarity}%): El título propuesto presenta alta coincidencia con la tesis "${bestMatch?.titulo}" del repositorio institucional UNDC (Autor: ${bestMatch?.autor}, ${bestMatch?.ano}). Debe reformular el título y alcance.`
     : maxSimilarity > 20
     ? `SIMILITUD MODERADA (${maxSimilarity}%): Se detectaron coincidencias temáticas aceptables. Se recomienda validar con el Asesor.`
-    : 'BOT GEDIPI: Sin duplicidad detectada (<15%). Título original y apto para registro.';
+    : 'BOT INGENIA UNDC: Sin duplicidad detectada (<15%). Título original y apto para registro.';
 
   const originalidad = Number(Math.max(0, 100 - maxSimilarity).toFixed(1));
 

@@ -8,7 +8,10 @@ import {
   CheckCircle2,
   X,
   Inbox,
-  Search
+  Search,
+  AlertTriangle,
+  Bell,
+  ShieldCheck
 } from 'lucide-react';
 import { SolicitudUsuarioApiItem, TramiteMesaPartesItem, Usuario } from '../../types';
 import { dbService } from '../../services/db';
@@ -76,11 +79,11 @@ function formatTipoTramiteLabel(tipo: string): string {
 }
 
 function formatTabDocLabel(tipoDoc: string, index: number): string {
-  switch (tipoDoc) {
+  switch (String(tipoDoc || '').toUpperCase()) {
     case 'SUSTENTO_USUARIO':
       return '1. Sustento PDF';
     case 'FUT_DESIGNACION_ASESOR':
-      return '1. F.U.T. firmado';
+      return '1. F.U.T.';
     case 'FORMATO_01_FIRMADO':
       return '2. Formato 01';
     case 'BACHILLER_O_HISTORIAL':
@@ -90,11 +93,32 @@ function formatTabDocLabel(tipoDoc: string, index: number): string {
     case 'FUT_DESIGNACION_JURADO':
     case 'FUT_JURADO_FIRMADO':
       return '1. F.U.T. Jurado';
+    case 'COPIA_DNI':
+    case 'DNI':
+      return '2. Copia de DNI';
+    case 'ANTEPROYECTO_PDF':
+    case 'ANTEPROYECTO':
+    case 'PROYECTO_PDF':
+      return '3. Anteproyecto PDF';
+    case 'RESOLUCION_ASESOR':
+      return '4. RD de Asesor';
     case 'FUT_FECHA_SUSTENTACION':
     case 'FUT_SUSTENTACION_FIRMADO':
       return '1. F.U.T. Sustentación';
-    default:
-      return `Doc. ${index + 1}`;
+    case 'VOUCHER_TUPA_401':
+    case 'COMPROBANTE_PAGO':
+      return '2. Comprobante TUPA N° 401';
+    case 'CONSTANCIA_SIMILITUD':
+    case 'REPORTE_ANTIPLAGIO':
+    case 'CERTIFICADO_ANTIPLAGIO':
+      return '3. Constancia Similitud / Antiplagio';
+    case 'CONSTANCIA_BACHILLER_SUNEDU':
+    case 'BACHILLER_SUNEDU':
+      return '4. Constancia Bachiller SUNEDU';
+    default: {
+      const clean = String(tipoDoc || '').replace(/_/g, ' ').trim();
+      return clean ? `${index + 1}. ${clean}` : `Documento ${index + 1}`;
+    }
   }
 }
 
@@ -134,7 +158,7 @@ function mapSolicitudUsuarioToMesaPartesRow(sol: SolicitudUsuarioApiItem): Trami
     tipo_persona: 'PERSONA_NATURAL',
     dni_remitente: sol.dni_codigo,
     tipo_tramite: 'SOLICITUD_USUARIO' as any,
-    asunto: `Solicitud de creación de usuario GEDIPI — ${sol.nombres_apellidos} (${sol.escuela_profesional})`,
+    asunto: `Solicitud de creación de usuario INGENIA UNDC — ${sol.nombres_apellidos} (${sol.escuela_profesional})`,
     estado_std: estadoStd as any,
     motivo_observacion: sol.motivo_observacion || null,
     cargo_pdf_url: sol.cargo_pdf_url || '',
@@ -142,6 +166,71 @@ function mapSolicitudUsuarioToMesaPartesRow(sol: SolicitudUsuarioApiItem): Trami
     fecha_ingreso: sol.fecha_solicitud || new Date().toISOString(),
     fecha_derivacion: sol.fecha_derivacion || null
   } as any;
+}
+
+interface RequisitoCheckItem {
+  tipo: string;
+  label: string;
+  adjunto: boolean;
+  url?: string;
+}
+
+function evaluarRequisitosTramite(
+  t: TramiteMesaPartesItem & { es_solicitud_usuario?: boolean }
+): {
+  items: RequisitoCheckItem[];
+  adjuntosCount: number;
+  total: number;
+  completo: boolean;
+  faltantes: string[];
+} {
+  const archivos = Array.isArray(t.archivos_json) ? t.archivos_json : [];
+  const findDoc = (tipo: string) =>
+    archivos.find(a => String(a?.tipo_documento || '').toUpperCase() === tipo && Boolean(a?.archivo_url));
+
+  let defs: Array<{ tipo: string; label: string }> = [];
+  if (t.es_solicitud_usuario || (t.tipo_tramite as string) === 'SOLICITUD_USUARIO') {
+    defs = [{ tipo: 'SUSTENTO_USUARIO', label: 'Sustento / F.U.T. PDF' }];
+  } else if (t.tipo_tramite === 'FUT_DESIGNACION_ASESOR') {
+    defs = [
+      { tipo: 'FUT_DESIGNACION_ASESOR', label: 'F.U.T. firmado' },
+      { tipo: 'FORMATO_01_FIRMADO', label: 'Formato N° 1' },
+      { tipo: 'BACHILLER_O_HISTORIAL', label: 'Bachiller o Historial' }
+    ];
+  } else if (t.tipo_tramite === 'FUT_DESIGNACION_JURADO') {
+    defs = [{ tipo: 'FUT_DESIGNACION_JURADO', label: 'F.U.T. Designación de Jurado' }];
+  } else {
+    const modTit = String((t as any).modalidad_titulacion || '').toLowerCase();
+    const tieneSuneduAdj = Boolean(findDoc('CONSTANCIA_BACHILLER_SUNEDU') || findDoc('BACHILLER_SUNEDU'));
+    const requiereSunedu = Boolean(modTit && !modTit.includes('bachiller')) || tieneSuneduAdj;
+    defs = [
+      { tipo: 'FUT_FECHA_SUSTENTACION', label: 'F.U.T. Sustentación' },
+      { tipo: 'VOUCHER_TUPA_401', label: 'Comprobante TUPA N° 401' },
+      { tipo: 'CONSTANCIA_SIMILITUD', label: 'Constancia Similitud / Antiplagio' },
+      ...(requiereSunedu
+        ? [{ tipo: 'CONSTANCIA_BACHILLER_SUNEDU', label: 'Constancia Bachiller SUNEDU (Art. 28.d)' }]
+        : [])
+    ];
+  }
+
+  const items: RequisitoCheckItem[] = defs.map(d => {
+    const match = findDoc(d.tipo);
+    return {
+      tipo: d.tipo,
+      label: d.label,
+      adjunto: Boolean(match?.archivo_url),
+      url: match?.archivo_url
+    };
+  });
+  const adjuntosCount = items.filter(i => i.adjunto).length;
+  const faltantes = items.filter(i => !i.adjunto).map(i => i.label);
+  return {
+    items,
+    adjuntosCount,
+    total: items.length,
+    completo: faltantes.length === 0,
+    faltantes
+  };
 }
 
 export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
@@ -153,6 +242,7 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
   const [pillFiltro, setPillFiltro] = useState<PillFiltroIngresos>('TODOS');
   const [busqueda, setBusqueda] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [conformidadMap, setConformidadMap] = useState<Record<string, Record<string, boolean>>>({});
 
   // Modal visor con pestañas (PDFs + Cargo)
   const [visorTramite, setVisorTramite] = useState<TramiteMesaPartesItem | null>(null);
@@ -163,9 +253,21 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
     error: string | null;
   }>({ loading: false, url: null, error: null });
 
-  // Modal limpio de Observación con motivo obligatorio
+  // Modal limpio de Observación con motivo obligatorio y selección de documento(s) observado(s)
   const [observarTramite, setObservarTramite] = useState<TramiteMesaPartesItem | null>(null);
   const [motivoObservacion, setMotivoObservacion] = useState('');
+  const [tiposObservadosSel, setTiposObservadosSel] = useState<string[]>([]);
+
+  const abrirModalObservar = (
+    tramite: TramiteMesaPartesItem & { es_solicitud_usuario?: boolean; solicitud_usuario_id?: string },
+    motivoInicial = ''
+  ) => {
+    const ev = evaluarRequisitosTramite(tramite);
+    const faltantesTipos = ev.items.filter(i => !i.adjunto).map(i => i.tipo);
+    setObservarTramite(tramite);
+    setMotivoObservacion(motivoInicial);
+    setTiposObservadosSel(faltantesTipos);
+  };
 
   const sectionMode: 'mp-ingresos' | 'mp-derivados' | 'mp-observados' =
     activeSection === 'mp-derivados'
@@ -220,7 +322,12 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
       } else if (sectionMode === 'mp-observados') {
         if (t.estado_std !== 'OBSERVADO') return false;
       } else {
-        // Bandeja de Ingresos con pills: Todos, Pendientes, Subsanados
+        // Bandeja de Ingresos: mostrar ÚNICAMENTE los trámites pendientes de atención en Mesa de Partes
+        const esPendienteMp =
+          t.estado_std === 'INGRESADO' ||
+          t.estado_std === 'EN_REVISION_STD' ||
+          t.estado_std === 'SUBSANADO';
+        if (!esPendienteMp) return false;
         if (pillFiltro === 'PENDIENTES' && t.estado_std !== 'INGRESADO' && t.estado_std !== 'EN_REVISION_STD') {
           return false;
         }
@@ -375,7 +482,8 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
         });
       } else {
         const res = await proyectosApi.observarMesaPartes(observarTramite.id, {
-          motivo_observacion: motivoObservacion.trim()
+          motivo_observacion: motivoObservacion.trim(),
+          tipos_observados: tiposObservadosSel
         });
         emitAppToast({
           title: `Expediente ${res.codigo_std} observado`,
@@ -385,6 +493,7 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
       }
       setObservarTramite(null);
       setMotivoObservacion('');
+      setTiposObservadosSel([]);
       await loadBandeja();
       onRefreshDashboard?.();
     } catch (err: any) {
@@ -396,6 +505,65 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleRecordarObservacion = async (
+    t: TramiteMesaPartesItem & { es_solicitud_usuario?: boolean; solicitud_usuario_id?: string }
+  ) => {
+    setBusyId(t.id);
+    try {
+      if (t.es_solicitud_usuario && t.solicitud_usuario_id) {
+        const res = await proyectosApi.recordarObservacionSolicitudUsuario(t.solicitud_usuario_id);
+        emitAppToast({
+          title: 'Recordatorio enviado',
+          message: res.mensaje || `Se reenvió el aviso de observación a ${t.remitente_nombre}.`,
+          variant: 'success'
+        });
+      } else {
+        const res = await proyectosApi.recordarObservacionMesaPartes(t.id);
+        emitAppToast({
+          title: 'Tesista notificado nuevamente',
+          message: res.mensaje || `Se reenvió el recordatorio de subsanación para ${t.codigo_std}.`,
+          variant: 'success'
+        });
+      }
+      onRefreshDashboard?.();
+    } catch (err: any) {
+      emitAppToast({
+        title: 'No se pudo reenviar la notificación',
+        message: err?.message || 'Intente nuevamente.',
+        variant: 'warning'
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const toggleDocConforme = (tramiteId: string, tipoDoc: string) => {
+    setConformidadMap(prev => ({
+      ...prev,
+      [tramiteId]: {
+        ...(prev[tramiteId] || {}),
+        [tipoDoc]: !prev[tramiteId]?.[tipoDoc]
+      }
+    }));
+  };
+
+  const marcarTodosConformes = (tramiteId: string, items: RequisitoCheckItem[]) => {
+    const next: Record<string, boolean> = {};
+    items.forEach(i => {
+      if (i.adjunto) next[i.tipo] = true;
+    });
+    setConformidadMap(prev => ({ ...prev, [tramiteId]: next }));
+  };
+
+  const isTramiteVerificadoCompleto = (
+    t: TramiteMesaPartesItem & { es_solicitud_usuario?: boolean }
+  ) => {
+    const ev = evaluarRequisitosTramite(t);
+    if (!ev.completo) return false;
+    const checks = conformidadMap[t.id] || {};
+    return ev.items.every(i => i.adjunto && Boolean(checks[i.tipo]));
   };
 
   const tituloVista =
@@ -501,6 +669,8 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
                   t.estado_std === 'INGRESADO' ||
                   t.estado_std === 'SUBSANADO' ||
                   t.estado_std === 'EN_REVISION_STD';
+                const evalReq = evaluarRequisitosTramite(t);
+                const verificadoCompleto = isTramiteVerificadoCompleto(t);
 
                 return (
                   <tr key={t.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
@@ -535,17 +705,52 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
                         </span>
                         {t.titulo_proyecto ? ` · ${t.titulo_proyecto}` : ''}
                       </p>
+                      {t.estado_std === 'OBSERVADO' && t.motivo_observacion && (
+                        <p className="text-[11px] text-rose-700 dark:text-rose-300 mt-1 line-clamp-2 max-w-[290px]">
+                          <strong>Motivo:</strong> {t.motivo_observacion}
+                        </p>
+                      )}
                     </td>
 
                     <td className="py-3.5 px-4 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => openVisorTramite(t)}
-                        className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-[11px] inline-flex items-center gap-1.5 transition-colors"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-[#0b5394] dark:text-sky-400" />
-                        <span>Ver PDFs + Cargo</span>
-                      </button>
+                      <div className="flex flex-col items-start gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openVisorTramite(t)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-[11px] inline-flex items-center gap-1.5 transition-colors"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-[#0b5394] dark:text-sky-400" />
+                          <span>Ver PDFs + Cargo</span>
+                        </button>
+                        {esTurnoMesaPartes && (
+                          evalReq.completo ? (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                verificadoCompleto
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                                  : 'bg-blue-50 text-[#0b5394] border-blue-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800'
+                              }`}
+                            >
+                              {verificadoCompleto ? <ShieldCheck className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
+                              <span>
+                                {verificadoCompleto
+                                  ? `${evalReq.adjuntosCount}/${evalReq.total} verificados`
+                                  : `${evalReq.adjuntosCount}/${evalReq.total} adjuntos (por revisar)`}
+                              </span>
+                            </span>
+                          ) : (
+                            <span
+                              title={`Faltan: ${evalReq.faltantes.join(', ')}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800"
+                            >
+                              <AlertTriangle className="w-3 h-3" />
+                              <span>
+                                {evalReq.adjuntosCount}/{evalReq.total} · Falta: {evalReq.faltantes[0]}
+                              </span>
+                            </span>
+                          )
+                        )}
+                      </div>
                     </td>
 
                     <td className="py-3.5 px-4 whitespace-nowrap">
@@ -557,28 +762,67 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
                       {esTurnoMesaPartes ? (
                         <div className="inline-flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={busyId === t.id}
-                            onClick={() => void handleDerivarAUi(t)}
-                            className="px-3.5 py-1.5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-semibold text-xs inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
-                          >
-                            {busyId === t.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                            <span>Derivar a UI</span>
-                          </button>
+                          {!evalReq.completo ? (
+                            <button
+                              type="button"
+                              disabled
+                              title={`No se puede derivar: falta ${evalReq.faltantes.join(', ')}`}
+                              className="px-3.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-400 font-semibold text-xs inline-flex items-center gap-1.5 cursor-not-allowed"
+                            >
+                              <span>Incompleto</span>
+                            </button>
+                          ) : !verificadoCompleto ? (
+                            <button
+                              type="button"
+                              onClick={() => openVisorTramite(t)}
+                              title="Abra y verifique los PDFs en el checklist antes de derivar a UI"
+                              className="px-3.5 py-1.5 rounded-lg border border-[#0b5394] text-[#0b5394] dark:text-sky-300 dark:border-sky-400 hover:bg-blue-50 dark:hover:bg-slate-800 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Revisar para derivar</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busyId === t.id}
+                              onClick={() => void handleDerivarAUi(t)}
+                              className="px-3.5 py-1.5 rounded-lg bg-[#0b5394] hover:bg-[#083e70] text-white font-semibold text-xs inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                            >
+                              {busyId === t.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                              <span>Derivar a UI</span>
+                            </button>
+                          )}
 
                           <button
                             type="button"
                             disabled={busyId === t.id}
-                            onClick={() => {
-                              setObservarTramite(t);
-                              setMotivoObservacion('');
-                            }}
+                            onClick={() =>
+                              abrirModalObservar(
+                                t,
+                                evalReq.faltantes.length > 0
+                                  ? `Falta adjuntar documento obligatorio: ${evalReq.faltantes.join(', ')}.`
+                                  : ''
+                              )
+                            }
                             className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-rose-300 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-semibold text-xs transition-colors"
                           >
                             Observar
                           </button>
                         </div>
+                      ) : t.estado_std === 'OBSERVADO' ? (
+                        <button
+                          type="button"
+                          disabled={busyId === t.id}
+                          onClick={() => void handleRecordarObservacion(t)}
+                          className="px-3.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-200 font-semibold text-xs inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                        >
+                          {busyId === t.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Bell className="w-3.5 h-3.5" />
+                          )}
+                          <span>Volver a notificar</span>
+                        </button>
                       ) : (
                         <span className="text-slate-400 text-[11px]">—</span>
                       )}
@@ -657,10 +901,73 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
               )}
             </div>
 
+            {/* Checklist obligatorio de verificación de Mesa de Partes (antes de derivar) */}
+            {(() => {
+              const vAny = visorTramite as TramiteMesaPartesItem & {
+                es_solicitud_usuario?: boolean;
+                solicitud_usuario_id?: string;
+              };
+              const esPendienteVisor =
+                vAny.estado_std === 'INGRESADO' ||
+                vAny.estado_std === 'SUBSANADO' ||
+                vAny.estado_std === 'EN_REVISION_STD';
+              if (!esPendienteVisor) return null;
+              const ev = evaluarRequisitosTramite(vAny);
+              const checks = conformidadMap[vAny.id] || {};
+              const listoDerivar = ev.completo && ev.items.every(i => i.adjunto && Boolean(checks[i.tipo]));
+
+              return (
+                <div className="px-5 py-3 bg-blue-50/70 dark:bg-slate-800/80 border-b border-blue-200/80 dark:border-slate-700 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-[#0b5394] dark:text-sky-300 inline-flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Verificación documental obligatoria ({ev.adjuntosCount}/{ev.total})</span>
+                    </span>
+                    {ev.completo && !listoDerivar && (
+                      <button
+                        type="button"
+                        onClick={() => marcarTodosConformes(vAny.id, ev.items)}
+                        className="text-[11px] font-bold text-[#0b5394] dark:text-sky-400 hover:underline"
+                      >
+                        Marcar todos conformes
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {ev.items.map(item => {
+                      const checked = Boolean(checks[item.tipo]);
+                      return (
+                        <label
+                          key={item.tipo}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                            !item.adjunto
+                              ? 'bg-rose-50 text-rose-700 border-rose-200 cursor-not-allowed'
+                              : checked
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300 cursor-pointer'
+                              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 cursor-pointer'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!item.adjunto}
+                            checked={checked}
+                            onChange={() => toggleDocConforme(vAny.id, item.tipo)}
+                            className="accent-emerald-600"
+                          />
+                          <span>{item.label}</span>
+                          {!item.adjunto && <span className="text-[10px] font-black uppercase">(Falta)</span>}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Área del documento PDF */}
             <div className="p-4 flex-1 bg-slate-100 dark:bg-slate-950 overflow-y-auto">
               {blobState.loading ? (
-                <div className="h-[62vh] flex items-center justify-center gap-2 text-xs text-slate-500">
+                <div className="h-[54vh] flex items-center justify-center gap-2 text-xs text-slate-500">
                   <Loader2 className="w-5 h-5 animate-spin text-[#0b5394]" />
                   <span>Cargando documento PDF...</span>
                 </div>
@@ -668,22 +975,78 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
                 <iframe
                   src={blobState.url}
                   title={activeTabObj?.filename || 'Visor PDF'}
-                  className="w-full h-[64vh] rounded-xl border border-slate-200 dark:border-slate-800 bg-white"
+                  className="w-full h-[56vh] rounded-xl border border-slate-200 dark:border-slate-800 bg-white"
                 />
               ) : (
-                <div className="h-[62vh] flex items-center justify-center text-xs text-slate-500">
+                <div className="h-[54vh] flex items-center justify-center text-xs text-slate-500">
                   {blobState.error || 'Seleccione una pestaña para visualizar el documento.'}
                 </div>
               )}
             </div>
+
+            {/* Pie de decisión directa dentro del visor */}
+            {(() => {
+              const vAny = visorTramite as TramiteMesaPartesItem & {
+                es_solicitud_usuario?: boolean;
+                solicitud_usuario_id?: string;
+              };
+              const esPendienteVisor =
+                vAny.estado_std === 'INGRESADO' ||
+                vAny.estado_std === 'SUBSANADO' ||
+                vAny.estado_std === 'EN_REVISION_STD';
+              if (!esPendienteVisor) return null;
+              const ev = evaluarRequisitosTramite(vAny);
+              const listoDerivar = isTramiteVerificadoCompleto(vAny);
+
+              return (
+                <div className="px-5 py-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <p className="text-[11px] text-slate-500">
+                    {!ev.completo
+                      ? `Faltan documentos (${ev.faltantes.join(', ')}). Observe el trámite para que el tesista lo complete.`
+                      : !listoDerivar
+                      ? 'Revise cada PDF y marque las casillas de conformidad para habilitar la derivación a UI.'
+                      : 'Todos los requisitos verificados y conformes. Listo para derivar a la Unidad de Investigación.'}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVisorTramite(null);
+                        abrirModalObservar(
+                          vAny,
+                          ev.faltantes.length > 0
+                            ? `Falta adjuntar documento obligatorio: ${ev.faltantes.join(', ')}.`
+                            : ''
+                        );
+                      }}
+                      className="px-3.5 py-2 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold"
+                    >
+                      Observar y notificar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!listoDerivar || busyId === vAny.id}
+                      onClick={async () => {
+                        await handleDerivarAUi(vAny);
+                        setVisorTramite(null);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-[#0b5394] hover:bg-[#083e70] disabled:bg-slate-300 disabled:text-slate-500 text-white font-bold inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      {busyId === vAny.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Derivar a UI</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
 
-      {/* MODAL LIMPIO DE OBSERVACIÓN CON MOTIVO OBLIGATORIO */}
+      {/* MODAL LIMPIO DE OBSERVACIÓN CON MOTIVO OBLIGATORIO Y DOCUMENTOS ESPECÍFICOS */}
       {observarTramite && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setObservarTramite(null)}
         >
           <div
@@ -709,6 +1072,50 @@ export const MesaPartesBandejaTabla: React.FC<MesaPartesBandejaTablaProps> = ({
             </div>
 
             <div className="p-5 space-y-4 text-xs">
+              {(() => {
+                const reqItemsObs = evaluarRequisitosTramite(observarTramite).items;
+                if (reqItemsObs.length === 0) return null;
+                return (
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                      ¿Qué documento(s) debe corregir / volver a subir?
+                    </label>
+                    <p className="text-[11px] text-slate-500 mb-2">
+                      Solo se volverá a pedir el PDF de los documentos que marques aquí.
+                    </p>
+                    <div className="space-y-1.5">
+                      {reqItemsObs.map(item => {
+                        const checked = tiposObservadosSel.includes(item.tipo);
+                        return (
+                          <label
+                            key={item.tipo}
+                            className={`flex items-center gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                              checked
+                                ? 'border-rose-300 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200'
+                                : 'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setTiposObservadosSel(prev =>
+                                  prev.includes(item.tipo)
+                                    ? prev.filter(x => x !== item.tipo)
+                                    : [...prev, item.tipo]
+                                )
+                              }
+                              className="w-4 h-4 accent-rose-600 rounded"
+                            />
+                            <span className="font-semibold">{item.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Motivo de la observación *

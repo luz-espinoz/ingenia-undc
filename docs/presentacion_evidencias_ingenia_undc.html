@@ -1,0 +1,1778 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Presentación de Evidencias — INGENIA UNDC</title>
+  <style>
+    :root {
+      --undc-blue: #0b5394;
+      --undc-dark: #083e70;
+      --undc-deep: #062b50;
+      --undc-bright: #0b5ed7;
+      --undc-gold: #d97706;
+      --undc-gold-light: #f59e0b;
+      --bg-canvas: #eef3fa;
+      --slide-bg: #f4f7fc;
+      --text-main: #0b2545;
+      --text-muted: #475569;
+      --border-soft: #e2e8f0;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
+      background: #dbe6f5;
+      color: var(--text-main);
+      min-height: 100vh;
+    }
+
+    /* Barra de herramientas superior (oculta al imprimir / exportar PDF) */
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: #083e70;
+      color: #fff;
+      padding: 10px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: 0 4px 18px rgba(6, 43, 80, 0.25);
+      border-bottom: 3px solid var(--undc-gold);
+    }
+
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .toolbar-title {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+    }
+
+    .toolbar-sub {
+      font-size: 11px;
+      color: #bfdbfe;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.12);
+      color: #fff;
+      padding: 7px 13px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover {
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    .btn-primary {
+      background: #ffffff;
+      color: var(--undc-blue);
+      border-color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: #eff6ff;
+    }
+
+    .btn-gold {
+      background: var(--undc-gold);
+      border-color: var(--undc-gold);
+      color: #fff;
+    }
+
+    .btn-gold:hover {
+      background: #b45309;
+    }
+
+    .slide-counter {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.22);
+      color: #e0f2fe;
+    }
+
+    /* Contenedor de diapositivas 16:9 (1280 x 720) */
+    .deck {
+      padding: 24px 16px 48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 28px;
+    }
+
+    .deck.presentation-mode {
+      padding: 20px 16px;
+      min-height: calc(100vh - 64px);
+      justify-content: center;
+    }
+
+    .deck.presentation-mode .slide {
+      display: none;
+    }
+
+    .deck.presentation-mode .slide.active {
+      display: flex;
+    }
+
+    .slide {
+      width: 1280px;
+      height: 720px;
+      max-width: 100%;
+      background: var(--slide-bg);
+      border-radius: 10px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 20px 45px rgba(8, 62, 112, 0.18);
+      transform-origin: top center;
+    }
+
+    /* Ajuste responsivo en pantallas menores a 1320px */
+    @media screen and (max-width: 1320px) {
+      .slide {
+        width: 100%;
+        height: auto;
+        min-height: 540px;
+        aspect-ratio: 16 / 9;
+      }
+    }
+
+    /* Franja tricolor superior UNDC */
+    .top-stripe {
+      height: 8px;
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      flex-shrink: 0;
+    }
+
+    .stripe-1 { background: var(--undc-bright); }
+    .stripe-2 { background: var(--undc-blue); }
+    .stripe-3 { background: var(--undc-gold); }
+
+    /* Cabecera estándar de lámina */
+    .slide-header {
+      padding: 26px 48px 10px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 20px;
+      flex-shrink: 0;
+    }
+
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 2.2px;
+      text-transform: uppercase;
+      color: var(--undc-gold);
+      margin-bottom: 6px;
+    }
+
+    .slide-title {
+      font-size: 34px;
+      font-weight: 900;
+      color: var(--undc-dark);
+      line-height: 1.15;
+      letter-spacing: -0.5px;
+    }
+
+    .title-underline {
+      margin-top: 12px;
+      width: 112px;
+      height: 5px;
+      border-radius: 99px;
+      display: flex;
+      overflow: hidden;
+    }
+
+    .title-underline span:first-child {
+      flex: 1.2;
+      background: var(--undc-gold);
+    }
+
+    .title-underline span:last-child {
+      flex: 1;
+      background: var(--undc-bright);
+    }
+
+    .corner-badge {
+      background: #fff;
+      border: 1px solid #dbe4f0;
+      border-radius: 12px;
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 4px 12px rgba(8, 62, 112, 0.06);
+      flex-shrink: 0;
+    }
+
+    .corner-badge img {
+      width: 38px;
+      height: 38px;
+      object-fit: contain;
+    }
+
+    .corner-badge-text {
+      line-height: 1.15;
+    }
+
+    .corner-badge-text strong {
+      display: block;
+      font-size: 13px;
+      color: var(--undc-dark);
+      font-weight: 900;
+    }
+
+    .corner-badge-text span {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--undc-blue);
+    }
+
+    /* Cuerpo interno de lámina */
+    .slide-body {
+      flex: 1;
+      padding: 16px 48px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-height: 0;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 22px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .grid-left-wide {
+      display: grid;
+      grid-template-columns: 1.55fr 1fr;
+      gap: 24px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 26px 28px;
+      position: relative;
+      box-shadow: 0 6px 20px rgba(11, 83, 148, 0.05);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .card-top-accent {
+      position: absolute;
+      top: 0;
+      left: 26px;
+      width: 72px;
+      height: 5px;
+      border-radius: 0 0 4px 4px;
+    }
+
+    .accent-blue { background: var(--undc-bright); }
+    .accent-gold { background: var(--undc-gold); }
+    .accent-navy { background: var(--undc-dark); }
+
+    .card-left-accent {
+      position: relative;
+      padding-left: 24px;
+    }
+
+    .card-left-accent::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 14px;
+      bottom: 14px;
+      width: 5px;
+      border-radius: 4px;
+      background: var(--undc-bright);
+    }
+
+    .card-left-accent.gold::before {
+      background: var(--undc-gold);
+    }
+
+    .card-head-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .icon-circle {
+      width: 60px;
+      height: 60px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 24px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
+    .icon-circle.blue { background: var(--undc-bright); }
+    .icon-circle.gold { background: var(--undc-gold); }
+    .icon-circle.navy { background: var(--undc-dark); }
+
+    .num-watermark {
+      font-size: 46px;
+      font-weight: 900;
+      color: #e6ecf5;
+      line-height: 1;
+      user-select: none;
+    }
+
+    .card h3 {
+      font-size: 23px;
+      font-weight: 800;
+      color: var(--undc-dark);
+      margin-bottom: 10px;
+    }
+
+    .card p {
+      font-size: 16.5px;
+      line-height: 1.5;
+      color: #334155;
+    }
+
+    .card-compact {
+      padding: 18px 22px;
+    }
+
+    .card-compact h4 {
+      font-size: 17px;
+      font-weight: 800;
+      color: var(--undc-blue);
+      margin-bottom: 6px;
+    }
+
+    .card-compact.gold h4 {
+      color: #b45309;
+    }
+
+    .card-compact p {
+      font-size: 14.5px;
+      line-height: 1.45;
+      color: #334155;
+    }
+
+    /* Zonas interactivas para pegar o subir capturas */
+    .capture-frame {
+      background: #fff;
+      border: 1px solid #dbe4f0;
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      box-shadow: 0 6px 20px rgba(11, 83, 148, 0.05);
+    }
+
+    .capture-slot {
+      flex: 1;
+      min-height: 180px;
+      border: 2px dashed #93c5fd;
+      border-radius: 12px;
+      background: #f8fbff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 14px;
+      cursor: pointer;
+      position: relative;
+      overflow: hidden;
+      transition: all 0.15s ease;
+    }
+
+    .capture-slot:hover,
+    .capture-slot.selected-paste {
+      border-color: var(--undc-blue);
+      background: #eff6ff;
+    }
+
+    .capture-slot.has-image {
+      border-style: solid;
+      border-color: #cbd5e1;
+      padding: 0;
+      background: #0f172a;
+    }
+
+    .capture-slot img.preview-img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .capture-hint {
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      color: #475569;
+    }
+
+    .capture-hint strong {
+      font-size: 14px;
+      color: var(--undc-dark);
+    }
+
+    .capture-hint span {
+      font-size: 12px;
+      line-height: 1.4;
+      color: #64748b;
+    }
+
+    .capture-pill {
+      margin-top: 4px;
+      padding: 5px 12px;
+      border-radius: 99px;
+      background: var(--undc-blue);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .capture-remove {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      z-index: 5;
+      background: rgba(15, 23, 42, 0.8);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .capture-remove:hover {
+      background: #dc2626;
+    }
+
+    /* Footer de cada diapositiva */
+    .slide-footer {
+      padding: 10px 48px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: #64748b;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+
+    .page-num {
+      font-size: 15px;
+      font-weight: 900;
+      color: var(--undc-dark);
+    }
+
+    /* Diapositiva 1: Portada especial */
+    .cover-grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1.48fr 1fr;
+      min-height: 0;
+    }
+
+    .cover-left {
+      background: #ffffff;
+      padding: 48px 56px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .cover-brand {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .cover-brand img {
+      width: 82px;
+      height: 82px;
+      object-fit: contain;
+    }
+
+    .cover-brand-title {
+      font-size: 20px;
+      font-weight: 900;
+      color: var(--undc-dark);
+      line-height: 1.15;
+      letter-spacing: 0.3px;
+    }
+
+    .cover-main-title {
+      font-size: 46px;
+      font-weight: 900;
+      color: var(--undc-dark);
+      line-height: 1.08;
+      letter-spacing: -1px;
+      margin: 12px 0 8px;
+    }
+
+    .cover-subtitle {
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--undc-bright);
+      margin-bottom: 14px;
+    }
+
+    .cover-authors {
+      margin-top: 18px;
+      font-size: 17px;
+      font-weight: 700;
+      color: #1e293b;
+      line-height: 1.6;
+    }
+
+    .cover-area {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--undc-dark);
+    }
+
+    .cover-right {
+      background: var(--undc-dark);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 22px;
+      padding: 48px 46px;
+    }
+
+    .cover-right::before {
+      content: '';
+      position: absolute;
+      width: 340px;
+      height: 340px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.05);
+      top: -90px;
+      right: -80px;
+    }
+
+    .cover-right::after {
+      content: '';
+      position: absolute;
+      width: 320px;
+      height: 320px;
+      border-radius: 50%;
+      background: rgba(11, 94, 215, 0.25);
+      bottom: -110px;
+      left: -60px;
+    }
+
+    .pillar-pill {
+      position: relative;
+      z-index: 2;
+      background: #ffffff;
+      border-radius: 16px;
+      padding: 18px 22px;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16);
+    }
+
+    .pillar-icon {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      flex-shrink: 0;
+    }
+
+    .pillar-pill span {
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--undc-dark);
+    }
+
+    /* Diapositivas oscuras (14 Cierre & 15 Anexos) */
+    .slide.dark-slide {
+      background: var(--undc-dark);
+      color: #fff;
+    }
+
+    .dark-slide .eyebrow { color: #fcd34d; }
+    .dark-slide .slide-title { color: #ffffff; }
+    .dark-slide .slide-footer { color: #cbd5e1; }
+    .dark-slide .page-num { color: #ffffff; }
+
+    .dark-card {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 16px;
+      padding: 28px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .dark-card .card-top-accent {
+      background: #93c5fd;
+    }
+
+    .dark-card .num-watermark {
+      color: rgba(255, 255, 255, 0.15);
+    }
+
+    .dark-card h3 {
+      color: #ffffff;
+      font-size: 24px;
+      margin-bottom: 12px;
+    }
+
+    .dark-card p {
+      color: #e2e8f0;
+      font-size: 16.5px;
+      line-height: 1.55;
+    }
+
+    .tag-row {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      justify-content: center;
+      padding-right: 8px;
+    }
+
+    .tag-pill {
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 800;
+      color: #fff;
+      text-align: center;
+    }
+
+    .tag-pill.blue { background: var(--undc-bright); }
+    .tag-pill.gold { background: var(--undc-gold); }
+
+    /* Edición en línea discreta */
+    [contenteditable="true"]:hover {
+      outline: 1.5px dashed rgba(11, 94, 215, 0.4);
+      outline-offset: 3px;
+      border-radius: 4px;
+    }
+
+    [contenteditable="true"]:focus {
+      outline: 2px solid var(--undc-bright);
+      outline-offset: 3px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.9);
+      color: var(--undc-dark);
+    }
+
+    /* Estilos de impresión / exportación a PDF 16:9 */
+    @media print {
+      @page {
+        size: 1280px 720px;
+        margin: 0;
+      }
+
+      body {
+        background: #ffffff;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      .no-print {
+        display: none !important;
+      }
+
+      .deck {
+        padding: 0 !important;
+        gap: 0 !important;
+        display: block !important;
+      }
+
+      .deck.presentation-mode .slide {
+        display: flex !important;
+      }
+
+      .slide {
+        width: 1280px !important;
+        height: 720px !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        page-break-after: always;
+        break-after: page;
+        margin: 0 !important;
+      }
+
+      .slide:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+
+      .capture-remove {
+        display: none !important;
+      }
+
+      [contenteditable="true"] {
+        outline: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <input type="file" id="globalFileInput" accept="image/*" style="display: none" />
+
+  <header class="toolbar no-print">
+    <div class="toolbar-left">
+      <div>
+        <div class="toolbar-title">Presentación de Evidencias — INGENIA UNDC (16:9)</div>
+        <div class="toolbar-sub">Haz clic en cualquier recuadro para subir tu captura (o presiona Ctrl+V). Todo texto es editable.</div>
+      </div>
+    </div>
+    <div class="toolbar-actions">
+      <button class="btn" id="btnToggleMode" type="button">Modo Presentación</button>
+      <button class="btn" id="btnPrev" type="button" style="display: none">◀ Anterior</button>
+      <span class="slide-counter" id="slideCounter" style="display: none">1 / 15</span>
+      <button class="btn" id="btnNext" type="button" style="display: none">Siguiente ▶</button>
+      <button class="btn" id="btnResetText" type="button" title="Restaurar capturas">Limpiar capturas</button>
+      <button class="btn btn-gold" id="btnPrint" type="button">Guardar como PDF / Imprimir</button>
+    </div>
+  </header>
+
+  <main class="deck" id="deck">
+    <!-- SLIDE 1: PORTADA -->
+    <section class="slide active" data-slide="1">
+      <div class="top-stripe">
+        <div class="stripe-1"></div>
+        <div class="stripe-2"></div>
+        <div class="stripe-3"></div>
+      </div>
+      <div class="cover-grid">
+        <div class="cover-left">
+          <div class="cover-brand">
+            <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="Escudo UNDC" />
+            <div class="cover-brand-title" contenteditable="true">
+              UNIVERSIDAD NACIONAL<br />DE CAÑETE (UNDC)
+            </div>
+          </div>
+
+          <div>
+            <div class="eyebrow" contenteditable="true">PRÁCTICAS PREPROFESIONALES</div>
+            <h1 class="cover-main-title" contenteditable="true">
+              Sistema Web de Gestión de Investigación y Titulación
+            </h1>
+            <div class="cover-subtitle" contenteditable="true">Plataforma INGENIA UNDC — Pregrado</div>
+            <div class="title-underline"><span></span><span></span></div>
+
+            <div class="cover-authors" contenteditable="true">
+              • Luz Angelica Espinoza Salvador
+            </div>
+          </div>
+
+          <div class="cover-area" contenteditable="true">
+            Unidad de Investigación · Facultad de Ingeniería
+          </div>
+        </div>
+
+        <div class="cover-right">
+          <div class="pillar-pill">
+            <div class="pillar-icon" style="background: #0b5ed7">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+              </svg>
+            </div>
+            <span contenteditable="true">Flujo E1–E7</span>
+          </div>
+
+          <div class="pillar-pill">
+            <div class="pillar-icon" style="background: #0b5394">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" />
+              </svg>
+            </div>
+            <span contenteditable="true">Trámite STD & PDFs</span>
+          </div>
+
+          <div class="pillar-pill">
+            <div class="pillar-icon" style="background: #d97706">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <circle cx="6" cy="19" r="3" /><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" /><circle cx="18" cy="5" r="3" />
+              </svg>
+            </div>
+            <span contenteditable="true">Trazabilidad</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 2: PLAN Y CONTEXTO -->
+    <section class="slide" data-slide="2">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">PLAN Y CONTEXTO</div>
+          <h2 class="slide-title" contenteditable="true">Por qué la Unidad de Investigación necesita el sistema</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-top-accent accent-blue"></div>
+            <div class="card-head-row">
+              <div class="icon-circle blue">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <rect x="2" y="3" width="20" height="14" rx="2" /><line x1="8" y1="21" x2="16" y2="21" /><line x1="12" y1="17" x2="12" y2="21" />
+                </svg>
+              </div>
+              <div class="num-watermark">01</div>
+            </div>
+            <h3 contenteditable="true">Procesos en distintas áreas</h3>
+            <p contenteditable="true">
+              La Unidad de Investigación coordina expedientes entre Tesistas, Mesa de Partes (STD), Asesores, Comité de Investigación, Decanato, 3 Jurados y Biblioteca Central.
+            </p>
+          </div>
+
+          <div class="card">
+            <div class="card-top-accent accent-gold"></div>
+            <div class="card-head-row">
+              <div class="icon-circle gold">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" /><line x1="4" y1="22" x2="4" y2="15" />
+                </svg>
+              </div>
+              <div class="num-watermark">02</div>
+            </div>
+            <h3 contenteditable="true">Prioridad normativa</h3>
+            <p contenteditable="true">
+              El proyecto digitalizó el flujo completo de Pregrado (Etapas 1 a 7) bajo los reglamentos RCU N° 068-2026 y RCO N° 503-2025 para fortalecer el control y la trazabilidad.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>FUENTE · PLAN DE TRABAJO E IMPLEMENTACIÓN INGENIA UNDC</span>
+        <span class="page-num">02</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 3: TRABAJO REALIZADO -->
+    <section class="slide" data-slide="3">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">TRABAJO REALIZADO</div>
+          <h2 class="slide-title" contenteditable="true">Preparé el entorno de pruebas</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-top-accent accent-blue"></div>
+            <div class="card-head-row">
+              <div class="icon-circle blue">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+              </div>
+              <div class="num-watermark">01</div>
+            </div>
+            <h3 contenteditable="true">Revisión técnica</h3>
+            <p contenteditable="true">
+              Revisé el proyecto en React + TypeScript (Frontend), el servidor API REST en Node.js / Express (Backend), el esquema PostgreSQL y las reglas normativas.
+            </p>
+          </div>
+
+          <div class="card">
+            <div class="card-top-accent accent-gold"></div>
+            <div class="card-head-row">
+              <div class="icon-circle gold">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <rect x="2" y="2" width="20" height="8" rx="2" /><rect x="2" y="14" width="20" height="8" rx="2" /><line x1="6" y1="6" x2="6.01" y2="6" /><line x1="6" y1="18" x2="6.01" y2="18" />
+                </svg>
+              </div>
+              <div class="num-watermark">02</div>
+            </div>
+            <h3 contenteditable="true">Instancia local</h3>
+            <p contenteditable="true">
+              Levanté una instancia local (Frontend en puerto 5173 y API Backend en puerto 4000 con PostgreSQL) para validar cada etapa sin afectar producción.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>UNDC · UNIDAD DE INVESTIGACIÓN — INGENIA UNDC</span>
+        <span class="page-num">03</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: EVIDENCIA DE DESPLIEGUE -->
+    <section class="slide" data-slide="4">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">EVIDENCIA DE DESPLIEGUE</div>
+          <h2 class="slide-title" contenteditable="true">Ejecuté el sistema en entorno local</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="grid-left-wide">
+          <div class="capture-frame">
+            <div class="capture-slot" data-slot="slide4">
+              <div class="capture-hint">
+                <strong>Captura recomendada: Terminal / VS Code o Servicios activos</strong>
+                <span>Muestra el servidor Backend (`http://localhost:4000`, `ingenia_undc`) y Vite Frontend (`http://127.0.0.1:5173`) corriendo.</span>
+                <span class="capture-pill">Clic para subir imagen o Ctrl+V</span>
+              </div>
+            </div>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 18px;">
+            <div class="card card-compact card-left-accent" style="flex: 1; justify-content: center;">
+              <h4 contenteditable="true">Servicios locales</h4>
+              <p contenteditable="true">
+                La consola muestra el Frontend React/Vite (5173), el Backend Express API REST (4000) y la conexión activa a PostgreSQL (`ingenia_undc`).
+              </p>
+            </div>
+            <div class="card card-compact card-left-accent gold" style="flex: 1; justify-content: center;">
+              <h4 contenteditable="true">Utilidad para las pruebas</h4>
+              <p contenteditable="true">
+                Un entorno local controlado permite validar flujos completos, generación de PDFs binarios y diagnosticar consultas SQL al instante.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>UNDC · UNIDAD DE INVESTIGACIÓN — INGENIA UNDC</span>
+        <span class="page-num">04</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 5: EVIDENCIA DE BASE DE DATOS -->
+    <section class="slide" data-slide="5">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">EVIDENCIA DE BASE DE DATOS</div>
+          <h2 class="slide-title" contenteditable="true">Consulté la estructura en PostgreSQL</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="capture-frame" style="flex: 1.65;">
+          <div class="capture-slot" data-slot="slide5">
+            <div class="capture-hint">
+              <strong>Captura recomendada: pgAdmin 4 / psql o `/api/health/db`</strong>
+              <span>Muestra la base de datos `ingenia_undc` y sus tablas (`usuarios`, `expedientes_titulacion`, `documentos_expediente`, `jurados_asignados`, etc.).</span>
+              <span class="capture-pill">Clic para subir imagen o Ctrl+V</span>
+            </div>
+          </div>
+        </div>
+        <div class="grid-2" style="flex: 0.72;">
+          <div class="card card-compact card-left-accent" style="justify-content: center;">
+            <h4 contenteditable="true">Esquema relacional ingenia_undc</h4>
+            <p contenteditable="true">
+              La captura muestra las 34 tablas verificadas de PostgreSQL que respaldan usuarios, expedientes, resoluciones y auditoría OTI.
+            </p>
+          </div>
+          <div class="card card-compact card-left-accent gold" style="justify-content: center;">
+            <h4 contenteditable="true">Comprobación técnica</h4>
+            <p contenteditable="true">
+              Esta revisión confirma que las tablas, secuencias correlativas STD y restricciones relacionales están listas para las pruebas.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>UNDC · UNIDAD DE INVESTIGACIÓN — INGENIA UNDC</span>
+        <span class="page-num">05</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 6: EVIDENCIA DE ACCESO -->
+    <section class="slide" data-slide="6">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">EVIDENCIA DE ACCESO</div>
+          <h2 class="slide-title" contenteditable="true">Comprobé el acceso desde localhost</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="grid-left-wide">
+          <div class="capture-frame">
+            <div class="capture-slot" data-slot="slide6">
+              <div class="capture-hint">
+                <strong>Captura recomendada: Pantalla inicial de Login INGENIA UNDC</strong>
+                <span>Muestra el portal institucional con fondo de titulados, selector Portal INGENIA / Mesa de Partes (STD), Google Auth y Manuales.</span>
+                <span class="capture-pill">Clic para subir imagen o Ctrl+V</span>
+              </div>
+            </div>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 18px;">
+            <div class="card card-compact card-left-accent" style="flex: 1; justify-content: center;">
+              <h4 contenteditable="true">Acceso en local</h4>
+              <p contenteditable="true">
+                Abrí la portada de INGENIA UNDC, validé credenciales con hash Scrypt + token JWT y accedí al panel correspondiente por rol.
+              </p>
+            </div>
+            <div class="card card-compact card-left-accent gold" style="flex: 1; justify-content: center;">
+              <h4 contenteditable="true">Uso en la UNDC</h4>
+              <p contenteditable="true">
+                El inicio de sesión centralizado es el punto de entrada seguro para Tesistas, Asesores, Jurados, Mesa de Partes, Decanato y Biblioteca.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>UNDC · UNIDAD DE INVESTIGACIÓN — INGENIA UNDC</span>
+        <span class="page-num">06</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 7: EVIDENCIA DEL PANEL -->
+    <section class="slide" data-slide="7">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">EVIDENCIA DEL PANEL</div>
+          <h2 class="slide-title" contenteditable="true">Revisé el panel de control y notificaciones</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="capture-frame" style="flex: 1.65;">
+          <div class="capture-slot" data-slot="slide7">
+            <div class="capture-hint">
+              <strong>Captura recomendada: Panel principal (Unidad de Investigación o Tesista)</strong>
+              <span>Muestra el dashboard con barra lateral de pasos, contador de documentos oficiales y campana de notificaciones.</span>
+              <span class="capture-pill">Clic para subir imagen o Ctrl+V</span>
+            </div>
+          </div>
+        </div>
+        <div class="grid-2" style="flex: 0.72;">
+          <div class="card card-compact card-left-accent" style="justify-content: center;">
+            <h4 contenteditable="true">Indicadores por rol</h4>
+            <p contenteditable="true">
+              El panel consolida expedientes activos, la etapa actual (1–7), las alertas en la campana y el acceso rápido a documentos oficiales.
+            </p>
+          </div>
+          <div class="card card-compact card-left-accent gold" style="justify-content: center;">
+            <h4 contenteditable="true">Consulta inicial</h4>
+            <p contenteditable="true">
+              Sirve como punto de partida para que cada actor identifique de inmediato qué trámite requiere revisión, firma o emisión.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>UNDC · UNIDAD DE INVESTIGACIÓN — INGENIA UNDC</span>
+        <span class="page-num">07</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 8: EVIDENCIA DE MESA DE PARTES -->
+    <section class="slide" data-slide="8">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">EVIDENCIA DE TRÁMITE DOCUMENTARIO</div>
+          <h2 class="slide-title" contenteditable="true">Validé recepción en Mesa de Partes (STD)</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="capture-frame" style="flex: 1.65;">
+          <div class="capture-slot" data-slot="slide8">
+            <div class="capture-hint">
+              <strong>Captura recomendada: Bandeja de Mesa de Partes Virtual (STD)</strong>
+              <span>Muestra la revisión de los 4 requisitos de Etapa 1 (FUT, Formato 01, Anexo 2 similitud y Constancia Bachiller SUNEDU) y derivación.</span>
+              <span class="capture-pill">Clic para subir imagen o Ctrl+V</span>
+            </div>
+          </div>
+        </div>
+        <div class="grid-2" style="flex: 0.72;">
+          <div class="card card-compact card-left-accent" style="justify-content: center;">
+            <h4 contenteditable="true">Verificación de requisitos</h4>
+            <p contenteditable="true">
+              Mesa de Partes revisa los PDFs adjuntos, genera el código `STD-2026-NNNNN` con cargo oficial y deriva o solicita subsanación.
+            </p>
+          </div>
+          <div class="card card-compact card-left-accent gold" style="justify-content: center;">
+            <h4 contenteditable="true">Atención ordenada</h4>
+            <p contenteditable="true">
+              Asegura que ningún expediente pase a Unidad de Investigación sin cumplir los requisitos obligatorios de Pregrado.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>UNDC · UNIDAD DE INVESTIGACIÓN — INGENIA UNDC</span>
+        <span class="page-num">08</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 9: EVIDENCIA DE REGISTRO Y SIMILITUD -->
+    <section class="slide" data-slide="9">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">EVIDENCIA DE EVALUACIÓN</div>
+          <h2 class="slide-title" contenteditable="true">Validé similitud y designación de jurados</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="grid-left-wide">
+          <div class="capture-frame">
+            <div class="capture-slot" data-slot="slide9">
+              <div class="capture-hint">
+                <strong>Captura recomendada: Control de Similitud (RCO 503-2025) o Terna de Jurados</strong>
+                <span>Muestra el porcentaje de similitud (&lt;= 20%), propuesta del Comité (3 titulares + 2 accesitarios) o calificación individual de los 3 jurados.</span>
+                <span class="capture-pill">Clic para subir imagen o Ctrl+V</span>
+              </div>
+            </div>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 18px;">
+            <div class="card card-compact card-left-accent" style="flex: 1; justify-content: center;">
+              <h4 contenteditable="true">Reglas normativas</h4>
+              <p contenteditable="true">
+                El sistema aplica filtros RCO N° 503-2025 (umbral máximo 20% en Pregrado) y registra la evaluación de Presidente, Secretario y Vocal.
+              </p>
+            </div>
+            <div class="card card-compact card-left-accent gold" style="flex: 1; justify-content: center;">
+              <h4 contenteditable="true">Resultado de la prueba</h4>
+              <p contenteditable="true">
+                Comprobé la designación de asesor, propuesta de terna, dictamen del jurado y cálculo automático del promedio en sustentación.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>UNDC · UNIDAD DE INVESTIGACIÓN — INGENIA UNDC</span>
+        <span class="page-num">09</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 10: EVIDENCIA DOCUMENTAL PDF -->
+    <section class="slide" data-slide="10">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">EVIDENCIA DOCUMENTAL</div>
+          <h2 class="slide-title" contenteditable="true">Generé documentos y constancias PDF oficiales</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="capture-frame" style="flex: 1.65;">
+          <div class="capture-slot" data-slot="slide10">
+            <div class="capture-hint">
+              <strong>Captura recomendada: Visor de PDF oficial generado por el backend</strong>
+              <span>Muestra Resolución Decanal, Constancia F-M02.02-VRI-029 (Anexo 2), Acta de Sustentación, Autorización de Repositorio o Anexo 9.</span>
+              <span class="capture-pill">Clic para subir imagen o Ctrl+V</span>
+            </div>
+          </div>
+        </div>
+        <div class="grid-2" style="flex: 0.72;">
+          <div class="card card-compact card-left-accent" style="justify-content: center;">
+            <h4 contenteditable="true">Generación automática</h4>
+            <p contenteditable="true">
+              El backend genera PDFs binarios institucionales (`pdfGenerator.ts`) con datos reales del expediente, firmante y código de verificación.
+            </p>
+          </div>
+          <div class="card card-compact card-left-accent gold" style="justify-content: center;">
+            <h4 contenteditable="true">Respaldo institucional</h4>
+            <p contenteditable="true">
+              Cada documento emitido se almacena con hash SHA-256 y queda disponible para descarga directa en el historial del expediente.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>UNDC · UNIDAD DE INVESTIGACIÓN — INGENIA UNDC</span>
+        <span class="page-num">10</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 11: EVIDENCIA DE TRAZABILIDAD -->
+    <section class="slide" data-slide="11">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">EVIDENCIA DE TRAZABILIDAD</div>
+          <h2 class="slide-title" contenteditable="true">Seguí un expediente de inicio a fin (E1–E7)</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="capture-frame" style="flex: 1.65; display: grid; grid-template-columns: 180px 1fr; gap: 14px;">
+          <div class="tag-row">
+            <div class="tag-pill blue">Etapas 1 a 7</div>
+            <div class="tag-pill gold">Campana & OTI</div>
+          </div>
+          <div style="display: grid; grid-template-rows: 1fr 1fr; gap: 10px; min-height: 0;">
+            <div class="capture-slot" data-slot="slide11a" style="min-height: 110px;">
+              <div class="capture-hint">
+                <strong>Captura 1: Seguimiento del expediente (`STD-2026-00001`)</strong>
+                <span>Paso por Etapas 1–7, Repositorio ALICIA/RENATI y Anexo 9. (Clic o Ctrl+V)</span>
+              </div>
+            </div>
+            <div class="capture-slot" data-slot="slide11b" style="min-height: 110px;">
+              <div class="capture-hint">
+                <strong>Captura 2: Notificaciones en campana o Auditoría OTI SHA-256</strong>
+                <span>Historial completo de derivaciones y sellos digitales. (Clic o Ctrl+V)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="grid-2" style="flex: 0.72;">
+          <div class="card card-compact card-left-accent" style="justify-content: center;">
+            <h4 contenteditable="true">Cruce de registros</h4>
+            <p contenteditable="true">
+              Seguí un mismo expediente (`STD-2026-00001`) desde su registro inicial hasta la publicación en repositorio y entrega final (CEIF).
+            </p>
+          </div>
+          <div class="card card-compact card-left-accent gold" style="justify-content: center;">
+            <h4 contenteditable="true">Hallazgo y mejora aplicada</h4>
+            <p contenteditable="true">
+              Detecté el error SQL `fecha_carga` en `documentos_expediente` durante pruebas de subida PDF y se corrigió a `updated_at`, validando su guardado.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>EVIDENCIA · TRAZABILIDAD COMPLETA INGENIA UNDC</span>
+        <span class="page-num">11</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 12: APORTE A LA INSTITUCIÓN -->
+    <section class="slide" data-slide="12">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">APORTE A LA UNDC</div>
+          <h2 class="slide-title" contenteditable="true">Cómo apoya a la Unidad de Investigación</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="grid-3">
+          <div class="card">
+            <div class="card-top-accent accent-blue"></div>
+            <div class="card-head-row">
+              <div class="icon-circle blue">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                </svg>
+              </div>
+              <div class="num-watermark">01</div>
+            </div>
+            <h3 contenteditable="true">Control normativo</h3>
+            <p contenteditable="true">
+              Aplica automáticamente las reglas vigentes para Pregrado (RCU N° 068-2026 y RCO N° 503-2025), requisitos y plazos por etapa.
+            </p>
+          </div>
+
+          <div class="card">
+            <div class="card-top-accent accent-gold"></div>
+            <div class="card-head-row">
+              <div class="icon-circle gold">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
+                </svg>
+              </div>
+              <div class="num-watermark">02</div>
+            </div>
+            <h3 contenteditable="true">Agilidad interáreas</h3>
+            <p contenteditable="true">
+              Conecta en una sola plataforma a Tesistas, Mesa de Partes, Unidad de Investigación, Comité, Decanato, Jurados y Biblioteca.
+            </p>
+          </div>
+
+          <div class="card">
+            <div class="card-top-accent accent-navy"></div>
+            <div class="card-head-row">
+              <div class="icon-circle navy">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
+                </svg>
+              </div>
+              <div class="num-watermark">03</div>
+            </div>
+            <h3 contenteditable="true">Historial y auditoría</h3>
+            <p contenteditable="true">
+              Conserva cada resolución, acta, constancia PDF y bitácora con sello SHA-256 para evitar pérdidas de información.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>UNDC · UNIDAD DE INVESTIGACIÓN — INGENIA UNDC</span>
+        <span class="page-num">12</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 13: PRUEBAS REALIZADAS -->
+    <section class="slide" data-slide="13">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">PRUEBAS REALIZADAS</div>
+          <h2 class="slide-title" contenteditable="true">Qué validé en el entorno local</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-top-accent accent-blue"></div>
+            <div class="card-head-row">
+              <div class="icon-circle blue">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M12 5v14" /><path d="M5 12h14" />
+                </svg>
+              </div>
+              <div class="num-watermark">01</div>
+            </div>
+            <h3 contenteditable="true">Flujo completo E1–E7</h3>
+            <p contenteditable="true">
+              Registré un expediente de prueba, validé su paso por Mesa de Partes (STD), designación de asesor/jurados, calificación individual y emisión de actas.
+            </p>
+          </div>
+
+          <div class="card">
+            <div class="card-top-accent accent-gold"></div>
+            <div class="card-head-row">
+              <div class="icon-circle gold">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              </div>
+              <div class="num-watermark">02</div>
+            </div>
+            <h3 contenteditable="true">Verificación técnica y BD</h3>
+            <p contenteditable="true">
+              Comprobé los chequeos de `/api/health/db` en PostgreSQL (`ingenia_undc`), la generación real de PDFs oficiales y la compilación sin errores (`tsc && vite build`).
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>FUENTE · VALIDACIÓN DE SOFTWARE INGENIA UNDC</span>
+        <span class="page-num">13</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 14: CIERRE -->
+    <section class="slide dark-slide" data-slide="14">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">CIERRE</div>
+          <h2 class="slide-title" contenteditable="true">Qué aporté durante el desarrollo</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div class="grid-3">
+          <div class="dark-card">
+            <div class="card-top-accent"></div>
+            <div class="card-head-row">
+              <div class="icon-circle blue">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                </svg>
+              </div>
+              <div class="num-watermark">01</div>
+            </div>
+            <h3 contenteditable="true">Preparé</h3>
+            <p contenteditable="true">
+              Estructuré el entorno local Full-Stack (React, Express y PostgreSQL `ingenia_undc`) y documenté el acceso y los módulos de Pregrado.
+            </p>
+          </div>
+
+          <div class="dark-card">
+            <div class="card-top-accent"></div>
+            <div class="card-head-row">
+              <div class="icon-circle blue">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <circle cx="6" cy="18" r="3" /><circle cx="18" cy="6" r="3" /><circle cx="18" cy="18" r="3" /><line x1="8.5" y1="16.5" x2="15.5" y2="7.5" /><line x1="9" y1="18" x2="15" y2="18" />
+                </svg>
+              </div>
+              <div class="num-watermark">02</div>
+            </div>
+            <h3 contenteditable="true">Relacioné</h3>
+            <p contenteditable="true">
+              Integré los 8 roles académicos, la bandeja de Mesa de Partes (STD), la generación de formatos PDF y el seguimiento de notificaciones.
+            </p>
+          </div>
+
+          <div class="dark-card">
+            <div class="card-top-accent"></div>
+            <div class="card-head-row">
+              <div class="icon-circle blue">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" />
+                </svg>
+              </div>
+              <div class="num-watermark">03</div>
+            </div>
+            <h3 contenteditable="true">Validé</h3>
+            <p contenteditable="true">
+              Probé el recorrido completo de un expediente desde Etapa 1 hasta Etapa 7, corrigiendo incidencias de BD e interfaz en el entorno local.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>UNDC · UNIDAD DE INVESTIGACIÓN — INGENIA UNDC</span>
+        <span class="page-num">14</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 15: ANEXOS -->
+    <section class="slide dark-slide" data-slide="15">
+      <div class="top-stripe"><div class="stripe-1"></div><div class="stripe-2"></div><div class="stripe-3"></div></div>
+      <div class="slide-header">
+        <div>
+          <div class="eyebrow">CIERRE · ANEXOS</div>
+          <h2 class="slide-title" contenteditable="true">Evidencias de Pruebas y Trabajo Realizado</h2>
+          <div class="title-underline"><span></span><span></span></div>
+        </div>
+        <div class="corner-badge">
+          <img src="../public/logo-undc.png" onerror="this.src='../public/logo-undc.jpg'" alt="UNDC" />
+          <div class="corner-badge-text"><strong>INGENIA UNDC</strong><span>Pregrado UNDC</span></div>
+        </div>
+      </div>
+      <div class="slide-body">
+        <div style="display: grid; grid-template-columns: 1fr 1fr 0.9fr; gap: 22px; flex: 1; min-height: 0;">
+          <div class="capture-slot" data-slot="slide15a" style="background: rgba(255,255,255,0.08); border-color: rgba(147,197,253,0.5);">
+            <div class="capture-hint" style="color: #e2e8f0;">
+              <strong style="color: #fff;">Foto / Evidencia 1</strong>
+              <span style="color: #cbd5e1;">Foto realizando pruebas o implementación en oficina/laboratorio. (Clic o Ctrl+V)</span>
+            </div>
+          </div>
+          <div class="capture-slot" data-slot="slide15b" style="background: rgba(255,255,255,0.08); border-color: rgba(147,197,253,0.5);">
+            <div class="capture-hint" style="color: #e2e8f0;">
+              <strong style="color: #fff;">Foto / Evidencia 2</strong>
+              <span style="color: #cbd5e1;">Captura adicional de Manuales o Acta final generada. (Clic o Ctrl+V)</span>
+            </div>
+          </div>
+          <div class="dark-card" style="justify-content: center; text-align: center;">
+            <h3 contenteditable="true" style="font-size: 20px; margin-bottom: 14px;">Descripción de Evidencia</h3>
+            <p contenteditable="true" style="font-size: 15.5px;">
+              Se realizó el levantamiento de requerimientos, pruebas integrales del flujo de titulación Pregrado E1–E7 y verificación de documentos oficiales PDF en la plataforma INGENIA UNDC.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>UNDC · UNIDAD DE INVESTIGACIÓN — INGENIA UNDC</span>
+        <span class="page-num">15</span>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const STORAGE_PREFIX = 'ingenia_ppt_slot_';
+      const deck = document.getElementById('deck');
+      const slides = Array.from(document.querySelectorAll('.slide'));
+      const btnToggleMode = document.getElementById('btnToggleMode');
+      const btnPrev = document.getElementById('btnPrev');
+      const btnNext = document.getElementById('btnNext');
+      const slideCounter = document.getElementById('slideCounter');
+      const btnPrint = document.getElementById('btnPrint');
+      const btnResetText = document.getElementById('btnResetText');
+      const fileInput = document.getElementById('globalFileInput');
+
+      let presentationMode = false;
+      let currentIdx = 0;
+      let activeSlotEl = null;
+
+      function updatePresentationUI() {
+        slides.forEach((s, idx) => s.classList.toggle('active', idx === currentIdx));
+        slideCounter.textContent = `${currentIdx + 1} / ${slides.length}`;
+        btnPrev.style.display = presentationMode ? 'inline-flex' : 'none';
+        btnNext.style.display = presentationMode ? 'inline-flex' : 'none';
+        slideCounter.style.display = presentationMode ? 'inline-flex' : 'none';
+        deck.classList.toggle('presentation-mode', presentationMode);
+        btnToggleMode.textContent = presentationMode ? 'Ver Todas (Lista)' : 'Modo Presentación';
+      }
+
+      btnToggleMode.addEventListener('click', () => {
+        presentationMode = !presentationMode;
+        updatePresentationUI();
+      });
+
+      btnPrev.addEventListener('click', () => {
+        currentIdx = (currentIdx - 1 + slides.length) % slides.length;
+        updatePresentationUI();
+      });
+
+      btnNext.addEventListener('click', () => {
+        currentIdx = (currentIdx + 1) % slides.length;
+        updatePresentationUI();
+      });
+
+      document.addEventListener('keydown', e => {
+        if (!presentationMode) return;
+        const activeTag = (document.activeElement && document.activeElement.getAttribute('contenteditable')) === 'true';
+        if (activeTag) return;
+        if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+          currentIdx = (currentIdx + 1) % slides.length;
+          updatePresentationUI();
+        } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+          currentIdx = (currentIdx - 1 + slides.length) % slides.length;
+          updatePresentationUI();
+        }
+      });
+
+      btnPrint.addEventListener('click', () => {
+        window.print();
+      });
+
+      // Gestión de capturas en recuadros
+      const slots = Array.from(document.querySelectorAll('.capture-slot'));
+
+      function renderImageInSlot(slotEl, dataUrl) {
+        if (!slotEl.dataset.defaultHtml) {
+          slotEl.dataset.defaultHtml = slotEl.innerHTML;
+        }
+        slotEl.classList.add('has-image');
+        slotEl.innerHTML = '';
+        const img = document.createElement('img');
+        img.src = dataUrl;
+        img.className = 'preview-img';
+        img.alt = 'Captura de evidencia INGENIA UNDC';
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'capture-remove no-print';
+        removeBtn.textContent = 'Quitar';
+        removeBtn.addEventListener('click', ev => {
+          ev.stopPropagation();
+          slotEl.classList.remove('has-image');
+          slotEl.innerHTML = slotEl.dataset.defaultHtml || '';
+          try {
+            localStorage.removeItem(STORAGE_PREFIX + slotEl.dataset.slot);
+          } catch {}
+        });
+
+        slotEl.appendChild(img);
+        slotEl.appendChild(removeBtn);
+      }
+
+      function saveAndShowFile(slotEl, file) {
+        if (!file || !file.type.startsWith('image/')) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          if (!result) return;
+          renderImageInSlot(slotEl, result);
+          try {
+            localStorage.setItem(STORAGE_PREFIX + slotEl.dataset.slot, result);
+          } catch {
+            // Si supera cuota de localStorage, igual queda visible en memoria hasta imprimir
+          }
+        };
+        reader.readAsDataURL(file);
+      }
+
+      slots.forEach(slotEl => {
+        slotEl.dataset.defaultHtml = slotEl.innerHTML;
+        const saved = localStorage.getItem(STORAGE_PREFIX + slotEl.dataset.slot);
+        if (saved) {
+          renderImageInSlot(slotEl, saved);
+        }
+
+        slotEl.addEventListener('click', () => {
+          slots.forEach(s => s.classList.remove('selected-paste'));
+          slotEl.classList.add('selected-paste');
+          activeSlotEl = slotEl;
+          fileInput.value = '';
+          fileInput.click();
+        });
+
+        slotEl.addEventListener('dragover', e => {
+          e.preventDefault();
+          slotEl.classList.add('selected-paste');
+        });
+
+        slotEl.addEventListener('dragleave', () => {
+          slotEl.classList.remove('selected-paste');
+        });
+
+        slotEl.addEventListener('drop', e => {
+          e.preventDefault();
+          slotEl.classList.remove('selected-paste');
+          const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+          if (file) saveAndShowFile(slotEl, file);
+        });
+      });
+
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (file && activeSlotEl) {
+          saveAndShowFile(activeSlotEl, file);
+        }
+      });
+
+      // Permitir Ctrl+V en cualquier recuadro seleccionado (o el primero visible sin imagen)
+      document.addEventListener('paste', e => {
+        const items = e.clipboardData && e.clipboardData.items;
+        if (!items) return;
+        for (const item of items) {
+          if (item.type && item.type.startsWith('image/')) {
+            const target =
+              activeSlotEl ||
+              slots.find(s => !s.classList.contains('has-image') && s.offsetParent !== null) ||
+              slots[0];
+            if (target) {
+              e.preventDefault();
+              saveAndShowFile(target, item.getAsFile());
+            }
+            break;
+          }
+        }
+      });
+
+      btnResetText.addEventListener('click', () => {
+        slots.forEach(slotEl => {
+          slotEl.classList.remove('has-image', 'selected-paste');
+          if (slotEl.dataset.defaultHtml) {
+            slotEl.innerHTML = slotEl.dataset.defaultHtml;
+          }
+          try {
+            localStorage.removeItem(STORAGE_PREFIX + slotEl.dataset.slot);
+          } catch {}
+        });
+      });
+
+      updatePresentationUI();
+    })();
+  </script>
+</body>
+</html>

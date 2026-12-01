@@ -295,7 +295,7 @@ export const STDBandejaModal: React.FC<STDBandejaModalProps> = ({
                       </div>
                       <span className="text-[10px] text-slate-400 flex items-center gap-1">
                         <Clock className="w-3 h-3" />
-                        {item.fecha.substring(5, 16)}
+                        {String(item.fecha || (item as any).fecha_envio || (item as any).created_at || '').substring(5, 16)}
                       </span>
                     </div>
 

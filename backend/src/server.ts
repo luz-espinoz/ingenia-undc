@@ -16,7 +16,7 @@ import {
 import { seedInitialData } from './seed';
 import {
   saveGeneratedPdfToUploads,
-  buildFormatoF1PdfSpec,
+  saveFormato01PdfToUploads,
   buildFutDesignacionAsesorPdfSpec,
   generarPdfFormato01EnBlancoBuffer,
   generarPdfFutAsesorEnBlancoBuffer,
@@ -25,10 +25,15 @@ import {
   generarPdfResolucionJuradoOficialBuffer,
   generarPdfResolucionAprobacionProyectoOficialBuffer,
   generarPdfResolucionSustentacionOficialBuffer,
+  generarPdfConstanciaNoDuplicidadBuffer,
+  generarPdfConstanciaAptitudBuffer,
+  generarPdfInformeSustentacionBuffer,
+  generarPdfConstanciaSimilitudAnexo2Buffer,
+  generarPdfAutorizacionRepositorioBuffer,
   FutOficialUndcData,
   InstitutionalPdfSpec
 } from './utils/pdfGenerator';
-import { parseMultipartFormData, MAX_UPLOAD_BYTES } from './utils/uploadHelper';
+import { parseMultipartFormData, validateAndSavePdfBuffer, MAX_UPLOAD_BYTES } from './utils/uploadHelper';
 import { syncExpedienteRowToProyecto } from './services/proyectosService';
 import { createProyectosRouter } from './routes/proyectosRoutes';
 import { createMesaPartesYJuradoRouter } from './routes/mesaPartesYJuradoRoutes';
@@ -417,7 +422,7 @@ export async function runDatabaseDiagnostics() {
           sincronizacionMutaciones: 'POST http://localhost:4000/api/sync/:collection -> syncCollectionToPostgres()',
           indicadorTiempoReal: 'src/components/layout/Header.tsx -> GET http://localhost:4000/api/health',
           modulosConectados: [
-            { modulo: 'Autenticación y Solicitud de Cuenta GEDIPI', archivo: 'src/components/auth/LoginView.tsx', coleccion: 'users / solicitudes', estado: 'OK' },
+            { modulo: 'Autenticación y Solicitud de Cuenta INGENIA UNDC', archivo: 'src/components/auth/LoginView.tsx', coleccion: 'users / solicitudes', estado: 'OK' },
             { modulo: 'Decanato y Firma Digital de Resoluciones (RD)', archivo: 'src/components/dashboards/DecanatoDashboard.tsx', coleccion: 'resoluciones / expedientes / ferias', estado: 'OK' },
             { modulo: 'Unidad de Investigación (Titulación y FINFO)', archivo: 'src/components/dashboards/UnidadInvestigacionDashboard.tsx', coleccion: 'expedientes / ferias / solicitudes', estado: 'OK' },
             { modulo: 'Panel del Tesista (10 Pasos Secuenciales)', archivo: 'src/components/dashboards/TesistaDashboard.tsx', coleccion: 'expedientes / informes / sustentaciones', estado: 'OK' },
@@ -1960,7 +1965,7 @@ export function validarPermisoYPrecondicion(
       return { permitido: true };
     }
     case 'E2_VBO_ASESOR': {
-      const denied = allow(['Asesor / Coasesor'], 'otorgar V°B° al Proyecto de Tesis');
+      const denied = allow(['Asesor / Coasesor', 'Jurado Evaluador'], 'otorgar V°B° al Proyecto de Tesis');
       if (denied) return denied;
       if (!exp?.proyecto_url) return { permitido: false, rolEsperado: 'Tesista', motivo: 'Candado Etapa 2: El Tesista debe subir el PDF del Proyecto primero.' };
       return { permitido: true };
@@ -2007,7 +2012,7 @@ export function validarPermisoYPrecondicion(
       return { permitido: true };
     }
     case 'E2_PROPONER_TERNA_COMITE': {
-      const denied = allow(['Comité de Investigación'], 'proponer terna de Jurados');
+      const denied = allow(['Unidad de Investigación', 'Comité de Investigación'], 'proponer terna de Jurados');
       if (denied) return denied;
       if (!exp?.vbo_asesor_proyecto?.emitido) return { permitido: false, rolEsperado: 'Asesor / Coasesor', motivo: 'Candado Etapa 2: Requiere V°B° previo del Asesor.' };
       const tieneFut = Boolean(exp?.fut_jurado_url || exp?.solicitud_jurado_fut_data?.archivo_pdf_url);
@@ -2050,7 +2055,7 @@ export function validarPermisoYPrecondicion(
       return { permitido: true };
     }
     case 'E3_EMITIR_DICTAMEN_JURADO': {
-      const denied = allow(['Jurado Evaluador'], 'emitir dictamen de evaluación');
+      const denied = allow(['Jurado Evaluador', 'Asesor / Coasesor'], 'emitir dictamen de evaluación');
       if (denied) return denied;
       if ((exp?.etapa_actual || 1) < 3 && !rdJurado) return { permitido: false, rolEsperado: 'Decanato', motivo: 'Candado Etapa 3: Requiere RD de Jurados.' };
       return { permitido: true };
@@ -2072,9 +2077,9 @@ export function validarPermisoYPrecondicion(
       return { permitido: true };
     }
     case 'E4_EVALUAR_INFORME_PARCIAL':
-      return allow(['Asesor / Coasesor', 'Comité de Investigación'], 'aprobar Informes Parciales') || { permitido: true };
+      return allow(['Asesor / Coasesor', 'Jurado Evaluador', 'Comité de Investigación'], 'aprobar Informes Parciales') || { permitido: true };
     case 'E4_DESBLOQUEAR_ETAPA5': {
-      const denied = allow(['Unidad de Investigación'], 'habilitar Etapa 5');
+      const denied = allow(['Unidad de Investigación', 'Asesor / Coasesor'], 'habilitar Etapa 5');
       if (denied) return denied;
       const infs = extra?.informes || [];
       if (infs.length >= 3 && !infs.every((i: any) => i.conformidad_asesor === 'APROBADO') && !exp?.habilitado_informe_final) {
@@ -2085,7 +2090,7 @@ export function validarPermisoYPrecondicion(
     case 'E5_EMITIR_CONSTANCIA_SIMILITUD_ANEXO2':
       return allow(['Unidad de Investigación'], 'emitir Constancia Anexo 2 de Similitud') || { permitido: true };
     case 'E5_DICTAMINAR_APTITUD_JURADO':
-      return allow(['Jurado Evaluador'], 'emitir Dictamen de Aptitud') || { permitido: true };
+      return allow(['Jurado Evaluador', 'Asesor / Coasesor'], 'emitir Dictamen de Aptitud') || { permitido: true };
     case 'E5_EMITIR_RD_SUSTENTACION': {
       const denied = allow(['Decanato'], 'emitir RD de Sustentación');
       if (denied) return denied;
@@ -2096,7 +2101,7 @@ export function validarPermisoYPrecondicion(
     }
     case 'E6_CALIFICAR_SUSTENTACION':
     case 'E6_FIRMAR_HOJA_CONFORMIDAD':
-      return allow(['Jurado Evaluador'], 'calificar sustentación o firmar Hoja de Conformidad') || { permitido: true };
+      return allow(['Jurado Evaluador', 'Asesor / Coasesor'], 'calificar sustentación o firmar Hoja de Conformidad') || { permitido: true };
     case 'E7_PUBLICAR_REPOSITORIO_BIBLIOTECA':
       return allow(['Biblioteca Central'], 'publicar en ALICIA/RENATI y emitir Constancia de Repositorio') || { permitido: true };
     case 'E7_FIRMAR_ANEXO9_DEPENDENCIA': {
@@ -3360,7 +3365,7 @@ app.post('/api/resoluciones/generar-pdf', verifyMutationAuthMiddleware, async (r
       bannerTitle: 'UNIVERSIDAD NACIONAL DE CAÑETE',
       bannerSubtitle: 'FACULTAD DE INGENIERÍA - DESPACHO DECANAL (LICENCIADA SUNEDU)',
       documentBadge: `RESOLUCIÓN DE DECANATO ${numeroResolucion}`,
-      title: String(body.tituloResolucion || 'RESOLUCIÓN DECANAL OFICIAL GEDIPI UNDC'),
+      title: String(body.tituloResolucion || 'RESOLUCIÓN DECANAL OFICIAL INGENIA UNDC'),
       dateLine: `San Vicente de Cañete, ${body.fechaEmision || new Date().toLocaleDateString('es-PE', { day: '2-digit', month: 'long', year: 'numeric' })}`,
       metadataRows: [
         { label: 'Expediente STD', value: codigoStd },
@@ -3674,13 +3679,13 @@ app.post('/api/fut/generar-pdf', verifyMutationAuthMiddleware, async (req: Reque
       {
         heading: 'DOCUMENTACIÓN ADJUNTA Y PRECONDICIONES VERIFICADAS:',
         paragraphs: [
-          '1. Ejemplar digital PDF del Anteproyecto de Tesis cargado en la plataforma GEDIPI.',
+          '1. Ejemplar digital PDF del Anteproyecto de Tesis cargado en la plataforma INGENIA UNDC.',
           '2. Visto Bueno (V°B°) digital otorgado por el Docente Asesor designado mediante Resolución Decanal.'
         ]
       }
     ],
     signerName: String(body.tesistaNombre || body.tesista_nombre || 'Administrado Solicitante'),
-    signerRole: 'Tesista Solicitante - Firma Electrónica GEDIPI',
+    signerRole: 'Tesista Solicitante - Firma Electrónica INGENIA UNDC',
     verificationCode: `FUT-STD-${codigoStd}`
   };
 
@@ -3735,47 +3740,89 @@ app.post('/api/formato-f1/generar-pdf', verifyMutationAuthMiddleware, async (req
   const body = req.body || {};
   const codigoStd = String(body.codigoStd || body.codigo_tramite_std_externo || body.codigo_std || '').trim();
   const expedienteId = String(body.expedienteId || body.expediente_id || '').trim();
-  const codigoInstitucional = String(body.codigoProyecto || body.codigo_proyecto_institucional || codigoStd || expedienteId || 'UNDC-2026').trim();
-  const tesistaNombre = String(body.tesistaNombre || body.tesista_nombre || 'Bachiller UNDC').trim();
-  const tesistaCodigo = String(body.tesistaCodigo || body.tesista_codigo || '-').trim();
-  const tesistaDni = String(body.tesistaDni || body.tesista_dni || '-').trim();
-  const escuela = String(body.escuela || body.escuela_profesional || 'Ingeniería de Sistemas e Informática').trim();
-  const facultad = String(body.facultad || 'Facultad de Ingeniería').trim();
-  const linea = String(body.lineaInvestigacion || body.linea_investigacion || 'Línea Institucional UNDC').trim();
-  const titulo = String(body.titulo || body.titulo_propuesto || 'Propuesta de Investigación UNDC').trim();
-  const asesorNombre = String(body.asesorNombre || body.asesor_propuesto_nombre || 'Docente Investigador UNDC').trim();
-  const coasesorNombre = String(body.coasesorNombre || body.coasesor_propuesto_nombre || '').trim();
-
-  const spec: InstitutionalPdfSpec = buildFormatoF1PdfSpec({
-    codigoInstitucional,
-    codigoStd: codigoStd || undefined,
-    facultad,
-    escuela,
-    tesistaNombre,
-    tesistaCodigo,
-    tesistaDni,
-    coautorNombre: body.coautorNombre ? String(body.coautorNombre) : undefined,
-    asesorNombre,
-    coasesorNombre: coasesorNombre || undefined,
-    titulo,
-    resumen: String(body.descripcion || body.resumen || ''),
-    objetivoGeneral: String(body.objetivo_general || body.objetivos || ''),
-    objetivosEspecificos: String(body.objetivos_especificos || ''),
-    areaNombre: String(body.areaNombre || body.area_investigacion || ''),
-    lineaNombre: linea,
-    sublineaNombre: String(body.sublineaNombre || body.sublinea_investigacion || ''),
-    tipoProyecto: String(body.tipoProyecto || body.modalidad || 'Tesis'),
-    tipoDiseno: String(body.tipoDiseno || ''),
-    tipoInvestigacion: String(body.tipoInvestigacion || ''),
-    financiamiento: String(body.financiamiento || 'Autofinanciado'),
-    duracionMeses: Number(body.duracion_meses || 12),
-    similitudPorcentaje: body.similitud_porcentaje ?? null,
-    duplicidadValidadaEn: body.duplicidad_validada_en || null
-  });
+  let codigoInstitucional = String(body.codigoProyecto || body.codigo_proyecto_institucional || codigoStd || expedienteId || 'UNDC-2026').trim();
+  let tesistaNombre = String(body.tesistaNombre || body.tesista_nombre || '').trim();
+  let tesistaCodigo = String(body.tesistaCodigo || body.tesista_codigo || body.tesistaDni || body.tesista_dni || '').trim();
+  let tesistaEmail = String(body.tesistaEmail || body.emailAlumno || body.tesista_email || '').trim();
+  let escuela = String(body.escuela || body.escuela_profesional || '').trim();
+  let facultad = String(body.facultad || 'FACULTAD DE INGENIERIA').trim();
+  let area = String(body.areaNombre || body.area_investigacion || '').trim();
+  let linea = String(body.lineaInvestigacion || body.linea_investigacion || '').trim();
+  let titulo = String(body.titulo || body.titulo_propuesto || '').trim();
+  let asesorNombre = String(body.asesorNombre || body.asesor_propuesto_nombre || '').trim();
+  let resumen = String(body.descripcion || body.resumen || '').trim();
+  let objetivoGeneral = String(body.objetivo_general || body.objetivos || '').trim();
+  let objetivosEspecificos = String(body.objetivos_especificos || '').trim();
+  let modalidad = String(body.tipoProyecto || body.modalidad || 'Tesis').trim();
 
   try {
+    if (expedienteId) {
+      const expQ = await pool
+        .query(
+          `SELECT e.codigo_expediente, e.codigo_proyecto_institucional, e.titulo_tesis,
+                  e.linea_investigacion, e.escuela_profesional, e.modalidad, e.datos_adicionales,
+                  u.nombres_apellidos AS u_nombre, u.email AS u_email,
+                  u.codigo_dni AS u_dni, u.datos_adicionales AS u_extra,
+                  p.resumen AS p_resumen, p.objetivo_general AS p_obj_gen,
+                  p.objetivos_especificos AS p_obj_esp,
+                  ar.codigo AS ar_cod, ar.nombre AS ar_nom,
+                  li.codigo AS li_cod, li.nombre AS li_nom,
+                  tp.nombre AS tp_nom, ep.facultad AS ep_fac, ep.nombre AS ep_nom
+           FROM expedientes_titulacion e
+           LEFT JOIN usuarios u ON u.id = e.tesista_id
+           LEFT JOIN proyectos p ON p.expediente_id = e.id
+           LEFT JOIN areas_investigacion ar ON ar.id = p.area_id
+           LEFT JOIN lineas_investigacion li ON li.id = p.linea_id
+           LEFT JOIN tipos_proyecto tp ON tp.id = p.tipo_proyecto_id
+           LEFT JOIN escuelas_profesionales ep ON ep.id = p.escuela_profesional_id
+           WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
+           LIMIT 1`,
+          [expedienteId]
+        )
+        .catch(() => ({ rows: [] as any[] }));
+      const r = expQ.rows[0];
+      if (r) {
+        const d = r.datos_adicionales || {};
+        const uExtra = r.u_extra || {};
+        const a1 = d.formato_a1_data || {};
+        codigoInstitucional = r.codigo_proyecto_institucional || r.codigo_expediente || codigoInstitucional;
+        tesistaNombre = tesistaNombre || r.u_nombre || d.tesista_nombre || '';
+        tesistaCodigo = tesistaCodigo && tesistaCodigo !== '-' ? tesistaCodigo : (uExtra.codigo_universitario || a1.tesista_codigo || r.u_dni || '');
+        tesistaEmail = tesistaEmail || r.u_email || uExtra.email || '';
+        escuela = escuela || r.ep_nom || r.escuela_profesional || d.escuela_profesional || '';
+        facultad = r.ep_fac || d.facultad || facultad;
+        asesorNombre = asesorNombre || d.asesor_nombre || '';
+        titulo = titulo || r.titulo_tesis || d.titulo || '';
+        resumen = resumen || r.p_resumen || d.resumen || a1.resumen_proyecto || '';
+        objetivoGeneral = objetivoGeneral || r.p_obj_gen || d.objetivo_general || a1.objetivo_general || '';
+        objetivosEspecificos = objetivosEspecificos || r.p_obj_esp || d.objetivos_especificos || a1.objetivos_especificos || '';
+        area = area || (r.ar_cod && r.ar_nom ? `${r.ar_cod} - ${r.ar_nom}` : (d.area_investigacion_nombre || d.area_investigacion || ''));
+        linea = linea || (r.li_cod && r.li_nom ? `${r.li_cod} - ${r.li_nom}` : (r.linea_investigacion || d.linea_investigacion || ''));
+        modalidad = r.tp_nom || d.modalidad_titulacion || d.tipo_proyecto_nombre || r.modalidad || modalidad;
+      }
+    }
+
     const safeBase = `Formato_N01_${codigoInstitucional.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-    const saved = saveGeneratedPdfToUploads(UPLOADS_DIR, safeBase, spec);
+    const saved = saveFormato01PdfToUploads(UPLOADS_DIR, safeBase, {
+      codigoAlumno: tesistaCodigo,
+      apellidosNombres: tesistaNombre,
+      emailAlumno: tesistaEmail,
+      coautorCodigo: body.coautorCodigo ? String(body.coautorCodigo) : undefined,
+      coautorNombre: body.coautorNombre ? String(body.coautorNombre) : undefined,
+      coautorEmail: body.coautorEmail ? String(body.coautorEmail) : undefined,
+      modalidad,
+      universidad: 'UNIVERSIDAD NACIONAL DE CAÑETE',
+      facultad,
+      escuelaProfesional: escuela,
+      asesor: asesorNombre,
+      tituloProyecto: titulo,
+      codigoProyecto: codigoInstitucional,
+      resumen,
+      objetivoGeneral,
+      objetivosEspecificos,
+      areaInvestigacion: area,
+      lineaInvestigacion: linea
+    });
     const hostHeader = req.get('host') || `localhost:${PORT}`;
     const protocol = req.protocol || 'http';
     const relativePath = `/api/files/${encodeURIComponent(saved.filename)}`;
@@ -4089,16 +4136,27 @@ app.get('/api/docentes', async (_req: Request, res: Response) => {
 app.get('/api/plantillas/formato-01-blanco', async (req: Request, res: Response) => {
   try {
     const expId = String(req.query.expedienteId || '').trim();
-    let f01Data: Record<string, string | undefined> = {};
+    const isInline = String(req.query.inline || '') === '1';
+    let f01Data: Record<string, any> = { esPlantillaEnBlanco: !expId };
 
     if (expId) {
       const expQ = await pool.query(
         `SELECT e.id, e.codigo_expediente, e.codigo_proyecto_institucional, e.titulo_tesis,
                 e.linea_investigacion, e.escuela_profesional, e.modalidad, e.datos_adicionales,
                 u.nombres_apellidos AS tesista_nombre, u.email AS tesista_email,
-                u.codigo_dni AS tesista_dni, u.datos_adicionales AS user_extra
+                u.codigo_dni AS tesista_dni, u.datos_adicionales AS user_extra,
+                p.resumen AS p_resumen, p.objetivo_general AS p_obj_gen,
+                p.objetivos_especificos AS p_obj_esp,
+                ar.codigo AS ar_cod, ar.nombre AS ar_nom,
+                li.codigo AS li_cod, li.nombre AS li_nom,
+                tp.nombre AS tp_nom, ep.facultad AS ep_fac, ep.nombre AS ep_nom
          FROM expedientes_titulacion e
          LEFT JOIN usuarios u ON u.id = e.tesista_id
+         LEFT JOIN proyectos p ON p.expediente_id = e.id
+         LEFT JOIN areas_investigacion ar ON ar.id = p.area_id
+         LEFT JOIN lineas_investigacion li ON li.id = p.linea_id
+         LEFT JOIN tipos_proyecto tp ON tp.id = p.tipo_proyecto_id
+         LEFT JOIN escuelas_profesionales ep ON ep.id = p.escuela_profesional_id
          WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
          LIMIT 1`,
         [expId]
@@ -4108,22 +4166,34 @@ app.get('/api/plantillas/formato-01-blanco', async (req: Request, res: Response)
         const d = r.datos_adicionales || {};
         const uExtra = r.user_extra || {};
         const a1 = d.formato_a1_data || {};
+        const areaTexto =
+          r.ar_cod && r.ar_nom
+            ? `${r.ar_cod} - ${r.ar_nom}`
+            : (d.area_investigacion_nombre || d.area_investigacion || '');
+        const lineaTexto =
+          r.li_cod && r.li_nom
+            ? `${r.li_cod} - ${r.li_nom}`
+            : (r.linea_investigacion || d.linea_investigacion || '');
         f01Data = {
           codigoAlumno: uExtra.codigo_universitario || a1.tesista_codigo || r.tesista_dni || '',
           apellidosNombres: r.tesista_nombre || d.tesista_nombre || '',
           emailAlumno: r.tesista_email || uExtra.email || '',
-          modalidad: d.modalidad_titulacion || d.tipo_proyecto_nombre || r.modalidad || 'Tesis',
+          coautorCodigo: d.coautor_codigo || undefined,
+          coautorNombre: d.coautor_nombre || undefined,
+          coautorEmail: d.coautor_email || undefined,
+          modalidad: r.tp_nom || d.modalidad_titulacion || d.tipo_proyecto_nombre || r.modalidad || 'Tesis',
           universidad: 'UNIVERSIDAD NACIONAL DE CAÑETE',
-          facultad: d.facultad || 'FACULTAD DE INGENIERIA',
-          escuelaProfesional: r.escuela_profesional || d.escuela_profesional || '',
+          facultad: r.ep_fac || d.facultad || 'FACULTAD DE INGENIERIA',
+          escuelaProfesional: r.ep_nom || r.escuela_profesional || d.escuela_profesional || '',
           asesor: d.asesor_nombre || '',
           tituloProyecto: r.titulo_tesis || d.titulo || '',
           codigoProyecto: r.codigo_proyecto_institucional || r.codigo_expediente || '',
-          resumen: d.resumen || a1.resumen_proyecto || '',
-          objetivoGeneral: d.objetivo_general || a1.objetivo_general || '',
-          objetivosEspecificos: d.objetivos_especificos || a1.objetivos_especificos || '',
-          areaInvestigacion: d.area_investigacion_nombre || d.area_investigacion || '',
-          lineaInvestigacion: r.linea_investigacion || d.linea_investigacion || ''
+          resumen: r.p_resumen || d.resumen || a1.resumen_proyecto || '',
+          objetivoGeneral: r.p_obj_gen || d.objetivo_general || d.objetivos || a1.objetivo_general || '',
+          objetivosEspecificos: r.p_obj_esp || d.objetivos_especificos || a1.objetivos_especificos || '',
+          areaInvestigacion: areaTexto,
+          lineaInvestigacion: lineaTexto,
+          esPlantillaEnBlanco: false
         };
       }
     }
@@ -4132,6 +4202,211 @@ app.get('/api/plantillas/formato-01-blanco', async (req: Request, res: Response)
     const filename = f01Data.codigoProyecto
       ? `Formato_N01_${f01Data.codigoProyecto}.pdf`
       : 'Formato_N01_UNDC_En_Blanco.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+function splitSpanishNameSimple(raw?: string) {
+  let clean = String(raw || '').trim();
+  while (/^(dr\.?|dra\.?|mg\.?|msc\.?|ing\.?|lic\.?|bach\.?)\s+/i.test(clean)) {
+    clean = clean.replace(/^(dr\.?|dra\.?|mg\.?|msc\.?|ing\.?|lic\.?|bach\.?)\s+/i, '').trim();
+  }
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 4) {
+    return {
+      nombres: parts.slice(0, parts.length - 2).join(' '),
+      apellidoPaterno: parts[parts.length - 2],
+      apellidoMaterno: parts[parts.length - 1]
+    };
+  }
+  if (parts.length === 3) {
+    return { nombres: parts[0], apellidoPaterno: parts[1], apellidoMaterno: parts[2] };
+  }
+  if (parts.length === 2) {
+    return { nombres: parts[0], apellidoPaterno: parts[1], apellidoMaterno: '' };
+  }
+  return { nombres: clean, apellidoPaterno: '', apellidoMaterno: '' };
+}
+
+async function resolveFutDatosForExpediente(expId: string, tipoFut: 'ASESOR' | 'JURADO' | 'SUSTENTACION') {
+  let codigoProy = '';
+  let futData: FutOficialUndcData = {
+    tipoFut,
+    solicito:
+      tipoFut === 'SUSTENTACION'
+        ? 'SOLICITO PROGRAMACIÓN DE FECHA Y HORA DE SUSTENTACIÓN PÚBLICA DE TESIS'
+        : tipoFut === 'JURADO'
+        ? 'SOLICITUD DE DESIGNACIÓN DE JURADOS PARA EL PROYECTO DE TESIS'
+        : 'SOLICITO DESIGNACIÓN DE ASESOR DE TESIS PARA OBTENER EL GRADO DE TITULO PROFESIONAL',
+    distrito: 'San Vicente',
+    provincia: 'Cañete',
+    departamento: 'Lima',
+    facultad: 'FACULTAD DE INGENIERÍA',
+    documentosAdjuntos:
+      tipoFut === 'SUSTENTACION'
+        ? '1.- F.U.T. firmado\n2.- Comprobante de Pago TUPA N° 401\n3.- Constancia de Similitud / Antiplagio'
+        : tipoFut === 'JURADO'
+        ? '1.- DNI'
+        : '- Formato N°1\n- Diploma de Bachiller'
+  };
+
+  if (expId) {
+    const expQ = await pool.query(
+      `SELECT e.id, e.codigo_expediente, e.codigo_proyecto_institucional, e.titulo_tesis, e.escuela_profesional,
+              e.datos_adicionales, u.nombres_apellidos AS tesista_nombre, u.apellido_paterno, u.apellido_materno,
+              u.nombres AS u_nombres, u.email AS tesista_email, u.celular AS u_celular,
+              u.codigo_dni AS tesista_dni, u.datos_adicionales AS user_extra
+       FROM expedientes_titulacion e
+       LEFT JOIN usuarios u ON u.id = e.tesista_id
+       WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
+       LIMIT 1`,
+      [expId]
+    );
+    if (expQ.rows[0]) {
+      const r = expQ.rows[0];
+      const d = r.datos_adicionales || {};
+      const uExtra = r.user_extra || {};
+      codigoProy = r.codigo_proyecto_institucional || r.codigo_expediente || '';
+      const nombreCompleto = r.tesista_nombre || d.tesista_nombre || '';
+      const parsedName = splitSpanishNameSimple(nombreCompleto);
+      const asesor = String(d.asesor_nombre || '').trim();
+      const titulo = String(r.titulo_tesis || d.titulo || '').trim();
+
+      const defaultFund =
+        tipoFut === 'SUSTENTACION'
+          ? `Habiendo culminado satisfactoriamente la ejecución de la tesis titulada "${titulo}" y obtenido el dictamen favorable (APTO) del Jurado Evaluador respecto al Informe Final, solicito la programación de fecha, hora y lugar para la sustentación pública.\nASESOR: ${asesor || 'Docente Asesor'}.`
+          : tipoFut === 'JURADO'
+          ? `- Solicitud para la Designación de Jurado Evaluador para continuar con el proceso de mi tesis titulada "${titulo}".\nASESOR Y/O COASESOR: ${asesor || 'Por designar'}. El proyecto cuenta con el Visto Bueno (V°B°) y firma del asesor designado.`
+          : asesor
+          ? `Mediante la presente, solicito la designación como asesor al docente ${asesor} para el proyecto de tesis titulado "${titulo}".\nLa presente solicitud tiene como finalidad contar con el asesoramiento académico correspondiente para el desarrollo de nuestro proyecto de tesis, como parte del proceso para la obtención del título profesional.`
+          : `Mediante la presente, solicito a la Unidad de Investigación la designación de un docente asesor disponible para el proyecto de tesis titulado "${titulo}".\nLa presente solicitud tiene como finalidad contar con el asesoramiento académico correspondiente para el desarrollo de nuestro proyecto de tesis, como parte del proceso para la obtención del título profesional.`;
+
+      const savedCustom =
+        tipoFut === 'SUSTENTACION'
+          ? (d.fut_personalizado_sustentacion || {})
+          : tipoFut === 'JURADO'
+          ? (d.fut_personalizado_jurado || {})
+          : (d.fut_personalizado_asesor || {});
+
+      futData = {
+        ...futData,
+        nombreCompleto,
+        apellidoPaterno: savedCustom.apellidoPaterno ?? (r.apellido_paterno || parsedName.apellidoPaterno),
+        apellidoMaterno: savedCustom.apellidoMaterno ?? (r.apellido_materno || parsedName.apellidoMaterno),
+        nombres: savedCustom.nombres ?? (r.u_nombres || parsedName.nombres),
+        dni: savedCustom.dni ?? (uExtra.dni || r.tesista_dni || ''),
+        domicilio: savedCustom.domicilio ?? (uExtra.domicilio || uExtra.direccion || ''),
+        distrito: savedCustom.distrito ?? (uExtra.distrito || 'San Vicente'),
+        provincia: savedCustom.provincia ?? (uExtra.provincia || 'Cañete'),
+        departamento: savedCustom.departamento ?? (uExtra.departamento || 'Lima'),
+        email: savedCustom.email ?? (r.tesista_email || uExtra.email || ''),
+        telefono: savedCustom.telefono ?? (uExtra.telefono || ''),
+        celular: savedCustom.celular ?? (r.u_celular || uExtra.celular || ''),
+        asesorNombre: savedCustom.asesorNombre ?? asesor,
+        tituloProyecto: savedCustom.tituloProyecto ?? titulo,
+        facultad: savedCustom.facultad ?? (d.facultad || 'FACULTAD DE INGENIERÍA'),
+        escuelaProfesional: savedCustom.escuelaProfesional ?? (r.escuela_profesional || d.escuela_profesional || ''),
+        solicito: savedCustom.solicito ?? futData.solicito,
+        fundamentacion: savedCustom.fundamentacion ?? defaultFund,
+        documentosAdjuntos: savedCustom.documentosAdjuntos ?? futData.documentosAdjuntos
+      };
+    }
+  }
+
+  return { futData, codigoProy };
+}
+
+app.get('/api/plantillas/fut-datos', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    const tipoRaw = String(req.query.tipoFut || 'ASESOR').toUpperCase();
+    const tipoFut: 'ASESOR' | 'JURADO' | 'SUSTENTACION' =
+      tipoRaw === 'SUSTENTACION' ? 'SUSTENTACION' : tipoRaw === 'JURADO' ? 'JURADO' : 'ASESOR';
+    const { futData, codigoProy } = await resolveFutDatosForExpediente(expId, tipoFut);
+    return res.json({ ok: true, codigoProyecto: codigoProy, datos: futData });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/plantillas/fut-personalizado', async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const expId = String(body.expedienteId || '').trim();
+    const tipoRaw = String(body.tipoFut || 'ASESOR').toUpperCase();
+    const tipoFut: 'ASESOR' | 'JURADO' | 'SUSTENTACION' =
+      tipoRaw === 'SUSTENTACION' ? 'SUSTENTACION' : tipoRaw === 'JURADO' ? 'JURADO' : 'ASESOR';
+    const isInline = Boolean(body.inline);
+    const shouldSave = Boolean(body.guardar);
+
+    const { futData: baseData, codigoProy } = await resolveFutDatosForExpediente(expId, tipoFut);
+    const merged: FutOficialUndcData = {
+      ...baseData,
+      tipoFut,
+      solicito: body.solicito !== undefined ? String(body.solicito) : baseData.solicito,
+      apellidoPaterno: body.apellidoPaterno !== undefined ? String(body.apellidoPaterno) : baseData.apellidoPaterno,
+      apellidoMaterno: body.apellidoMaterno !== undefined ? String(body.apellidoMaterno) : baseData.apellidoMaterno,
+      nombres: body.nombres !== undefined ? String(body.nombres) : baseData.nombres,
+      dni: body.dni !== undefined ? String(body.dni) : baseData.dni,
+      domicilio: body.domicilio !== undefined ? String(body.domicilio) : baseData.domicilio,
+      distrito: body.distrito !== undefined ? String(body.distrito) : baseData.distrito,
+      provincia: body.provincia !== undefined ? String(body.provincia) : baseData.provincia,
+      departamento: body.departamento !== undefined ? String(body.departamento) : baseData.departamento,
+      email: body.email !== undefined ? String(body.email) : baseData.email,
+      telefono: body.telefono !== undefined ? String(body.telefono) : baseData.telefono,
+      celular: body.celular !== undefined ? String(body.celular) : baseData.celular,
+      fundamentacion: body.fundamentacion !== undefined ? String(body.fundamentacion) : baseData.fundamentacion,
+      documentosAdjuntos: body.documentosAdjuntos !== undefined ? String(body.documentosAdjuntos) : baseData.documentosAdjuntos
+    };
+
+    if (shouldSave && expId) {
+      const patchKey =
+        tipoFut === 'SUSTENTACION'
+          ? 'fut_personalizado_sustentacion'
+          : tipoFut === 'JURADO'
+          ? 'fut_personalizado_jurado'
+          : 'fut_personalizado_asesor';
+      await pool
+        .query(
+          `UPDATE expedientes_titulacion
+           SET datos_adicionales = datos_adicionales || $2::jsonb,
+               updated_at = NOW()
+           WHERE id = $1 OR codigo_proyecto_institucional = $1 OR codigo_expediente = $1`,
+          [expId, JSON.stringify({ [patchKey]: merged })]
+        )
+        .catch(() => {});
+    }
+
+    const pdfBuffer = generarPdfFutAsesorEnBlancoBuffer(merged);
+    const prefix =
+      tipoFut === 'SUSTENTACION'
+        ? 'FUT_Fecha_Sustentacion'
+        : tipoFut === 'JURADO'
+        ? 'FUT_Designacion_Jurado'
+        : 'FUT_Designacion_Asesor';
+    const filename = codigoProy ? `${prefix}_${codigoProy}.pdf` : `${prefix}_UNDC.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/plantillas/fut-sustentacion-blanco', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    const { futData, codigoProy } = await resolveFutDatosForExpediente(expId, 'SUSTENTACION');
+    const pdfBuffer = generarPdfFutAsesorEnBlancoBuffer(futData);
+    const filename = codigoProy
+      ? `FUT_Fecha_Sustentacion_${codigoProy}.pdf`
+      : 'FUT_Solicitud_Fecha_Sustentacion_En_Blanco.pdf';
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Content-Length', String(pdfBuffer.length));
@@ -4144,42 +4419,7 @@ app.get('/api/plantillas/formato-01-blanco', async (req: Request, res: Response)
 app.get('/api/plantillas/fut-designacion-asesor-blanco', async (req: Request, res: Response) => {
   try {
     const expId = String(req.query.expedienteId || '').trim();
-    let futData: Record<string, string | undefined> = {};
-    let codigoProy = '';
-
-    if (expId) {
-      const expQ = await pool.query(
-        `SELECT e.id, e.codigo_expediente, e.codigo_proyecto_institucional, e.titulo_tesis,
-                e.datos_adicionales, u.nombres_apellidos AS tesista_nombre, u.email AS tesista_email,
-                u.codigo_dni AS tesista_dni, u.datos_adicionales AS user_extra
-         FROM expedientes_titulacion e
-         LEFT JOIN usuarios u ON u.id = e.tesista_id
-         WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
-         LIMIT 1`,
-        [expId]
-      );
-      if (expQ.rows[0]) {
-        const r = expQ.rows[0];
-        const d = r.datos_adicionales || {};
-        const uExtra = r.user_extra || {};
-        codigoProy = r.codigo_proyecto_institucional || r.codigo_expediente || '';
-        futData = {
-          nombreCompleto: r.tesista_nombre || d.tesista_nombre || '',
-          dni: uExtra.dni || r.tesista_dni || '',
-          domicilio: uExtra.domicilio || uExtra.direccion || '',
-          distrito: uExtra.distrito || 'San Vicente',
-          provincia: uExtra.provincia || 'Cañete',
-          departamento: uExtra.departamento || 'Lima',
-          email: r.tesista_email || uExtra.email || '',
-          telefono: uExtra.telefono || '',
-          celular: uExtra.celular || '',
-          asesorNombre: d.asesor_nombre || '',
-          tituloProyecto: r.titulo_tesis || d.titulo || '',
-          facultad: d.facultad || 'FACULTAD DE INGENIERÍA'
-        };
-      }
-    }
-
+    const { futData, codigoProy } = await resolveFutDatosForExpediente(expId, 'ASESOR');
     const pdfBuffer = generarPdfFutAsesorEnBlancoBuffer(futData);
     const filename = codigoProy
       ? `FUT_Designacion_Asesor_${codigoProy}.pdf`
@@ -4196,43 +4436,7 @@ app.get('/api/plantillas/fut-designacion-asesor-blanco', async (req: Request, re
 app.get('/api/plantillas/fut-designacion-jurado-blanco', async (req: Request, res: Response) => {
   try {
     const expId = String(req.query.expedienteId || '').trim();
-    let futData: FutOficialUndcData = { tipoFut: 'JURADO' };
-    let codigoProy = '';
-
-    if (expId) {
-      const expQ = await pool.query(
-        `SELECT e.id, e.codigo_expediente, e.codigo_proyecto_institucional, e.titulo_tesis,
-                e.datos_adicionales, u.nombres_apellidos AS tesista_nombre, u.email AS tesista_email,
-                u.codigo_dni AS tesista_dni, u.datos_adicionales AS user_extra
-         FROM expedientes_titulacion e
-         LEFT JOIN usuarios u ON u.id = e.tesista_id
-         WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
-         LIMIT 1`,
-        [expId]
-      );
-      if (expQ.rows[0]) {
-        const r = expQ.rows[0];
-        const d = r.datos_adicionales || {};
-        const uExtra = r.user_extra || {};
-        codigoProy = String(r.codigo_proyecto_institucional || r.codigo_expediente || '').replace(/[^a-zA-Z0-9_-]/g, '');
-        futData = {
-          tipoFut: 'JURADO',
-          nombreCompleto: r.tesista_nombre || d.tesista_nombre || '',
-          dni: uExtra.dni || r.tesista_dni || '',
-          domicilio: uExtra.domicilio || uExtra.direccion || '',
-          distrito: uExtra.distrito || 'San Vicente',
-          provincia: uExtra.provincia || 'Cañete',
-          departamento: uExtra.departamento || 'Lima',
-          email: r.tesista_email || uExtra.email || '',
-          telefono: uExtra.telefono || '',
-          celular: uExtra.celular || '',
-          asesorNombre: d.asesor_nombre || '',
-          tituloProyecto: r.titulo_tesis || d.titulo || '',
-          facultad: d.facultad || 'FACULTAD DE INGENIERÍA'
-        };
-      }
-    }
-
+    const { futData, codigoProy } = await resolveFutDatosForExpediente(expId, 'JURADO');
     const pdfBuffer = generarPdfFutAsesorEnBlancoBuffer(futData);
     const filename = codigoProy
       ? `FUT_Designacion_Jurado_${codigoProy}.pdf`
@@ -4392,6 +4596,920 @@ app.get('/api/plantillas/resolucion-decanato-preview', async (req: Request, res:
   }
 });
 
+async function resolveDocumentoOficialDatos(expId: string, tipoDoc: string) {
+  const ahora = new Date();
+  const mesesEs = [
+    'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+  ];
+  const fechaLarga = `${String(ahora.getDate()).padStart(2, '0')} de ${mesesEs[ahora.getMonth()]} del ${ahora.getFullYear()}`;
+  const anio = ahora.getFullYear();
+
+  const rolesRes = await pool
+    .query(`SELECT rol, nombres_apellidos FROM usuarios WHERE rol IN ('Decanato', 'Unidad de Investigación')`)
+    .catch(() => ({ rows: [] as any[] }));
+  const defaultDecano =
+    rolesRes.rows.find((u: any) => u.rol === 'Decanato')?.nombres_apellidos || 'Dr. Fernando Morales Bustamante';
+  const defaultDirectorUi =
+    rolesRes.rows.find((u: any) => u.rol === 'Unidad de Investigación')?.nombres_apellidos || 'Dra. Elizabeth Ramos Huamán';
+
+  let codigoProy = '';
+  let d: Record<string, any> = {};
+  let r: Record<string, any> = {};
+  let jurData: Record<string, any> = {};
+  let sustData: Record<string, any> = {};
+
+  if (expId) {
+    const expQ = await pool
+      .query(
+        `SELECT e.*, u.nombres_apellidos AS u_nombre
+         FROM expedientes_titulacion e
+         LEFT JOIN usuarios u ON u.id = e.tesista_id
+         WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
+         LIMIT 1`,
+        [expId]
+      )
+      .catch(() => ({ rows: [] as any[] }));
+    if (expQ.rows[0]) {
+      r = expQ.rows[0];
+      d = r.datos_adicionales || {};
+      codigoProy = r.codigo_proyecto_institucional || r.codigo_expediente || r.id || '';
+
+      const [jurQ, sustQ] = await Promise.all([
+        pool
+          .query(`SELECT datos_adicionales FROM jurados_asignados WHERE expediente_id = $1 LIMIT 1`, [r.id])
+          .catch(() => ({ rows: [] as any[] })),
+        pool
+          .query(`SELECT datos_adicionales FROM sustentaciones_y_cierre WHERE expediente_id = $1 LIMIT 1`, [r.id])
+          .catch(() => ({ rows: [] as any[] }))
+      ]);
+      jurData = jurQ.rows[0]?.datos_adicionales || {};
+      sustData = sustQ.rows[0]?.datos_adicionales || {};
+    }
+  }
+
+  const tesistaNombre = r.u_nombre || d.tesista_nombre || 'Tesista UNDC';
+  const tituloProyecto = r.titulo_tesis || d.titulo || 'Proyecto de Investigación UNDC';
+  const escuelaProfesional = r.escuela_profesional || d.escuela_profesional || 'Ingeniería de Sistemas';
+  const asesorNombre = d.asesor_nombre || '';
+  const coasesorNombre = d.coasesor_nombre || '';
+  const expedienteAdmin = r.codigo_tramite_std_externo || d.codigo_tramite_std_externo || codigoProy || 'STD-2026';
+  const corrSeed = String(codigoProy).replace(/\D/g, '').slice(-3).padStart(3, '0') || '032';
+  const customMap = d.docs_personalizados_oficiales || {};
+  const saved = customMap[tipoDoc] || {};
+
+  if (tipoDoc === 'CONSTANCIA_DUPLICIDAD') {
+    const dupResumen = r.duplicidad_resumen_json || d.duplicidad_resumen || {};
+    const coincidencias = Array.isArray(dupResumen.coincidencias) ? dupResumen.coincidencias : [];
+    const simPct = typeof r.similitud_porcentaje === 'number' ? r.similitud_porcentaje : null;
+    const origPct = typeof d.originalidad_porcentaje === 'number'
+      ? d.originalidad_porcentaje
+      : simPct !== null
+      ? Math.max(0, 100 - Math.round(simPct))
+      : 100;
+
+    return {
+      codigoProy,
+      datos: {
+        numeroConstancia: saved.numeroConstancia ?? `${corrSeed}- ${anio}`,
+        anioNombre: saved.anioNombre ?? '"Año de la Esperanza y el Fortalecimiento de la Democracia"',
+        fechaStr: saved.fechaStr ?? fechaLarga,
+        directorUiNombre: saved.directorUiNombre ?? defaultDirectorUi,
+        directorUiCargo: saved.directorUiCargo ?? 'Director(a) de la Unidad de Investigación de la',
+        tesistaNombre: saved.tesistaNombre ?? tesistaNombre,
+        tituloProyecto: saved.tituloProyecto ?? tituloProyecto,
+        originalidadPorcentaje: saved.originalidadPorcentaje ?? origPct,
+        similitudPorcentaje: simPct,
+        coincidenciasGedipi: coincidencias,
+        resultadoAlicia:
+          saved.resultadoAlicia ??
+          'No se encontró ninguna investigación similar en la base de datos de Alicia.'
+      }
+    };
+  }
+
+  if (tipoDoc === 'INFORME_TECNICO') {
+    return {
+      codigoProy,
+      datos: {
+        numeroInforme: saved.numeroInforme ?? (d.informe_tecnico_data?.numero_informe || `INFORME TÉCNICO N° ${corrSeed}-${anio}-UNDC/VRA/DFI/UIFI`),
+        decanoNombre: saved.decanoNombre ?? defaultDecano,
+        directorUiNombre: saved.directorUiNombre ?? defaultDirectorUi,
+        expedienteAdmin: saved.expedienteAdmin ?? expedienteAdmin,
+        fechaFutStr: saved.fechaFutStr ?? fechaLarga,
+        fechaInformeStr: saved.fechaInformeStr ?? fechaLarga,
+        codigoGedipi: saved.codigoGedipi ?? (codigoProy || 'IS-2026-0001'),
+        tesistaNombre: saved.tesistaNombre ?? tesistaNombre,
+        programaEstudios: saved.programaEstudios ?? escuelaProfesional,
+        tituloProyecto: saved.tituloProyecto ?? tituloProyecto,
+        asesorNombre: saved.asesorNombre ?? (asesorNombre || 'Por asignar'),
+        coasesorNombre: saved.coasesorNombre ?? coasesorNombre,
+        cargaAsesor: Number(saved.cargaAsesor ?? 1),
+        constanciaDuplicidadNro: saved.constanciaDuplicidadNro ?? `${corrSeed}-${anio}`,
+        fechaBachillerStr: saved.fechaBachillerStr ?? ''
+      }
+    };
+  }
+
+  if (tipoDoc === 'RESOLUCION_JURADO') {
+    return {
+      codigoProy,
+      datos: {
+        numeroResolucion: saved.numeroResolucion ?? (r.resolucion_jurado_nro || d.resolucion_jurado_nro || `RDFI N° ${corrSeed}-${anio}-UNDC/VRA/DFI`),
+        fechaStr: saved.fechaStr ?? fechaLarga,
+        decanoNombre: saved.decanoNombre ?? defaultDecano,
+        directorUiNombre: saved.directorUiNombre ?? defaultDirectorUi,
+        informeTecnicoNro: saved.informeTecnicoNro ?? (d.informe_tecnico_data?.numero_informe || `084-${anio}-UNDC/VRA/DFI/UIFI`),
+        informeComiteNro: saved.informeComiteNro ?? (jurData.numero_acta_comite || d.acta_comite_data?.numero_acta || `028-${anio}-UNDC/VRA/DFI/UIFI-CI`),
+        rdAsesorNro: saved.rdAsesorNro ?? (r.resolucion_asesor_nro || d.resolucion_asesor_nro || `078-${anio}-UNDC/VRA/DFI`),
+        fechaRdAsesorStr: saved.fechaRdAsesorStr ?? fechaLarga,
+        tesistaNombre: saved.tesistaNombre ?? tesistaNombre,
+        asesorNombre: saved.asesorNombre ?? (asesorNombre || 'Docente Asesor UNDC'),
+        coasesorNombre: saved.coasesorNombre ?? coasesorNombre,
+        tituloProyecto: saved.tituloProyecto ?? tituloProyecto,
+        escuelaProfesional: saved.escuelaProfesional ?? escuelaProfesional,
+        presidenteNombre: saved.presidenteNombre ?? (jurData.presidente_nombre || d.acta_comite_data?.presidente_nombre || 'Presidente Designado'),
+        secretarioNombre: saved.secretarioNombre ?? (jurData.secretario_nombre || d.acta_comite_data?.secretario_nombre || 'Secretario Designado'),
+        vocalNombre: saved.vocalNombre ?? (jurData.vocal_nombre || d.acta_comite_data?.vocal_nombre || 'Vocal Designado'),
+        accesitario1Nombre: saved.accesitario1Nombre ?? (jurData.accesitario_1_nombre || jurData.accesitario1_nombre || jurData.accesitario_nombre || ''),
+        accesitario2Nombre: saved.accesitario2Nombre ?? (jurData.accesitario_2_nombre || jurData.accesitario2_nombre || '')
+      }
+    };
+  }
+
+  if (tipoDoc === 'RESOLUCION_PROYECTO') {
+    return {
+      codigoProy,
+      datos: {
+        numeroResolucion: saved.numeroResolucion ?? (r.resolucion_aprobacion_proyecto || d.resolucion_aprobacion_proyecto || `RD-PROY-${corrSeed}-${anio}-UNDC/FIA`),
+        fechaStr: saved.fechaStr ?? fechaLarga,
+        decanoNombre: saved.decanoNombre ?? defaultDecano,
+        tesistaNombre: saved.tesistaNombre ?? tesistaNombre,
+        asesorNombre: saved.asesorNombre ?? (asesorNombre || 'Docente Asesor UNDC'),
+        tituloProyecto: saved.tituloProyecto ?? tituloProyecto,
+        escuelaProfesional: saved.escuelaProfesional ?? escuelaProfesional,
+        rdJuradoNro: saved.rdJuradoNro ?? (r.resolucion_jurado_nro || d.resolucion_jurado_nro || ''),
+        juradosTexto:
+          saved.juradosTexto ??
+          [jurData.presidente_nombre, jurData.secretario_nombre, jurData.vocal_nombre].filter(Boolean).join(', ')
+      }
+    };
+  }
+
+  if (tipoDoc === 'INFORME_SUSTENTACION') {
+    const juradosTexto = [
+      jurData.presidente_nombre ? `P: ${jurData.presidente_nombre}` : '',
+      jurData.secretario_nombre ? `S: ${jurData.secretario_nombre}` : '',
+      jurData.vocal_nombre ? `V: ${jurData.vocal_nombre}` : ''
+    ]
+      .filter(Boolean)
+      .join(' | ') || 'Presidente, Secretario y Vocal del Jurado Evaluador';
+    const voucherTxt = sustData.comprobante_pago?.numero_operacion
+      ? `Op. N° ${sustData.comprobante_pago.numero_operacion} (${sustData.pago_tasas_validado ? 'Validado por Tesorería' : 'Adjunto'})`
+      : 'TUPA N° 401 (S/. 450.00 - Validado)';
+    const simVal =
+      typeof r.porcentaje_similitud === 'number'
+        ? `${r.porcentaje_similitud}% (Conforme)`
+        : typeof d.validacion_bot_duplicidad?.similitud_porcentaje === 'number'
+        ? `${d.validacion_bot_duplicidad.similitud_porcentaje}% (Conforme)`
+        : 'Conforme (< 20%)';
+    return {
+      codigoProy,
+      datos: {
+        numeroInforme: saved.numeroInforme ?? (d.informe_sustentacion_nro || sustData.informe_sustentacion_nro || `INFORME N° ${corrSeed}-${anio}-UNDC/VRA/DFI/UIFI`),
+        fechaStr: saved.fechaStr ?? fechaLarga,
+        decanoNombre: saved.decanoNombre ?? defaultDecano,
+        directorUiNombre: saved.directorUiNombre ?? defaultDirectorUi,
+        expedienteAdmin: saved.expedienteAdmin ?? (d.codigo_fut_sustentacion || expedienteAdmin),
+        codigoGedipi: codigoProy || expedienteAdmin,
+        tesistaNombre: saved.tesistaNombre ?? tesistaNombre,
+        programaEstudios: saved.programaEstudios ?? escuelaProfesional,
+        tituloProyecto: saved.tituloProyecto ?? tituloProyecto,
+        asesorNombre: saved.asesorNombre ?? (asesorNombre || 'Docente Asesor UNDC'),
+        juradosTexto: saved.juradosTexto ?? juradosTexto,
+        fechaDefensa: saved.fechaDefensa ?? (sustData.fecha_defensa || d.fecha_defensa || 'Por confirmar'),
+        horaDefensa: saved.horaDefensa ?? (sustData.hora_defensa || d.hora_defensa || '10:00'),
+        lugarDefensa: saved.lugarDefensa ?? (sustData.lugar_defensa || d.lugar_defensa || 'Auditorio Principal UNDC'),
+        modalidadDefensa: saved.modalidadDefensa ?? (sustData.modalidad_defensa || d.modalidad_defensa || 'PRESENCIAL'),
+        voucherNumero: saved.voucherNumero ?? voucherTxt,
+        similitudPorcentaje: saved.similitudPorcentaje ?? simVal
+      }
+    };
+  }
+
+  if (tipoDoc === 'CONSTANCIA_SIMILITUD_ANEXO2') {
+    const simRaw =
+      typeof r.similitud_porcentaje === 'number'
+        ? r.similitud_porcentaje
+        : typeof d.validacion_bot_duplicidad?.similitud_porcentaje === 'number'
+        ? d.validacion_bot_duplicidad.similitud_porcentaje
+        : typeof d.reporte_antiplagio_data?.porcentaje_similitud === 'number'
+        ? d.reporte_antiplagio_data.porcentaje_similitud
+        : 12;
+    const origRaw = Number((100 - Number(simRaw)).toFixed(1));
+    const modTit = String(d.modalidad_titulacion || 'Tesis de Pregrado');
+    const gradoOTitulo = modTit.toLowerCase().includes('bachiller')
+      ? `Grado Académico de Bachiller (${escuelaProfesional})`
+      : `Título Profesional en ${escuelaProfesional}`;
+    return {
+      codigoProy,
+      datos: {
+        codigoConstancia: saved.codigoConstancia ?? `${corrSeed}-${anio}`,
+        facultad: saved.facultad ?? (r.facultad || d.facultad || 'Facultad de Ingeniería'),
+        escuelaProfesional: saved.escuelaProfesional ?? escuelaProfesional,
+        directorUiNombre: saved.directorUiNombre ?? defaultDirectorUi,
+        tituloProyecto: saved.tituloProyecto ?? tituloProyecto,
+        tesistaNombre: saved.tesistaNombre ?? tesistaNombre,
+        gradoOTitulo: saved.gradoOTitulo ?? gradoOTitulo,
+        similitudPorcentaje: saved.similitudPorcentaje ?? simRaw,
+        originalidadPorcentaje: saved.originalidadPorcentaje ?? origRaw,
+        fechaStr: saved.fechaStr ?? fechaLarga
+      }
+    };
+  }
+
+  if (tipoDoc === 'AUTORIZACION_REPOSITORIO') {
+    return {
+      codigoProy,
+      datos: {
+        tituloProyecto: saved.tituloProyecto ?? tituloProyecto,
+        modalidad: saved.modalidad ?? (d.modalidad_titulacion || 'Tesis de Pregrado'),
+        tesistaNombre: saved.tesistaNombre ?? tesistaNombre,
+        tesistaCorreo: saved.tesistaCorreo ?? (d.formato_a1_data?.tesista_email || ''),
+        tesistaDni: saved.tesistaDni ?? (d.formato_a1_data?.tesista_dni || ''),
+        tesistaOrcid: saved.tesistaOrcid ?? (d.solicitud_repositorio_data?.orcid || ''),
+        asesorNombre: saved.asesorNombre ?? (asesorNombre || 'Docente Asesor UNDC'),
+        asesorCorreo: saved.asesorCorreo ?? '',
+        asesorDni: saved.asesorDni ?? '',
+        asesorOrcid: saved.asesorOrcid ?? '',
+        escuelaProfesional: saved.escuelaProfesional ?? escuelaProfesional,
+        fechaStr: saved.fechaStr ?? fechaLarga
+      }
+    };
+  }
+
+  if (tipoDoc === 'CONSTANCIA_APTITUD') {
+    const juradosTexto = [
+      jurData.presidente_nombre ? `P: ${jurData.presidente_nombre}` : '',
+      jurData.secretario_nombre ? `S: ${jurData.secretario_nombre}` : '',
+      jurData.vocal_nombre ? `V: ${jurData.vocal_nombre}` : ''
+    ]
+      .filter(Boolean)
+      .join(' | ') || 'Jurado Evaluador Designado';
+    return {
+      codigoProy,
+      datos: {
+        numeroConstancia: saved.numeroConstancia ?? (sustData.numero_constancia_aptitud || `CA-${anio}-${corrSeed}`),
+        fechaStr: saved.fechaStr ?? fechaLarga,
+        directorUiNombre: saved.directorUiNombre ?? defaultDirectorUi,
+        codigoProyecto: codigoProy || expedienteAdmin,
+        tesistaNombre: saved.tesistaNombre ?? tesistaNombre,
+        escuelaProfesional: saved.escuelaProfesional ?? escuelaProfesional,
+        asesorNombre: saved.asesorNombre ?? (asesorNombre || 'Docente Asesor UNDC'),
+        juradosTexto: saved.juradosTexto ?? juradosTexto,
+        tituloProyecto: saved.tituloProyecto ?? tituloProyecto
+      }
+    };
+  }
+
+  if (tipoDoc === 'RESOLUCION_SUSTENTACION') {
+    return {
+      codigoProy,
+      datos: {
+        numeroResolucion: saved.numeroResolucion ?? (r.resolucion_sustentacion_nro || d.resolucion_sustentacion_nro || `RD-SUST-${corrSeed}-${anio}-UNDC/FIA`),
+        fechaStr: saved.fechaStr ?? fechaLarga,
+        decanoNombre: saved.decanoNombre ?? defaultDecano,
+        tesistaNombre: saved.tesistaNombre ?? tesistaNombre,
+        asesorNombre: saved.asesorNombre ?? (asesorNombre || 'Docente Asesor UNDC'),
+        tituloProyecto: saved.tituloProyecto ?? tituloProyecto,
+        escuelaProfesional: saved.escuelaProfesional ?? escuelaProfesional,
+        juradosTexto:
+          saved.juradosTexto ??
+          [jurData.presidente_nombre, jurData.secretario_nombre, jurData.vocal_nombre].filter(Boolean).join(', '),
+        fechaDefensa: saved.fechaDefensa ?? (sustData.fecha_defensa || ''),
+        horaDefensa: saved.horaDefensa ?? (sustData.hora_defensa || ''),
+        lugarDefensa: saved.lugarDefensa ?? (sustData.lugar_defensa || 'Auditorio Central UNDC'),
+        modalidadDefensa: saved.modalidadDefensa ?? (sustData.modalidad_defensa || 'PRESENCIAL')
+      }
+    };
+  }
+
+  // Default: RESOLUCION_ASESOR
+  return {
+    codigoProy,
+    datos: {
+      numeroResolucion: saved.numeroResolucion ?? (r.resolucion_asesor_nro || d.resolucion_asesor_nro || `RDFI N° ${corrSeed}-${anio}-UNDC/VRA/DFI`),
+      fechaStr: saved.fechaStr ?? fechaLarga,
+      decanoNombre: saved.decanoNombre ?? defaultDecano,
+      directorUiNombre: saved.directorUiNombre ?? defaultDirectorUi,
+      informeTecnicoNro: saved.informeTecnicoNro ?? (d.informe_tecnico_data?.numero_informe || `INFORME TÉCNICO N° ${corrSeed}-${anio}-UNDC/VRA/DFI/UIFI`),
+      fechaInformeStr: saved.fechaInformeStr ?? fechaLarga,
+      fechaFutStr: saved.fechaFutStr ?? fechaLarga,
+      tesistaNombre: saved.tesistaNombre ?? tesistaNombre,
+      asesorNombre: saved.asesorNombre ?? (asesorNombre || 'Docente Asesor UNDC'),
+      coasesorNombre: saved.coasesorNombre ?? coasesorNombre,
+      tituloProyecto: saved.tituloProyecto ?? tituloProyecto,
+      escuelaProfesional: saved.escuelaProfesional ?? escuelaProfesional
+    }
+  };
+}
+
+function buildOfficialPdfByTipo(tipoDoc: string, datos: any): Buffer {
+  switch (tipoDoc) {
+    case 'CONSTANCIA_DUPLICIDAD':
+      return generarPdfConstanciaNoDuplicidadBuffer(datos);
+    case 'CONSTANCIA_SIMILITUD_ANEXO2':
+      return generarPdfConstanciaSimilitudAnexo2Buffer(datos);
+    case 'AUTORIZACION_REPOSITORIO':
+      return generarPdfAutorizacionRepositorioBuffer(datos);
+    case 'CONSTANCIA_APTITUD':
+      return generarPdfConstanciaAptitudBuffer(datos);
+    case 'INFORME_TECNICO':
+      return generarPdfInformeTecnicoAsesorBuffer(datos);
+    case 'INFORME_SUSTENTACION':
+      return generarPdfInformeSustentacionBuffer(datos);
+    case 'RESOLUCION_JURADO':
+      return generarPdfResolucionJuradoOficialBuffer(datos);
+    case 'RESOLUCION_PROYECTO':
+      return generarPdfResolucionAprobacionProyectoOficialBuffer(datos);
+    case 'RESOLUCION_SUSTENTACION':
+      return generarPdfResolucionSustentacionOficialBuffer(datos);
+    default:
+      return generarPdfResolucionAsesorOficialBuffer(datos);
+  }
+}
+
+app.get('/api/plantillas/informe-sustentacion', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    const isInline = String(req.query.inline || '') === '1';
+    const { codigoProy, datos } = await resolveDocumentoOficialDatos(expId, 'INFORME_SUSTENTACION');
+    const pdfBuffer = generarPdfInformeSustentacionBuffer(datos as any);
+    const filename = codigoProy
+      ? `Informe_Sustentacion_${codigoProy}.pdf`
+      : 'Informe_Programacion_Sustentacion_UNDC.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/sustentaciones/:expedienteId/programar-y-elevar', verifyMutationAuthMiddleware, async (req: Request, res: Response) => {
+  const actor = (req as any).auditActor || {};
+  if (!backendMatchesRol('Unidad de Investigación', actor.rol || '')) {
+    return res.status(403).json({
+      ok: false,
+      error: 'Solo la Unidad de Investigación puede programar fecha/hora/lugar de sustentación y elevar el informe a Decanato.'
+    });
+  }
+
+  const expId = String(req.params.expedienteId || '').trim();
+  const body = req.body || {};
+  const fechaDefensa = String(body.fecha || body.fecha_defensa || '').trim();
+  const horaDefensa = String(body.hora || body.hora_defensa || '').trim();
+  const lugarDefensa = String(body.lugar || body.lugar_defensa || '').trim();
+  const modalidadDefensa = String(body.modalidad || body.modalidad_defensa || 'PRESENCIAL').trim().toUpperCase();
+
+  if (!expId || !fechaDefensa || !horaDefensa || !lugarDefensa) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Debe ingresar fecha, hora y lugar/auditorio de sustentación.'
+    });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const expQ = await client.query(
+      `SELECT e.*, u.nombres_apellidos AS u_nombre
+       FROM expedientes_titulacion e
+       LEFT JOIN usuarios u ON u.id = e.tesista_id
+       WHERE e.id = $1 OR e.codigo_proyecto_institucional = $1 OR e.codigo_expediente = $1
+       LIMIT 1`,
+      [expId]
+    );
+    if (!expQ.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ ok: false, error: 'Expediente no encontrado.' });
+    }
+    const r = expQ.rows[0];
+    const realExpId = r.id;
+    const d = r.datos_adicionales || {};
+    const codProy = r.codigo_proyecto_institucional || r.codigo_expediente || realExpId;
+    const corrSeed = String(codProy).replace(/\D/g, '').slice(-3).padStart(3, '0') || '001';
+    const anio = new Date().getFullYear();
+    const numeroInforme = String(body.numero_informe || '').trim() || `INFORME N° ${corrSeed}-${anio}-UNDC/VRA/DFI/UIFI`;
+    const informeUrl =
+      d.informe_sustentacion_pdf_url ||
+      `/api/plantillas/informe-sustentacion?expedienteId=${encodeURIComponent(realExpId)}&inline=1`;
+    const fechaHoraStr = `${fechaDefensa} a las ${horaDefensa}`;
+
+    const sustExist = await client.query(
+      `SELECT datos_adicionales FROM sustentaciones_y_cierre WHERE expediente_id = $1 LIMIT 1`,
+      [realExpId]
+    );
+    const sustPrev = sustExist.rows[0]?.datos_adicionales || {};
+    const sustMerged = {
+      ...sustPrev,
+      expediente_id: realExpId,
+      aptitud_jurado: sustPrev.aptitud_jurado || 'APTO',
+      fecha_defensa: fechaDefensa,
+      hora_defensa: horaDefensa,
+      fecha_hora_defensa: fechaHoraStr,
+      lugar_defensa: lugarDefensa,
+      modalidad_defensa: modalidadDefensa,
+      fecha_confirmada_ui: true,
+      solicitud_sustentacion_enviada: true,
+      informe_sustentacion_nro: numeroInforme,
+      informe_sustentacion_url: informeUrl
+    };
+
+    await client.query(
+      `INSERT INTO sustentaciones_y_cierre (expediente_id, fecha_hora_sustentacion, datos_adicionales, updated_at)
+       VALUES ($1, $2, $3::jsonb, NOW())
+       ON CONFLICT (expediente_id) DO UPDATE
+       SET fecha_hora_sustentacion = EXCLUDED.fecha_hora_sustentacion,
+           datos_adicionales = sustentaciones_y_cierre.datos_adicionales || EXCLUDED.datos_adicionales,
+           updated_at = NOW()`,
+      [realExpId, fechaHoraStr, JSON.stringify(sustMerged)]
+    );
+
+    const turnoDesc = `Emitir y firmar Resolución Decanal de Sustentación (${fechaDefensa} ${horaDefensa} — ${lugarDefensa}).`;
+    const expPatch = {
+      subactividad_etapa5: 'RESOLUCION_PROGRAMACION_SUSTENTACION',
+      subactividad_etapa6: 'ACTO_SUSTENTACION_CALIFICACION',
+      turno_rol: 'Decanato',
+      turno_descripcion: turnoDesc,
+      fecha_defensa: fechaDefensa,
+      hora_defensa: horaDefensa,
+      lugar_defensa: lugarDefensa,
+      modalidad_defensa: modalidadDefensa,
+      informe_sustentacion_nro: numeroInforme,
+      informe_sustentacion_url: informeUrl
+    };
+
+    await client.query(
+      `UPDATE expedientes_titulacion
+       SET etapa_actual = GREATEST(COALESCE(etapa_actual, 5), 6),
+           estado_general = 'EN_TRAMITE',
+           turno_rol = 'Decanato',
+           turno_descripcion = $2,
+           datos_adicionales = datos_adicionales || $3::jsonb,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [realExpId, turnoDesc, JSON.stringify(expPatch)]
+    );
+
+    await client
+      .query(
+        `UPDATE proyectos
+         SET etapa_actual = GREATEST(COALESCE(etapa_actual, 5), 6),
+             updated_at = NOW()
+         WHERE id = $1`,
+        [realExpId]
+      )
+      .catch(() => {});
+    await client
+      .query(
+        `UPDATE proyecto_fases
+         SET estado = 'APROBADO', fecha_fin = COALESCE(fecha_fin, NOW()), updated_at = NOW()
+         WHERE proyecto_id = $1 AND codigo_fase = 'INFORME_FINAL' AND estado <> 'APROBADO'`,
+        [realExpId]
+      )
+      .catch(() => {});
+    await client
+      .query(
+        `UPDATE proyecto_fases
+         SET estado = 'EN_PROCESO', fecha_inicio = COALESCE(fecha_inicio, NOW()), updated_at = NOW()
+         WHERE proyecto_id = $1 AND codigo_fase = 'SUSTENTACION' AND estado = 'BLOQUEADO'`,
+        [realExpId]
+      )
+      .catch(() => {});
+
+    const notifId = `notif-inf-sust-dec-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+    const notifObj = {
+      id: notifId,
+      expediente_id: realExpId,
+      codigo_std: r.codigo_expediente || codProy,
+      origen_rol: 'Unidad de Investigación',
+      origen_nombre: actor.nombre || 'Unidad de Investigación FIA',
+      destino_rol: 'Decanato',
+      asunto: `Informe de Programación de Sustentación (${numeroInforme}) — ${codProy}`,
+      mensaje: `La Unidad de Investigación verificó el F.U.T., pago TUPA N° 401 y Constancia de Similitud; programó la defensa para el ${fechaDefensa} a las ${horaDefensa} (${lugarDefensa}, ${modalidadDefensa}) y eleva el ${numeroInforme} para emisión de la Resolución Decanal.`,
+      tipo_documento: 'INFORME',
+      canal: 'STD',
+      fecha_hora: new Date().toISOString(),
+      leido: false,
+      url_documento: informeUrl
+    };
+    await client
+      .query(
+        `INSERT INTO tramites_std_notificaciones (
+           id, expediente_id, codigo_tramite_std, asunto, mensaje, remitente_rol,
+           destinatario_rol, estado_entrega, tipo_evento, leido, fecha_hora, datos_adicionales
+         ) VALUES ($1, $2, $3, $4, $5, 'Unidad de Investigación', 'Decanato', 'ENVIADO', 'INFORME_SUSTENTACION_DECANATO', FALSE, NOW(), $6::jsonb)`,
+        [notifId, realExpId, codProy, notifObj.asunto, notifObj.mensaje, JSON.stringify(notifObj)]
+      )
+      .catch(() => {});
+
+    await client.query('COMMIT');
+    return res.json({
+      ok: true,
+      expedienteId: realExpId,
+      numeroInforme,
+      informeUrl,
+      fecha_defensa: fechaDefensa,
+      hora_defensa: horaDefensa,
+      lugar_defensa: lugarDefensa,
+      modalidad_defensa: modalidadDefensa
+    });
+  } catch (err: any) {
+    await client.query('ROLLBACK').catch(() => {});
+    return res.status(500).json({ ok: false, error: err?.message || 'Error programando sustentación.' });
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/api/plantillas/constancia-aptitud', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    const isInline = String(req.query.inline || '') === '1';
+    const { codigoProy, datos } = await resolveDocumentoOficialDatos(expId, 'CONSTANCIA_APTITUD');
+    const pdfBuffer = generarPdfConstanciaAptitudBuffer(datos as any);
+    const filename = codigoProy
+      ? `Constancia_Aptitud_${codigoProy}.pdf`
+      : 'Constancia_Aptitud_Sustentacion_UNDC.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/plantillas/constancia-no-duplicidad', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    const isInline = String(req.query.inline || '') === '1';
+    const { codigoProy, datos } = await resolveDocumentoOficialDatos(expId, 'CONSTANCIA_DUPLICIDAD');
+    const pdfBuffer = generarPdfConstanciaNoDuplicidadBuffer(datos as any);
+    const filename = codigoProy
+      ? `Constancia_No_Duplicidad_${codigoProy}.pdf`
+      : 'Constancia_Verificacion_No_Duplicidad_UNDC.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/plantillas/constancia-similitud-anexo2', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    const isInline = String(req.query.inline || '') === '1';
+    const { codigoProy, datos } = await resolveDocumentoOficialDatos(expId, 'CONSTANCIA_SIMILITUD_ANEXO2');
+    const pdfBuffer = generarPdfConstanciaSimilitudAnexo2Buffer(datos as any);
+    const filename = codigoProy
+      ? `Constancia_Similitud_F-M02.02-VRI-029_${codigoProy}.pdf`
+      : 'Constancia_Similitud_F-M02.02-VRI-029_UNDC.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/plantillas/autorizacion-repositorio', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    const isInline = String(req.query.inline || '') === '1';
+    const { codigoProy, datos } = await resolveDocumentoOficialDatos(expId, 'AUTORIZACION_REPOSITORIO');
+    const pdfBuffer = generarPdfAutorizacionRepositorioBuffer(datos as any);
+    const filename = codigoProy
+      ? `Autorizacion_Repositorio_UNDC_${codigoProy}.pdf`
+      : 'Autorizacion_Repositorio_UNDC.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/plantillas/documento-oficial-datos', async (req: Request, res: Response) => {
+  try {
+    const expId = String(req.query.expedienteId || '').trim();
+    const tipoDoc = String(req.query.tipo || 'INFORME_TECNICO').trim().toUpperCase();
+    const { codigoProy, datos } = await resolveDocumentoOficialDatos(expId, tipoDoc);
+    return res.json({ ok: true, tipo: tipoDoc, codigoProyecto: codigoProy, datos });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/plantillas/documento-oficial-personalizado', async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const expId = String(body.expedienteId || '').trim();
+    const tipoDoc = String(body.tipo || 'INFORME_TECNICO').trim().toUpperCase();
+    const isInline = Boolean(body.inline);
+    const shouldSave = Boolean(body.guardar);
+
+    const { codigoProy, datos: base } = await resolveDocumentoOficialDatos(expId, tipoDoc);
+    const incomingFields = { ...(body.datos || body) };
+    delete incomingFields.expedienteId;
+    delete incomingFields.tipo;
+    delete incomingFields.inline;
+    delete incomingFields.guardar;
+    delete incomingFields.datos;
+
+    const merged = { ...base, ...incomingFields };
+
+    if (shouldSave && expId) {
+      await pool
+        .query(
+          `UPDATE expedientes_titulacion
+           SET datos_adicionales = jsonb_set(
+                 COALESCE(datos_adicionales, '{}'::jsonb),
+                 ARRAY['docs_personalizados_oficiales', $2],
+                 $3::jsonb,
+                 true
+               ),
+               updated_at = NOW()
+           WHERE id = $1 OR codigo_proyecto_institucional = $1 OR codigo_expediente = $1`,
+          [expId, tipoDoc, JSON.stringify(merged)]
+        )
+        .catch(async () => {
+          // Si docs_personalizados_oficiales aún no existe como objeto padre
+          await pool
+            .query(
+              `UPDATE expedientes_titulacion
+               SET datos_adicionales = COALESCE(datos_adicionales, '{}'::jsonb) || jsonb_build_object('docs_personalizados_oficiales', jsonb_build_object($2::text, $3::jsonb)),
+                   updated_at = NOW()
+               WHERE id = $1 OR codigo_proyecto_institucional = $1 OR codigo_expediente = $1`,
+              [expId, tipoDoc, JSON.stringify(merged)]
+            )
+            .catch(() => {});
+        });
+    }
+
+    const pdfBuffer = buildOfficialPdfByTipo(tipoDoc, merged);
+    const safeCode = (codigoProy || 'UNDC').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const filename = `${tipoDoc}_${safeCode}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Subida directa del PDF oficial de Resolución Decanal por el Decanato
+app.post('/api/resoluciones/subir-firmada', verifyMutationAuthMiddleware, async (req: Request, res: Response) => {
+  const actor = (req as any).auditActor;
+  if (!backendMatchesRol('Decanato', actor.rol) && !backendMatchesRol('SISTEMA', actor.rol)) {
+    return res.status(403).json({ ok: false, error: 'Solo el Decanato puede subir la Resolución Decanal.' });
+  }
+
+  try {
+    const parsed = await parseMultipartFormData(req, MAX_UPLOAD_BYTES);
+    const uploaded = parsed.file;
+    if (!uploaded || uploaded.buffer.length === 0) {
+      return res.status(400).json({ ok: false, error: 'Adjunte el archivo PDF de la Resolución Decanal.' });
+    }
+
+    const fields = parsed.fields || {};
+    const expedienteId = String(fields.expedienteId || fields.expediente_id || '').trim();
+    const pasoId = String(fields.pasoId || fields.stepId || 'paso-d1').trim();
+    const numeroResolucion = String(fields.numeroResolucion || fields.codigoResolucion || `RD-${Date.now()}`).trim();
+    const codigoStd = String(fields.codigoStd || expedienteId || 'STD-UNDC').trim();
+    const firmante = String(fields.firmante || actor.email || 'Decano de la Facultad de Ingeniería').trim();
+
+    const saved = validateAndSavePdfBuffer({
+      filename: uploaded.originalName || `${numeroResolucion.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+      buffer: uploaded.buffer,
+      mimeType: uploaded.contentType || 'application/pdf',
+      reqProtocol: req.protocol || 'http',
+      reqHost: req.get('host') || `localhost:${PORT}`
+    });
+    if (!saved.ok || !saved.url) {
+      return res.status(saved.statusCode || 400).json({ ok: false, error: saved.error || 'Archivo PDF inválido.' });
+    }
+
+    const fileUrl = saved.url;
+    const hashSha256 = saved.hashSha256 || '';
+    const originalName = uploaded.originalName || saved.safeFilename || 'Resolucion_Decanal.pdf';
+    const resId = expedienteId ? `${expedienteId}__${pasoId}` : `${codigoStd}__${pasoId}`;
+
+    await pool.query(
+      `INSERT INTO resoluciones_firmadas_decanato (
+         id, paso_id, expediente_id, numero_resolucion, codigo_expediente, firmante,
+         hash_digital, archivo_pdf_url, hash_pdf_sha256, datos_adicionales
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       ON CONFLICT (id) DO UPDATE SET
+         expediente_id = COALESCE(EXCLUDED.expediente_id, resoluciones_firmadas_decanato.expediente_id),
+         numero_resolucion = EXCLUDED.numero_resolucion,
+         codigo_expediente = COALESCE(EXCLUDED.codigo_expediente, resoluciones_firmadas_decanato.codigo_expediente),
+         firmante = EXCLUDED.firmante,
+         hash_digital = EXCLUDED.hash_digital,
+         archivo_pdf_url = EXCLUDED.archivo_pdf_url,
+         hash_pdf_sha256 = EXCLUDED.hash_pdf_sha256,
+         datos_adicionales = EXCLUDED.datos_adicionales`,
+      [
+        resId,
+        pasoId,
+        expedienteId || null,
+        numeroResolucion,
+        codigoStd,
+        firmante,
+        `SHA256:${hashSha256.slice(0, 16).toUpperCase()}`,
+        fileUrl,
+        hashSha256,
+        JSON.stringify({
+          id: resId,
+          stepId: pasoId,
+          expedienteId: expedienteId || null,
+          codigoResolucion: numeroResolucion,
+          archivoPdfUrl: fileUrl,
+          archivoPdfNombre: originalName,
+          hashPdfSha256: hashSha256,
+          hashDigital: `SHA256:${hashSha256.slice(0, 16).toUpperCase()}`
+        })
+      ]
+    );
+
+    const ahoraIso = new Date().toISOString();
+    const hoyFecha = ahoraIso.slice(0, 10);
+    const rdDataPayload = {
+      numero_resolucion: numeroResolucion,
+      tipo:
+        pasoId === 'paso-d1'
+          ? 'DESIGNACION_ASESOR'
+          : pasoId === 'paso-d2'
+          ? 'DESIGNACION_JURADO'
+          : pasoId === 'paso-d3'
+          ? 'APROBACION_PROYECTO'
+          : 'AUTORIZACION_SUSTENTACION',
+      fecha_emision: hoyFecha,
+      firma_decano: firmante,
+      archivo_pdf_url: fileUrl,
+      archivo_pdf_nombre: originalName,
+      hash_pdf_sha256: hashSha256,
+      derivado_a_ui_por: firmante,
+      fecha_derivacion_ui: ahoraIso,
+      recepcionada_ui: false
+    };
+
+    if (expedienteId && pasoId === 'paso-d1') {
+      await pool
+        .query(
+          `UPDATE expedientes_titulacion
+           SET turno_rol = 'Unidad de Investigación',
+               turno_descripcion = $2,
+               datos_adicionales = datos_adicionales || $3::jsonb,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [
+            expedienteId,
+            `Revisar ${numeroResolucion} y notificar al Tesista y al Asesor.`,
+            JSON.stringify({
+              resolucion_asesor_nro: numeroResolucion,
+              subactividad_etapa1: 'RD_ASESOR_DERIVADA_UI',
+              turno_rol: 'Unidad de Investigación',
+              resolucion_asesor_data: rdDataPayload
+            })
+          ]
+        )
+        .catch(() => {});
+    } else if (expedienteId && pasoId === 'paso-d2') {
+      await pool
+        .query(
+          `UPDATE expedientes_titulacion
+           SET estado_eleccion_jurado = 'JURADO_DESIGNADO',
+               turno_rol = 'Unidad de Investigación',
+               turno_descripcion = $2,
+               resolucion_jurado_nro = $3,
+               datos_adicionales = datos_adicionales || $4::jsonb,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [
+            expedienteId,
+            `Revisar ${numeroResolucion} y remitir al Jurado Evaluador y Tesista.`,
+            numeroResolucion,
+            JSON.stringify({
+              estado_eleccion_jurado: 'JURADO_DESIGNADO',
+              turno_rol: 'Unidad de Investigación',
+              resolucion_jurado_nro: numeroResolucion,
+              resolucion_jurados_data: rdDataPayload
+            })
+          ]
+        )
+        .catch(() => {});
+    } else if (expedienteId && pasoId === 'paso-d3') {
+      await pool
+        .query(
+          `UPDATE expedientes_titulacion
+           SET turno_rol = 'Unidad de Investigación',
+               turno_descripcion = $2,
+               datos_adicionales = datos_adicionales || $3::jsonb,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [
+            expedienteId,
+            `Revisar ${numeroResolucion} y notificar aprobación de proyecto al Tesista y Asesor.`,
+            JSON.stringify({
+              resolucion_aprobacion_proyecto: numeroResolucion,
+              turno_rol: 'Unidad de Investigación',
+              resolucion_aprobacion_proyecto_data: rdDataPayload
+            })
+          ]
+        )
+        .catch(() => {});
+    } else if (expedienteId && pasoId === 'paso-d4') {
+      await pool
+        .query(
+          `UPDATE expedientes_titulacion
+           SET turno_rol = 'Unidad de Investigación',
+               turno_descripcion = $2,
+               datos_adicionales = datos_adicionales || $3::jsonb,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [
+            expedienteId,
+            `Revisar ${numeroResolucion} y notificar programación de sustentación.`,
+            JSON.stringify({
+              resolucion_sustentacion_nro: numeroResolucion,
+              turno_rol: 'Unidad de Investigación',
+              resolucion_sustentacion_data: rdDataPayload
+            })
+          ]
+        )
+        .catch(() => {});
+    }
+
+    if (expedienteId) {
+      const notifId = `notif-rd-ui-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+      const notifObj = {
+        id: notifId,
+        expediente_id: expedienteId,
+        codigo_std: codigoStd,
+        origen_rol: 'Decanato',
+        origen_nombre: firmante,
+        destino_rol: 'Unidad de Investigación',
+        asunto: `Resolución Decanal emitida (${numeroResolucion}) — ${codigoStd}`,
+        mensaje: `El Decanato emitió y remitió la Resolución ${numeroResolucion}. Revise el PDF y notifique al Tesista y al Asesor.`,
+        tipo_documento: 'RESOLUCION',
+        canal: 'STD',
+        fecha_hora: ahoraIso,
+        leido: false,
+        url_documento: fileUrl
+      };
+      await pool
+        .query(
+          `INSERT INTO tramites_std_notificaciones (
+             id, expediente_id, codigo_tramite_std, asunto, mensaje, remitente_rol,
+             destinatario_rol, estado_entrega, tipo_evento, leido, fecha_hora, datos_adicionales
+           ) VALUES ($1, $2, $3, $4, $5, 'Decanato', 'Unidad de Investigación', 'ENVIADO', 'RESOLUCION_DECANAL_EMITIDA', FALSE, NOW(), $6::jsonb)`,
+          [notifId, expedienteId, codigoStd, notifObj.asunto, notifObj.mensaje, JSON.stringify(notifObj)]
+        )
+        .catch(() => {});
+    }
+
+    await pool
+      .query(
+        `INSERT INTO bitacora_auditoria_oti (usuario_id, rol_activo, accion, entidad_afectada, registro_id, hash_integridad, detalles)
+         VALUES ($1, $2, 'SUBIR_PDF_RESOLUCION_DECANAL', 'resoluciones_firmadas_decanato', $3, $4, $5)`,
+        [actor.usuarioId, actor.rol, resId, hashSha256, JSON.stringify({ originalName, fileUrl, pasoId })]
+      )
+      .catch(() => {});
+
+    return res.json({
+      ok: true,
+      id: resId,
+      filename: saved.safeFilename || originalName,
+      originalName,
+      size: saved.sizeBytes || uploaded.buffer.length,
+      mimeType: 'application/pdf',
+      hashSha256,
+      url: fileUrl
+    });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Error al subir la Resolución Decanal.' });
+  }
+});
+
 // Endpoint de pruebas/desarrollo: limpia todos los procesos y expedientes manteniendo usuarios y catálogos
 app.post('/api/dev/limpiar-procesos', async (_req: Request, res: Response) => {
   if (process.env.NODE_ENV === 'production') {
@@ -4451,7 +5569,7 @@ app.get('/api/repositorio-tesis', async (_req: Request, res: Response) => {
   }
 });
 
-// 6. Portal Público GEDIPI (Consulta libre sin autenticación)
+// 6. Portal Público INGENIA UNDC (Consulta libre sin autenticación)
 app.get('/api/public/portal', async (_req: Request, res: Response) => {
   try {
     const [radarRes, expRes, pdocRes, docRes, repoRes, sustRes, jurRes] = await Promise.all([
@@ -4558,7 +5676,7 @@ app.get('/api/verificar-documento/:codigo', async (req: Request, res: Response) 
         { code: d.resolucion_sustentacion_data?.numero_resolucion, tipo: 'Resolución Decanal de Sustentación Pública', firmante: d.resolucion_sustentacion_data?.firma_decano, fecha: d.resolucion_sustentacion_data?.fecha_emision, hash: d.resolucion_sustentacion_data?.qr_autenticacion },
         { code: d.acta_sustentacion_data?.numero_acta, tipo: 'Acta de Sustentación Oficial', firmante: d.acta_sustentacion_data?.presidente_nombre, fecha: d.acta_sustentacion_data?.fecha_sustentacion, hash: d.acta_sustentacion_data?.qr_acta },
         { code: d.reporte_antiplagio_data?.hash_sha256, tipo: 'Constancia de Similitud e Integridad (Anexo 2)', firmante: 'Unidad de Investigación — RCO N° 503-2025', fecha: d.reporte_antiplagio_data?.fecha_analisis, hash: d.reporte_antiplagio_data?.hash_sha256 },
-        { code: d.validacion_bot_duplicidad?.hash_sha256, tipo: 'Constancia de Similitud BOT GEDIPI (Anexo 2)', firmante: 'Unidad de Investigación UNDC', fecha: d.validacion_bot_duplicidad?.fecha_analisis, hash: d.validacion_bot_duplicidad?.hash_sha256 },
+        { code: d.validacion_bot_duplicidad?.hash_sha256, tipo: 'Constancia de Similitud BOT INGENIA UNDC (Anexo 2)', firmante: 'Unidad de Investigación UNDC', fecha: d.validacion_bot_duplicidad?.fecha_analisis, hash: d.validacion_bot_duplicidad?.hash_sha256 },
         { code: d.constancia_repositorio_data?.numero_constancia, tipo: 'Constancia de Depósito en Repositorio (ALICIA/RENATI)', firmante: d.constancia_repositorio_data?.director_biblioteca_nombre, fecha: d.constancia_repositorio_data?.fecha_emision, hash: d.constancia_repositorio_data?.qr_validacion },
         { code: d.constancia_entrega_final_data?.numero_constancia, tipo: 'Constancia de No Adeudo (Anexo 9) y Entrega Final', firmante: d.constancia_entrega_final_data?.directora_unidad_nombre, fecha: d.constancia_entrega_final_data?.fecha_emision, hash: d.constancia_entrega_final_data?.qr_validacion },
         { code: d.codigo_std, tipo: `Expediente Oficial de Titulación (${d.modalidad_titulacion || 'Tesis'})`, firmante: d.asesor_nombre, fecha: d.fecha_creacion, hash: d.validacion_bot_duplicidad?.hash_sha256 || row.id }
@@ -4695,7 +5813,7 @@ app.post('/api/auth/change-password', async (req: Request, res: Response) => {
   }
 });
 
-// 8. Montaje de Rutas Modulares GEDIPI (Taxonomía Académica, Expedientes, Anti-Duplicidad, Perfil y 7 Fases)
+// 8. Montaje de Rutas Modulares INGENIA UNDC (Taxonomía Académica, Expedientes, Anti-Duplicidad, Perfil y 7 Fases)
 const solicitudesUsuarioRouter = createSolicitudesUsuarioRouter({
   pool,
   targetDbName: TARGET_DB_NAME,

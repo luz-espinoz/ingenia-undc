@@ -176,7 +176,19 @@ export const App: React.FC = () => {
 
   const handleRoleChange = (rol: RolUsuario) => {
     dbService.switchRole(rol);
+    void dbService.syncFromPostgres();
     startTransition(() => {
+      setActiveView('dashboard');
+      setActiveStepId(null);
+    });
+  };
+
+  const handleSelectUser = (user: Usuario) => {
+    dbService.setCurrentUser(user);
+    void dbService.authenticateSessionWithBackend(user).catch(() => {});
+    void dbService.syncFromPostgres();
+    startTransition(() => {
+      setCurrentUser(user);
       setActiveView('dashboard');
       setActiveStepId(null);
     });
@@ -208,6 +220,7 @@ export const App: React.FC = () => {
 
   const handleLogout = () => {
     sessionStorage.removeItem('gedipi_is_logged_in');
+    sessionStorage.removeItem('gedipi_auth_token');
     startTransition(() => {
       setIsLoggedIn(false);
       setActiveView('dashboard');
@@ -216,6 +229,7 @@ export const App: React.FC = () => {
   };
 
   const handleLoginSuccess = (user: Usuario) => {
+    void dbService.syncFromPostgres();
     startTransition(() => {
       setCurrentUser(user);
       setIsLoggedIn(true);
@@ -458,6 +472,7 @@ export const App: React.FC = () => {
       <Header
         currentUser={currentUser}
         onRoleChange={handleRoleChange}
+        onSelectUser={handleSelectUser}
         onOpenLoginModal={handleOpenLoginModal}
         onOpenSTDBandeja={handleOpenSTDBandeja}
         onOpenBuzonCorreo={handleOpenBuzonCorreo}
@@ -715,6 +730,7 @@ export const App: React.FC = () => {
           onClose={() => startTransition(() => setIsLoginModalOpen(false))}
           currentUser={currentUser}
           onLoginSuccess={user => {
+            void dbService.syncFromPostgres();
             startTransition(() => {
               setCurrentUser(user);
               setActiveView('dashboard');

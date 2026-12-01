@@ -82,7 +82,7 @@ export const NotificacionPlazo15DiasPanel: React.FC<NotificacionPlazo15DiasPanel
                 Plazo Perentorio: 15 Días Hábiles (Art. 46 R.G.T. UNDC)
               </h4>
               <p className="text-xs text-slate-300 mt-1">
-                Los miembros del jurado evaluador deben emitir su pronunciamiento técnico en la plataforma GEDIPI.
+                Los miembros del jurado evaluador deben emitir su pronunciamiento técnico en la plataforma INGENIA UNDC.
               </p>
             </div>
 

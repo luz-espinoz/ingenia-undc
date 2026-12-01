@@ -27,6 +27,7 @@ export interface ApprovedCredentialSummary {
   codigo_std: string | null;
   nombres_apellidos: string;
   email: string;
+  celular?: string;
   username: string;
   password_temporal: string;
   google_vinculado: boolean;
@@ -135,6 +136,7 @@ export const SolicitudesUsuarioUiPanel: React.FC<SolicitudesUsuarioUiPanelProps>
         codigo_std: res.codigo_std,
         nombres_apellidos: res.credenciales.nombres_apellidos,
         email: res.credenciales.email,
+        celular: sol.celular || undefined,
         username: res.credenciales.username,
         password_temporal: res.credenciales.password_temporal,
         google_vinculado: res.credenciales.google_vinculado,
@@ -194,7 +196,7 @@ export const SolicitudesUsuarioUiPanel: React.FC<SolicitudesUsuarioUiPanelProps>
 
   const copiarCredenciales = async (cred: ApprovedCredentialSummary) => {
     const texto = [
-      'GEDIPI UNDC — CONSTANCIA DE CREDENCIALES DE ACCESO',
+      'INGENIA UNDC — CONSTANCIA DE CREDENCIALES DE ACCESO',
       `Solicitante: ${cred.nombres_apellidos}`,
       `Expediente STD: ${cred.codigo_std || '-'}`,
       `Usuario: ${cred.username}`,
@@ -219,7 +221,7 @@ export const SolicitudesUsuarioUiPanel: React.FC<SolicitudesUsuarioUiPanelProps>
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <title>Constancia de Credenciales GEDIPI - ${cred.username}</title>
+  <title>Constancia de Credenciales INGENIA UNDC - ${cred.username}</title>
   <style>
     body { font-family: Arial, sans-serif; max-width: 680px; margin: 36px auto; color: #0f172a; line-height: 1.6; padding: 0 20px; }
     .box { border: 2px solid #0b5394; border-radius: 12px; padding: 24px; }
@@ -233,7 +235,7 @@ export const SolicitudesUsuarioUiPanel: React.FC<SolicitudesUsuarioUiPanelProps>
 <body>
   <div class="box">
     <div class="hdr">
-      <h1>UNIVERSIDAD NACIONAL DE CAÑETE — PLATAFORMA GEDIPI</h1>
+      <h1>UNIVERSIDAD NACIONAL DE CAÑETE — PLATAFORMA INGENIA UNDC</h1>
       <p>Unidad de Investigación • Constancia de Habilitación de Usuario (${cred.codigo_std || 'STD'})</p>
     </div>
     <p><strong>Investigador(a):</strong> ${cred.nombres_apellidos}</p>
@@ -268,7 +270,7 @@ export const SolicitudesUsuarioUiPanel: React.FC<SolicitudesUsuarioUiPanelProps>
               <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
               <div>
                 <h4 className="text-sm font-black text-emerald-950">
-                  Usuario habilitado en GEDIPI — {credencialesEmitidas.nombres_apellidos}
+                  Usuario habilitado en INGENIA UNDC — {credencialesEmitidas.nombres_apellidos}
                 </h4>
                 <p className="text-xs text-emerald-800">
                   {credencialesEmitidas.email_enviado
@@ -315,6 +317,28 @@ export const SolicitudesUsuarioUiPanel: React.FC<SolicitudesUsuarioUiPanelProps>
             </button>
             <button
               type="button"
+              onClick={() => {
+                const digits = String(credencialesEmitidas.celular || '').replace(/\D/g, '');
+                const phone = digits.length === 9 ? `51${digits}` : digits;
+                const msg = [
+                  `Hola ${credencialesEmitidas.nombres_apellidos}, tu cuenta en la Plataforma INGENIA UNDC ya fue creada:`,
+                  `• Correo: ${credencialesEmitidas.email}`,
+                  `• Usuario: ${credencialesEmitidas.username}`,
+                  `• Contraseña temporal: ${credencialesEmitidas.password_temporal}`,
+                  `Puedes ingresar con tu correo y contraseña en la plataforma.`
+                ].join('\n');
+                const url = phone
+                  ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
+                  : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+                window.open(url, '_blank', 'noopener,noreferrer');
+              }}
+              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Phone className="w-3.5 h-3.5" />
+              <span>Enviar por WhatsApp</span>
+            </button>
+            <button
+              type="button"
               onClick={() => descargarConstanciaCredenciales(credencialesEmitidas)}
               className="px-3.5 py-2 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100/50 text-emerald-900 text-xs font-bold inline-flex items-center gap-1.5"
             >
@@ -334,16 +358,16 @@ export const SolicitudesUsuarioUiPanel: React.FC<SolicitudesUsuarioUiPanelProps>
             </div>
             <div>
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                Solicitudes de Usuario
+                Solicitudes de Acceso (FUT)
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Solicitudes verificadas y derivadas por Mesa de Partes (STD)
+                Solicitudes de tesistas verificadas y derivadas por Mesa de Partes (STD)
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold">
+            <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold">
               <button
                 type="button"
                 onClick={() => setFiltroTab('PENDIENTES')}

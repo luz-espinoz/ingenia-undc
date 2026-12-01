@@ -34,7 +34,7 @@ export const TrazabilidadEtapa4Table: React.FC<TrazabilidadEtapa4TableProps> = (
       fase: 'Ejecución',
       actividad: 'Registro y subida del Informe Parcial 1 (90 días)',
       responsable: 'Tesista',
-      recurso: 'Plataforma GEDIPI',
+      recurso: 'Plataforma INGENIA UNDC',
       estado: inf1?.archivo_url
         ? inf1Aprobado
           ? 'Completado'
@@ -50,7 +50,7 @@ export const TrazabilidadEtapa4Table: React.FC<TrazabilidadEtapa4TableProps> = (
       fase: 'Control',
       actividad: 'Revisión y emisión de conformidad a Informe Parcial 1',
       responsable: 'Asesor',
-      recurso: 'Plataforma GEDIPI',
+      recurso: 'Plataforma INGENIA UNDC',
       estado: inf1Aprobado ? 'Completado' : inf1?.archivo_url ? 'En evaluación' : 'Bloqueado',
       detalle: inf1Aprobado
         ? `V°B° otorgado el ${inf1?.fecha_aprobacion ? new Date(inf1.fecha_aprobacion).toLocaleDateString('es-PE') : 'reciente'}`
@@ -62,7 +62,7 @@ export const TrazabilidadEtapa4Table: React.FC<TrazabilidadEtapa4TableProps> = (
       fase: 'Ejecución',
       actividad: 'Registro y subida del Informe Parcial 2 (180 días)',
       responsable: 'Tesista',
-      recurso: 'Plataforma GEDIPI',
+      recurso: 'Plataforma INGENIA UNDC',
       estado: inf2?.archivo_url
         ? inf2Aprobado
           ? 'Completado'
@@ -80,7 +80,7 @@ export const TrazabilidadEtapa4Table: React.FC<TrazabilidadEtapa4TableProps> = (
       fase: 'Control',
       actividad: 'Revisión y emisión de conformidad a Informe Parcial 2',
       responsable: 'Asesor',
-      recurso: 'Plataforma GEDIPI',
+      recurso: 'Plataforma INGENIA UNDC',
       estado: inf2Aprobado ? 'Completado' : inf2?.archivo_url ? 'En evaluación' : 'Bloqueado',
       detalle: inf2Aprobado
         ? `V°B° otorgado el ${inf2?.fecha_aprobacion ? new Date(inf2.fecha_aprobacion).toLocaleDateString('es-PE') : 'reciente'}`
@@ -92,7 +92,7 @@ export const TrazabilidadEtapa4Table: React.FC<TrazabilidadEtapa4TableProps> = (
       fase: 'Ejecución',
       actividad: 'Registro y subida del Informe Parcial 3 (270 días)',
       responsable: 'Tesista',
-      recurso: 'Plataforma GEDIPI',
+      recurso: 'Plataforma INGENIA UNDC',
       estado: inf3?.archivo_url
         ? inf3Aprobado
           ? 'Completado'
@@ -110,7 +110,7 @@ export const TrazabilidadEtapa4Table: React.FC<TrazabilidadEtapa4TableProps> = (
       fase: 'Control',
       actividad: 'Revisión y emisión de conformidad a Informe Parcial 3',
       responsable: 'Asesor',
-      recurso: 'Plataforma GEDIPI',
+      recurso: 'Plataforma INGENIA UNDC',
       estado: inf3Aprobado ? 'Completado' : inf3?.archivo_url ? 'En evaluación' : 'Bloqueado',
       detalle: inf3Aprobado
         ? `V°B° otorgado el ${inf3?.fecha_aprobacion ? new Date(inf3.fecha_aprobacion).toLocaleDateString('es-PE') : 'reciente'}`
@@ -122,7 +122,7 @@ export const TrazabilidadEtapa4Table: React.FC<TrazabilidadEtapa4TableProps> = (
       fase: 'Habilitación',
       actividad: 'Regla automática: Habilitar carga del Informe Final de Tesis',
       responsable: 'Asesor / Sistema',
-      recurso: 'Plataforma GEDIPI',
+      recurso: 'Plataforma INGENIA UNDC',
       estado: inf3Aprobado ? 'Completado (100%)' : 'Bloqueado (Req. 3 informes)',
       detalle: inf3Aprobado
         ? 'Etapa 4 completada al 100% • Desbloqueo de Etapa 5'

@@ -11,7 +11,8 @@ import {
   XCircle,
   Send,
   Lock,
-  ArrowRight
+  ArrowRight,
+  FileEdit
 } from 'lucide-react';
 import {
   DocumentoExpediente,
@@ -30,6 +31,7 @@ import {
 import { proyectosApi } from '../../services/proyectosApi';
 import { downloadRealPdf, isRealPdfUrl } from '../../utils/pdfViewer';
 import { DocumentViewerModal } from '../common/DocumentViewerModal';
+import { FutEditorModal } from '../common/FutEditorModal';
 import { emitAppToast } from '../common/ToastContainer';
 
 interface ChecklistRequisitosEtapa1PanelProps {
@@ -84,6 +86,7 @@ export const ChecklistRequisitosEtapa1Panel: React.FC<ChecklistRequisitosEtapa1P
   const [motivoObsMp, setMotivoObsMp] = useState('');
 
   // Visor PDF embebido sin salir del sistema
+  const [futEditorOpen, setFutEditorOpen] = useState(false);
   const [viewerModal, setViewerModal] = useState<{
     isOpen: boolean;
     pdfUrl: string;
@@ -739,6 +742,15 @@ export const ChecklistRequisitosEtapa1Panel: React.FC<ChecklistRequisitosEtapa1P
 
                 <button
                   type="button"
+                  onClick={() => setFutEditorOpen(true)}
+                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <FileEdit className="w-3.5 h-3.5" />
+                  <span>Editar / Descargar F.U.T.</span>
+                </button>
+
+                <button
+                  type="button"
                   disabled={busyAction === 'FUT_PLANTILLA'}
                   onClick={() => void handleDescargarFutPlantilla()}
                   className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
@@ -748,7 +760,7 @@ export const ChecklistRequisitosEtapa1Panel: React.FC<ChecklistRequisitosEtapa1P
                   ) : (
                     <Download className="w-3.5 h-3.5 text-emerald-600" />
                   )}
-                  <span>F.U.T. — Designación de Asesor</span>
+                  <span>F.U.T. rápido</span>
                 </button>
               </div>
             </div>
@@ -989,6 +1001,14 @@ export const ChecklistRequisitosEtapa1Panel: React.FC<ChecklistRequisitosEtapa1P
         data={expediente}
         pdfUrl={viewerModal.pdfUrl}
         pdfNombre={viewerModal.pdfNombre}
+      />
+
+      <FutEditorModal
+        isOpen={futEditorOpen}
+        expedienteId={expediente.id}
+        codigoProyecto={codigoInstitucional}
+        tipoFut="ASESOR"
+        onClose={() => setFutEditorOpen(false)}
       />
     </div>
   );

@@ -192,8 +192,8 @@ export const ReportesEstadisticosView: React.FC<ReportesEstadisticosViewProps> =
               onChange={e => setEscuelaFilter(e.target.value)}
               className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
-              <option value="TODAS">Todas las Escuelas y Posgrado</option>
-              {ESCUELAS_Y_PROGRAMAS_UNDC.map(ep => (
+              <option value="TODAS">Todas las Escuelas de Pregrado</option>
+              {ESCUELAS_Y_PROGRAMAS_UNDC.filter(ep => ep.nivel === 'PREGRADO').map(ep => (
                 <option key={ep.id} value={ep.nombre}>
                   {ep.nombre}
                 </option>
@@ -209,7 +209,7 @@ export const ReportesEstadisticosView: React.FC<ReportesEstadisticosViewProps> =
               className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
               <option value="TODAS">Todas las Modalidades</option>
-              {CATALOGO_MODALIDADES_RCU068.map(m => (
+              {CATALOGO_MODALIDADES_RCU068.filter(m => m.nivelPermitido.includes('PREGRADO')).map(m => (
                 <option key={m.modalidad} value={m.modalidad}>
                   {m.modalidad}
                 </option>
@@ -256,7 +256,7 @@ export const ReportesEstadisticosView: React.FC<ReportesEstadisticosViewProps> =
         <div className="border-b border-slate-200 dark:border-slate-800 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-black text-slate-900 dark:text-white uppercase font-serif">
-              Universidad Nacional de Cañete — Reporte Ejecutivo GEDIPI
+              Universidad Nacional de Cañete — Reporte Ejecutivo INGENIA UNDC
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Corte de auditoría: {new Date().toLocaleDateString('es-PE')} • Responsable: {currentUser.nombre}

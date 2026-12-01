@@ -72,7 +72,7 @@ export const PaseEtapa4Panel: React.FC<PaseEtapa4PanelProps> = ({
                 ACTIVIDAD 3.5
               </span>
               <span className="text-xs text-blue-200">
-                Rol: Unidad de Investigación • Registro Oficial GEDIPI
+                Rol: Unidad de Investigación • Registro Oficial INGENIA UNDC
               </span>
             </div>
             <h3 className="text-base font-bold text-white mt-0.5">

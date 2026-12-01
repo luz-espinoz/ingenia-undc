@@ -145,7 +145,7 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
                 </span>
               </div>
               <p className="text-xs text-blue-200">
-                Plataforma GEDIPI • Control simultáneo de trámites de titulación y trazabilidad STD
+                Plataforma INGENIA UNDC • Control simultáneo de trámites de titulación y trazabilidad STD
               </p>
             </div>
           </div>
@@ -324,7 +324,7 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
             <form onSubmit={handleCrearExpediente} className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
               <div className="border-b border-slate-100 pb-3">
                 <h4 className="text-sm font-black text-undc-primary uppercase tracking-wide">
-                  Apertura de Nuevo Expediente de Titulación en GEDIPI
+                  Apertura de Nuevo Expediente de Titulación en INGENIA UNDC
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Ingrese los datos oficiales del graduando para asignar un nuevo código STD e inicializar su flujo de 10 pasos.
@@ -392,7 +392,7 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Escuela Profesional / Programa (6 Escuelas + Posgrado):
+                    Escuela Profesional de Pregrado (6 Escuelas UNDC):
                   </label>
                   <select
                     value={nuevaEscuela}
@@ -406,7 +406,7 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
                     }}
                     className="w-full p-2.5 bg-white border border-slate-300 rounded-lg text-xs font-medium focus:outline-none focus:border-undc-primary"
                   >
-                    {ESCUELAS_Y_PROGRAMAS_UNDC.map(ep => (
+                    {ESCUELAS_Y_PROGRAMAS_UNDC.filter(ep => ep.nivel === 'PREGRADO').map(ep => (
                       <option key={ep.id} value={ep.nombre}>
                         {ep.nombre} ({ep.nivel})
                       </option>
@@ -423,7 +423,7 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
                     onChange={e => setNuevaModalidad(e.target.value as ModalidadTitulacionUNDC)}
                     className="w-full p-2.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold focus:outline-none focus:border-undc-primary"
                   >
-                    {CATALOGO_MODALIDADES_RCU068.map(m => (
+                    {CATALOGO_MODALIDADES_RCU068.filter(m => m.nivelPermitido.includes('PREGRADO')).map(m => (
                       <option key={m.modalidad} value={m.modalidad}>
                         {m.modalidad} (Similitud &le; {m.umbralSimilitudMaximo}% • Jurado {m.juradosTitulares}+{m.juradosAccesitarios})
                       </option>
@@ -437,7 +437,7 @@ export const GestionExpedientesModal: React.FC<GestionExpedientesModalProps> = (
                   </label>
                   <input
                     type="text"
-                    disabled={nuevaModalidad === 'Trabajo de Suficiencia Profesional (TSP)' || nuevaModalidad === 'Tesis de Posgrado'}
+                    disabled={nuevaModalidad === 'Trabajo de Suficiencia Profesional (TSP)'}
                     value={coautorNombre}
                     onChange={e => setCoautorNombre(e.target.value)}
                     placeholder="Nombre del segundo autor (si aplica)"

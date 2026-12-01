@@ -189,7 +189,7 @@ export async function seedCatalogosAcademicosRelacionales(client: PoolClient): P
          facultad = EXCLUDED.facultad,
          nivel = EXCLUDED.nivel`,
       [e.id, e.prefijo, e.nombre, e.facultad, e.nivel]
-    ).catch(() => {});
+    ).catch(() => { });
   }
 
   for (const a of CATALOGO_AREAS_SEED) {
@@ -204,7 +204,7 @@ export async function seedCatalogosAcademicosRelacionales(client: PoolClient): P
        VALUES ($1, $2, $3)
        ON CONFLICT (id) DO UPDATE SET codigo = EXCLUDED.codigo, nombre = EXCLUDED.nombre`,
       [a.id, a.codigo, a.nombre]
-    ).catch(() => {});
+    ).catch(() => { });
   }
 
   for (const l of CATALOGO_LINEAS_SEED) {
@@ -227,7 +227,7 @@ export async function seedCatalogosAcademicosRelacionales(client: PoolClient): P
          nombre = EXCLUDED.nombre,
          escuela_prefijo = EXCLUDED.escuela_prefijo`,
       [l.id, l.area_id, l.codigo, l.nombre, l.escuela_prefijo]
-    ).catch(() => {});
+    ).catch(() => { });
   }
 
   for (const s of CATALOGO_SUBLINEAS_SEED) {
@@ -242,7 +242,7 @@ export async function seedCatalogosAcademicosRelacionales(client: PoolClient): P
        VALUES ($1, $2, $3, $4)
        ON CONFLICT (id) DO UPDATE SET linea_id = EXCLUDED.linea_id, codigo = EXCLUDED.codigo, nombre = EXCLUDED.nombre`,
       [s.id, s.linea_id, s.codigo, s.nombre]
-    ).catch(() => {});
+    ).catch(() => { });
   }
 
   for (const d of CATALOGO_TIPOS_DISENO_SEED) {
@@ -257,7 +257,7 @@ export async function seedCatalogosAcademicosRelacionales(client: PoolClient): P
        VALUES ($1, $2, $3, $4)
        ON CONFLICT (id) DO UPDATE SET codigo = EXCLUDED.codigo, nombre = EXCLUDED.nombre, descripcion_ayuda = EXCLUDED.descripcion_ayuda`,
       [d.id, d.codigo, d.nombre, d.descripcion_ayuda]
-    ).catch(() => {});
+    ).catch(() => { });
   }
 
   for (const ti of CATALOGO_TIPOS_INVESTIGACION_SEED) {
@@ -272,7 +272,7 @@ export async function seedCatalogosAcademicosRelacionales(client: PoolClient): P
        VALUES ($1, $2, $3, $4)
        ON CONFLICT (id) DO UPDATE SET codigo = EXCLUDED.codigo, nombre = EXCLUDED.nombre, descripcion_ayuda = EXCLUDED.descripcion_ayuda`,
       [ti.id, ti.codigo, ti.nombre, ti.descripcion_ayuda]
-    ).catch(() => {});
+    ).catch(() => { });
   }
 
   for (const tf of CATALOGO_TIPOS_FINANCIAMIENTO_SEED) {
@@ -287,7 +287,7 @@ export async function seedCatalogosAcademicosRelacionales(client: PoolClient): P
        VALUES ($1, $2, $3, $4)
        ON CONFLICT (id) DO UPDATE SET codigo = EXCLUDED.codigo, nombre = EXCLUDED.nombre, requiere_monto = EXCLUDED.requiere_monto`,
       [tf.id, tf.codigo, tf.nombre, tf.requiere_monto]
-    ).catch(() => {});
+    ).catch(() => { });
   }
 }
 
@@ -515,7 +515,7 @@ export async function generarCodigoProyectoTransaccional(
      ON CONFLICT (prefijo, anio) DO UPDATE
        SET ultimo_numero = GREATEST(proyecto_correlativos.ultimo_numero, $3)`,
     [prefijo, anio, correlativo]
-  ).catch(() => {});
+  ).catch(() => { });
 
   const codigo = `${prefijo}-${anio}-${String(correlativo).padStart(4, '0')}`;
   return { codigo, prefijo, correlativo, escuela };
@@ -598,7 +598,7 @@ export async function upsertFasesInicialesParaProyecto(
      WHERE proyecto_id = $1
        AND codigo_fase IN ('VERIFICAR_DUPLICIDAD', 'ASIGNAR_JURADO', 'REVISION_ANTEPROYECTO', 'DESARROLLO_INFORMES_PARCIALES', 'PRESENTACION_INFORME_FINAL', 'SUSTENTACION_INFORME_FINAL')`,
     [expedienteId]
-  ).catch(() => {});
+  ).catch(() => { });
 
   for (const def of FASES_DEFINICION_UNDC) {
     const histId = makeHistorialFaseId(expedienteId, def.orden);
@@ -686,7 +686,7 @@ export async function upsertFasesInicialesParaProyecto(
         observacion,
         JSON.stringify({ origen: 'SYNC_7_FASES' })
       ]
-    ).catch(() => {});
+    ).catch(() => { });
   }
 
   // Sincronización monotónica de estado de fases cuando el expediente avanza de etapa (ej. 3 -> 4 -> 5 -> 6 -> 7)
@@ -708,7 +708,7 @@ export async function upsertFasesInicialesParaProyecto(
            archivo_bloqueado = CASE WHEN orden <= 3 THEN TRUE ELSE archivo_bloqueado END
        WHERE proyecto_id = $1 AND orden < $3 AND estado_fase <> 'APROBADO'`,
       [expedienteId, nowSyncIso, activeOrden]
-    ).catch(() => {});
+    ).catch(() => { });
   }
   if (activeOrden >= 1 && activeOrden <= 7) {
     const nowSyncIso = new Date().toISOString();
@@ -725,7 +725,7 @@ export async function upsertFasesInicialesParaProyecto(
            fecha_registro = COALESCE(fecha_registro, $2::timestamptz)
        WHERE proyecto_id = $1 AND orden = $3 AND estado_fase = 'PENDIENTE'`,
       [expedienteId, nowSyncIso, activeOrden]
-    ).catch(() => {});
+    ).catch(() => { });
   }
 }
 
@@ -794,10 +794,10 @@ export async function syncExpedienteRowToProyecto(
     null;
   const tramiteExpuesto = Boolean(
     sustRow?.tramite_expuesto ||
-      exp.estado_expediente === 'SUSTENTADO' ||
-      exp.estado_expediente === 'CONCLUIDO' ||
-      exp.acta_sustentacion_data ||
-      sustRow?.datos_adicionales?.acta_sustentacion_data
+    exp.estado_expediente === 'SUSTENTADO' ||
+    exp.estado_expediente === 'CONCLUIDO' ||
+    exp.acta_sustentacion_data ||
+    sustRow?.datos_adicionales?.acta_sustentacion_data
   );
 
   const existingRow = existingExpRes.rows[0] || {};
@@ -911,11 +911,38 @@ export async function syncExpedienteRowToProyecto(
       inferredTurnoRol = 'Asesor / Coasesor';
       inferredTurnoDesc = 'Supervisar y visar los Informes Parciales de avance de investigación.';
     } else if (et === 5) {
-      inferredTurnoRol = exp.resolucion_sustentacion_nro ? 'Unidad de Investigación' : 'Jurado Evaluador';
-      inferredTurnoDesc = 'Revisión de Informe Final y declaratoria de aptitud para sustentación.';
+      const sustMeta5 = sustRow?.datos_adicionales || {};
+      if (exp.resolucion_sustentacion_nro || sustMeta5?.resolucion_sustentacion) {
+        inferredTurnoRol = 'Unidad de Investigación';
+        inferredTurnoDesc = 'Notificar Resolución Decanal de Sustentación a Tesista, Asesor y Jurados.';
+      } else if (sustMeta5?.solicitud_sustentacion_enviada || sustMeta5?.fecha_confirmada_ui) {
+        inferredTurnoRol = 'Decanato';
+        inferredTurnoDesc = 'Emitir Resolución Decanal de Autorización y Programación de Sustentación.';
+      } else if ((exp as any).fut_sustentacion_derivado_ui) {
+        inferredTurnoRol = 'Unidad de Investigación';
+        inferredTurnoDesc = 'Programar fecha/hora/auditorio y elevar Informe de Sustentación a Decanato.';
+      } else if (sustMeta5?.aptitud_jurado === 'APTO') {
+        inferredTurnoRol = 'Tesista';
+        inferredTurnoDesc = 'Presentar F.U.T., Voucher TUPA N° 401 y Constancia de Similitud en Mesa de Partes (STD).';
+      } else {
+        inferredTurnoRol = 'Jurado Evaluador';
+        inferredTurnoDesc = 'Revisión de Informe Final y declaratoria de aptitud para sustentación.';
+      }
     } else if (et === 6) {
-      inferredTurnoRol = 'Jurado Evaluador';
-      inferredTurnoDesc = 'Calificación de sustentación pública y suscripción del Acta Oficial.';
+      const sustMeta = sustRow?.datos_adicionales || {};
+      if (exp.resolucion_sustentacion_data?.recepcionada_ui) {
+        inferredTurnoRol = 'Jurado Evaluador';
+        inferredTurnoDesc = 'Calificación de sustentación pública y suscripción del Acta Oficial.';
+      } else if (exp.resolucion_sustentacion_nro || sustMeta?.resolucion_sustentacion) {
+        inferredTurnoRol = 'Unidad de Investigación';
+        inferredTurnoDesc = 'Notificar Resolución Decanal de Sustentación al Tesista, Asesor y Jurados.';
+      } else if (sustMeta?.solicitud_sustentacion_enviada || sustMeta?.fecha_confirmada_ui) {
+        inferredTurnoRol = 'Decanato';
+        inferredTurnoDesc = 'Emitir Resolución Decanal de Aprobación de Informe Final y Programación de Sustentación.';
+      } else {
+        inferredTurnoRol = 'Tesista';
+        inferredTurnoDesc = 'Pagar tasa TUPA N° 401 y presentar F.U.T. + Constancia de Aptitud + Voucher en Mesa de Partes (STD).';
+      }
     } else {
       inferredTurnoRol = 'Biblioteca Central';
       inferredTurnoDesc = 'Verificación de metadatos y publicación en Repositorio Institucional ALICIA / RENATI.';
@@ -1040,7 +1067,7 @@ export async function syncExpedienteRowToProyecto(
       calificacionCualitativa,
       tramiteExpuesto
     ]
-  ).catch(() => {});
+  ).catch(() => { });
 
   // Sincronizar Autor Principal (+ Coautor opcional)
   const autorCountRes = await client.query(
@@ -1051,9 +1078,9 @@ export async function syncExpedienteRowToProyecto(
   if (Number(autorCountRes.rows[0].count) === 0) {
     const tesistaUserRes = exp.tesista_id
       ? await client.query(
-          'SELECT id, nombres_apellidos, apellido_paterno, apellido_materno, nombres, email, celular, codigo_dni, escuela_profesional, datos_adicionales FROM usuarios WHERE id = $1 LIMIT 1',
-          [exp.tesista_id]
-        )
+        'SELECT id, nombres_apellidos, apellido_paterno, apellido_materno, nombres, email, celular, codigo_dni, escuela_profesional, datos_adicionales FROM usuarios WHERE id = $1 LIMIT 1',
+        [exp.tesista_id]
+      )
       : { rows: [] };
     const u = tesistaUserRes.rows[0];
     const parsedAutor = parseSpanishFullName(u?.nombres_apellidos || exp.tesista_nombre);
@@ -1076,7 +1103,7 @@ export async function syncExpedienteRowToProyecto(
         u?.codigo_dni || u?.datos_adicionales?.dni || exp.formato_a1_data?.tesista_dni || null,
         u?.escuela_profesional || exp.escuela_profesional || 'Ingeniería de Sistemas'
       ]
-    ).catch(() => {});
+    ).catch(() => { });
 
     if (exp.coautor_nombre) {
       const parsedCo = parseSpanishFullName(exp.coautor_nombre);
@@ -1095,7 +1122,7 @@ export async function syncExpedienteRowToProyecto(
           exp.coautor_dni || null,
           exp.escuela_profesional || 'Ingeniería de Sistemas'
         ]
-      ).catch(() => {});
+      ).catch(() => { });
     }
   }
 
@@ -1116,9 +1143,9 @@ export async function syncExpedienteRowToProyecto(
     const doc = docRes.rows[0];
     const userAsesorRes = (doc?.usuario_id || exp.asesor_id)
       ? await client.query(
-          'SELECT id, nombres_apellidos, apellido_paterno, apellido_materno, nombres, email, celular FROM usuarios WHERE id = $1 LIMIT 1',
-          [doc?.usuario_id || exp.asesor_id]
-        )
+        'SELECT id, nombres_apellidos, apellido_paterno, apellido_materno, nombres, email, celular FROM usuarios WHERE id = $1 LIMIT 1',
+        [doc?.usuario_id || exp.asesor_id]
+      )
       : { rows: [] };
     const ua = userAsesorRes.rows[0];
     const parsedAsesor = parseSpanishFullName(doc?.nombre || ua?.nombres_apellidos || exp.asesor_nombre);
@@ -1144,7 +1171,7 @@ export async function syncExpedienteRowToProyecto(
         doc?.orcid || null,
         doc?.categoria || 'Principal'
       ]
-    ).catch(() => {});
+    ).catch(() => { });
   }
 
   await upsertFasesInicialesParaProyecto(client, proyectoId, estadoActual, exp);
@@ -1218,7 +1245,7 @@ export async function runBackfillTaxonomiaYFases(client: PoolClient): Promise<vo
      SET archivo_final_url = COALESCE(archivo_final_url, datos_adicionales->>'archivo_final_url'),
          tramite_expuesto = COALESCE(tramite_expuesto, FALSE) OR (datos_adicionales->'acta_sustentacion_data' IS NOT NULL),
          fecha_exposicion = COALESCE(fecha_exposicion, fecha_hora_sustentacion)`
-  ).catch(() => {});
+  ).catch(() => { });
 
   // 4. Backfill `documentos_expediente` -> `fase_documentos` (Fase 1 VERIFICAR_REQUISITOS)
   const docsRes = await client.query(
@@ -1251,7 +1278,7 @@ export async function runBackfillTaxonomiaYFases(client: PoolClient): Promise<vo
             : 'PRESENTADO',
           d.observacion || null
         ]
-      ).catch(() => {});
+      ).catch(() => { });
     }
   }
 }

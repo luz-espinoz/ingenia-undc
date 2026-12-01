@@ -272,7 +272,7 @@ export const SolicitudUsuarioGedipiModal: React.FC<SolicitudUsuarioGedipiModalPr
                 Solicitar Acceso — Mesa de Partes Virtual
               </h3>
               <p className="text-[11px] text-sky-100">
-                Universidad Nacional de Cañete • Plataforma GEDIPI
+                Universidad Nacional de Cañete • Plataforma INGENIA UNDC
               </p>
             </div>
           </div>

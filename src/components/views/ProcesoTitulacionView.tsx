@@ -288,7 +288,7 @@ export const ProcesoTitulacionView: React.FC<ProcesoTitulacionViewProps> = ({
                     <span>{exp.escuela_profesional}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[9px] uppercase font-bold">Antiplagio GEDIPI</span>
+                    <span className="text-slate-400 block text-[9px] uppercase font-bold">Antiplagio INGENIA UNDC</span>
                     <span className="font-bold text-emerald-600">{exp.validacion_bot_duplicidad.similitud_porcentaje}% Similitud</span>
                   </div>
                 </div>

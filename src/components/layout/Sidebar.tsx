@@ -307,6 +307,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // =========================================================================
   const studentCounts = useMemo(() => {
     const misExp = expedientes;
+    const puedePresentarProyecto = misExp.some(exp => {
+      const check = validarPermisoYPrecondicion('E2_SUBIR_PROYECTO', 'Tesista', exp);
+      return check.permitido || Boolean(exp.proyecto_url);
+    });
     const presentarProyectoHabilitado = misExp.some(exp => {
       const check = validarPermisoYPrecondicion('E2_SUBIR_PROYECTO', 'Tesista', exp);
       return check.permitido && !exp.proyecto_url;
@@ -338,7 +342,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
     return {
       misProyectos: apiCounters ? apiCounters.mis_proyectos : misExp.length,
-      presentarProyecto: apiCounters ? apiCounters.presentar_proyecto : presentarProyectoHabilitado,
+      puedePresentarProyecto,
+      presentarProyecto: presentarProyectoHabilitado,
       presentarParcial: apiCounters ? apiCounters.presentar_informe_parcial : presentarParcialPendiente,
       presentarFinal: apiCounters ? apiCounters.presentar_informe_final : presentarFinalHabilitado
     };
@@ -346,15 +351,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   if (currentUserRole === 'Tesista') {
     const activeId = activeStepId && activeStepId.startsWith('est-') ? activeStepId : 'est-mis-proyectos';
+    const studentItems = [
+      { id: 'est-mis-proyectos', label: 'Mis Proyectos', count: studentCounts.misProyectos, icon: FolderKanban },
+      { id: 'est-nuevo-proyecto', label: 'Iniciar un Nuevo Proyecto', count: null, icon: FilePlus2 },
+      ...(studentCounts.puedePresentarProyecto
+        ? [{ id: 'est-presentar-proyecto', label: 'Presentar Proyecto', count: studentCounts.presentarProyecto, icon: Upload }]
+        : []),
+      { id: 'est-presentar-parcial', label: 'Presentar Informe Parcial', count: studentCounts.presentarParcial, icon: FileCheck },
+      { id: 'est-presentar-final', label: 'Presentar Informe Final', count: studentCounts.presentarFinal, icon: CheckCircle2 }
+    ];
     return renderExclusiveSidebar(
       'MENÚ ESTUDIANTE',
-      [
-        { id: 'est-mis-proyectos', label: 'Mis Proyectos', count: studentCounts.misProyectos, icon: FolderKanban },
-        { id: 'est-nuevo-proyecto', label: 'Iniciar un Nuevo Proyecto', count: null, icon: FilePlus2 },
-        { id: 'est-presentar-proyecto', label: 'Presentar Proyecto', count: studentCounts.presentarProyecto, icon: Upload },
-        { id: 'est-presentar-parcial', label: 'Presentar Informe Parcial', count: studentCounts.presentarParcial, icon: FileCheck },
-        { id: 'est-presentar-final', label: 'Presentar Informe Final', count: studentCounts.presentarFinal, icon: CheckCircle2 }
-      ],
+      studentItems,
       activeId,
       'Menú del Tesista'
     );
@@ -386,11 +394,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
     const porElevarComite = expedientes.filter(
       exp =>
-        exp.etapa_actual === 2 &&
+        (exp.etapa_actual === 2 || exp.etapa_actual === 3) &&
         !exp.acta_comite_data &&
+        !exp.resolucion_jurado_nro &&
         (exp.estado_eleccion_jurado === 'EN_UI' ||
+          exp.estado_eleccion_jurado === 'EN_COMITE_INVESTIGACION' ||
           (exp.solicitud_jurado_fut_data?.derivado_a_ui &&
-            exp.estado_eleccion_jurado !== 'EN_COMITE_INVESTIGACION' &&
             exp.estado_eleccion_jurado !== 'EN_DECANATO_RD' &&
             exp.estado_eleccion_jurado !== 'JURADO_DESIGNADO'))
     ).length;
@@ -402,9 +411,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       'UNIDAD DE INVESTIGACIÓN',
       [
         { id: 'ui-resumen', label: 'Resumen General', count: null, icon: LayoutDashboard },
-        { id: 'ui-solicitudes-usuario', label: 'Solicitudes de Usuario', count: cuentasPorAprobar, icon: UserPlus },
+        { id: 'ui-solicitudes-usuario', label: 'Solicitudes de Acceso (FUT)', count: cuentasPorAprobar, icon: UserPlus },
+        { id: 'ui-gestion-usuarios', label: 'Gestión de Usuarios', count: null, icon: Users },
         { id: 'ui-revisar-requisitos', label: 'Revisar Requisitos', count: requisitosPorRevisar, icon: FileCheck },
-        { id: 'ui-elevar-comite', label: 'Elevar a Comité', count: porElevarComite, icon: Send },
+        { id: 'ui-elevar-comite', label: 'Designar Jurados', count: porElevarComite, icon: Send },
         { id: 'ui-todos-proyectos', label: 'Todos los Proyectos', count: expedientes.length, icon: FolderKanban }
       ],
       activeUiId,
@@ -453,18 +463,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // =========================================================================
   if (currentUserRole === 'Asesor / Coasesor' || currentUserRole === 'Jurado Evaluador') {
     let porRevisarCount = 0;
-    let misAsignadosCount = 0;
+    let misAsesoradosCount = 0;
+    let misJuradosCount = 0;
     let historialCount = 0;
 
     for (const exp of expedientes) {
       const infs = dbService.getInformesByExpediente(exp.id);
       const jur = dbService.getJuradoByExpedienteId(exp.id);
       const sust = dbService.getSustentacionByExpediente(exp.id);
+      const esAsesor = dbService.esAsesorDelExpediente(currentUser, exp);
+      const miCargo = dbService.obtenerCargoJuradoUsuario(currentUser, exp, jur);
+      const esJuradoActivo = !esAsesor && Boolean(miCargo && miCargo !== 'Accesitario');
 
-      if (currentUserRole === 'Asesor / Coasesor') {
-        if (!dbService.esAsesorDelExpediente(currentUser, exp)) continue;
-        misAsignadosCount += 1;
+      if (!esAsesor && !esJuradoActivo) continue;
+      if (esAsesor) misAsesoradosCount += 1;
+      if (esJuradoActivo) misJuradosCount += 1;
 
+      if (esAsesor) {
+        const expAny = exp as any;
+        const f01Pend =
+          expAny.formato01_firma_asesor_pendiente === true &&
+          Boolean(expAny.asesor_autorizado_ui || expAny.asesor_asignado_ui || exp.resolucion_asesor_nro);
         const vboPend =
           validarPermisoYPrecondicion('E2_VBO_ASESOR', currentUserRole, exp).permitido &&
           !exp.vbo_asesor_proyecto?.emitido;
@@ -474,13 +493,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           Boolean(exp.informe_final_url) &&
           sust?.aptitud_jurado !== 'APTO';
 
-        if (vboPend || infPend || finPend) porRevisarCount += 1;
+        if (f01Pend || vboPend || infPend || finPend) porRevisarCount += 1;
         if (exp.vbo_asesor_proyecto?.emitido || infs.some(i => i.conformidad_asesor === 'APROBADO')) historialCount += 1;
-      } else {
-        const miCargo = dbService.obtenerCargoJuradoUsuario(currentUser, exp, jur);
-        if (!miCargo || miCargo === 'Accesitario') continue;
-        misAsignadosCount += 1;
+      }
 
+      if (esJuradoActivo && miCargo) {
         const votoActual =
           miCargo === 'Presidente'
             ? exp.dictamenes_detallados?.presidente?.sentido || jur?.dictamen_presidente || 'PENDIENTE'
@@ -509,10 +526,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeStepId && activeStepId.startsWith('doc-') ? activeStepId : 'doc-por-revisar';
 
     return renderExclusiveSidebar(
-      currentUserRole === 'Jurado Evaluador' ? 'JURADO EVALUADOR' : 'ASESOR DE TESIS',
+      'PORTAL DOCENTE',
       [
         { id: 'doc-por-revisar', label: 'Por Revisar / Evaluar', count: porRevisarCount, icon: ClipboardCheck },
-        { id: 'doc-mis-asesorados', label: 'Mis Asesorados', count: misAsignadosCount, icon: Users },
+        { id: 'doc-mis-asesorados', label: 'Mis Asesorados', count: misAsesoradosCount, icon: Users },
+        { id: 'doc-mis-jurados', label: 'Mis Jurados', count: misJuradosCount, icon: FileCheck },
         { id: 'doc-historial', label: 'Historial', count: historialCount, icon: Clock }
       ],
       activeDocId,

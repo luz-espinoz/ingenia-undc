@@ -1,5 +1,5 @@
 // Datos semilla iniciales del Sistema INGENIA UNDC / GEDIPI
-function buildSeedPdfDataUrl(title: string, subtitle = 'Expediente Oficial GEDIPI - UNDC'): string {
+function buildSeedPdfDataUrl(title: string, subtitle = 'Expediente Oficial INGENIA UNDC - UNDC'): string {
   const toAsciiPdf = (raw: string) =>
     String(raw || '')
       .normalize('NFD')
@@ -16,7 +16,7 @@ function buildSeedPdfDataUrl(title: string, subtitle = 'Expediente Oficial GEDIP
     'BT',
     '/F1 13 Tf',
     '54 750 Td',
-    '(UNIVERSIDAD NACIONAL DE CANETE - PLATAFORMA GEDIPI) Tj',
+    '(UNIVERSIDAD NACIONAL DE CANETE - PLATAFORMA INGENIA UNDC) Tj',
     '0 -24 Td',
     '/F1 11 Tf',
     `(${safeTitle}) Tj`,
@@ -282,7 +282,7 @@ export const INITIAL_SOLICITUDES_USUARIO = [
     escuela_profesional: 'Ingeniería de Sistemas e Informática',
     fecha_solicitud: '2026-11-08 14:30:00',
     estado: 'PENDIENTE',
-    observaciones: 'Egresado con 220 créditos aprobados. Solicita cuenta GEDIPI para iniciar Etapa 1.'
+    observaciones: 'Egresado con 220 créditos aprobados. Solicita cuenta INGENIA UNDC para iniciar Etapa 1.'
   },
   {
     id: 'sol-gedipi-002',
@@ -433,7 +433,7 @@ export const INITIAL_EXPEDIENTES = [
     fecha_creacion: '2026-11-08',
     facultad: 'Facultad de Ingeniería',
     escuela_profesional: 'Ingeniería de Sistemas e Informática',
-    comentarios_recientes: 'Propuesta registrada en GEDIPI. Pendiente verificación de duplicidad con BOT GEDIPI y pase a STD.'
+    comentarios_recientes: 'Propuesta registrada en INGENIA UNDC. Pendiente verificación de duplicidad con BOT INGENIA UNDC y pase a STD.'
   }
 ];
 
@@ -453,7 +453,7 @@ export const INITIAL_JURADOS = [
     dictamen_vocal: 'APROBADO',
     observaciones: [
       'Se recomienda ampliar la validación de robustez ante imágenes tomadas con baja iluminación en campo.',
-      'Asegurar el cumplimiento estricto del cronograma de 3 informes de 90 días en la plataforma GEDIPI.'
+      'Asegurar el cumplimiento estricto del cronograma de 3 informes de 90 días en la plataforma INGENIA UNDC.'
     ],
     fecha_asignacion: '2026-09-28'
   },
@@ -548,7 +548,7 @@ export const INITIAL_STD_NOTIFICACIONES = [
     destino_rol: 'Unidad de Investigación',
     tipo_documento: 'SOLICITUD',
     canal: 'Correo Electrónico',
-    asunto: 'Solicitud de Creación de Usuario en la Plataforma GEDIPI — Bach. Carlos Mendoza',
+    asunto: 'Solicitud de Creación de Usuario en la Plataforma INGENIA UNDC — Bach. Carlos Mendoza',
     mensaje: 'El egresado solicita apertura de cuenta y credenciales institucionales para iniciar trámite de titulación profesional.',
     leido: true,
     fecha: '2026-09-08 09:15:00',
@@ -579,7 +579,7 @@ export const INITIAL_STD_NOTIFICACIONES = [
     tipo_documento: 'INFORME_TECNICO',
     canal: 'Ambos',
     asunto: 'Informe Técnico N° 082-2026-UI-FIA/UNDC: Procedencia de Asesoría de Tesis',
-    mensaje: 'Se declara PROCEDENTE la designación del Dr. Víctor Sánchez Paredes como asesor principal tras validación del BOT GEDIPI (0% duplicidad). Se eleva a Decanato.',
+    mensaje: 'Se declara PROCEDENTE la designación del Dr. Víctor Sánchez Paredes como asesor principal tras validación del BOT INGENIA UNDC (0% duplicidad). Se eleva a Decanato.',
     leido: true,
     fecha: '2026-09-15 14:45:00',
     prioridad: 'ALTA'

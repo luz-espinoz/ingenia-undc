@@ -77,6 +77,10 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
     buildEnrichedDocentesCatalog
   } = deps;
 
+  pool
+    .query(`ALTER TABLE tramites_mesa_partes ADD COLUMN IF NOT EXISTS tipos_observados JSONB DEFAULT '[]'::jsonb`)
+    .catch(() => {});
+
   const processIncomingArchivos = (
     rawList: any[],
     req: Request
@@ -318,33 +322,43 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
           });
         }
         archivosFinalesTramite.push({ ...futJur, tipo_documento: 'FUT_DESIGNACION_JURADO' });
-        const antDoc =
-          mergedByTipo.get('ANTEPROYECTO') ||
-          mergedByTipo.get('ANTEPROYECTO_PDF') ||
-          mergedByTipo.get('PROYECTO_PDF') ||
-          mergedByTipo.get('CONSTANCIA_VBO_ASESOR');
-        if (antDoc) {
-          archivosFinalesTramite.push(antDoc);
+        const dniDoc = mergedByTipo.get('COPIA_DNI') || mergedByTipo.get('DNI');
+        if (dniDoc) {
+          archivosFinalesTramite.push({ ...dniDoc, tipo_documento: 'COPIA_DNI' });
         }
       } else if (tipoTramite === 'FUT_FECHA_SUSTENTACION') {
+        const modTit = String(meta.modalidad_titulacion || '').toLowerCase();
+        const requiereSunedu = !modTit.includes('bachiller');
         const futSust =
           mergedByTipo.get('FUT_FECHA_SUSTENTACION') ||
           mergedByTipo.get('FUT_SUSTENTACION_FIRMADO') ||
           mergedByTipo.get('FUT_SUSTENTACION') ||
           mergedByTipo.get('FUT');
-        const aptitudDoc =
-          mergedByTipo.get('CONSTANCIA_APTITUD') ||
-          mergedByTipo.get('INFORME_APTITUD') ||
-          mergedByTipo.get('INFORME_FINAL');
-        if (!futSust || (!aptitudDoc && Number(expRow.etapa_actual || 1) < 5)) {
+        const voucherDoc =
+          mergedByTipo.get('VOUCHER_TUPA_401') ||
+          mergedByTipo.get('COMPROBANTE_PAGO');
+        const similitudDoc =
+          mergedByTipo.get('CONSTANCIA_SIMILITUD') ||
+          mergedByTipo.get('REPORTE_ANTIPLAGIO') ||
+          mergedByTipo.get('CERTIFICADO_ANTIPLAGIO');
+        const suneduDoc =
+          mergedByTipo.get('CONSTANCIA_BACHILLER_SUNEDU') ||
+          mergedByTipo.get('BACHILLER_SUNEDU');
+        if (!futSust || !voucherDoc || !similitudDoc || (requiereSunedu && !suneduDoc)) {
           await client.query('ROLLBACK');
           return res.status(400).json({
             ok: false,
-            error: 'Debe adjuntar el FUT de Solicitud de Sustentación y la Constancia de Aptitud.'
+            error: requiereSunedu
+              ? 'Debe adjuntar los 4 requisitos en PDF: 1) F.U.T. de Fecha de Sustentación, 2) Comprobante TUPA N° 401, 3) Constancia de Similitud y 4) Constancia de Bachiller en SUNEDU (Art. 28.d RCU 068-2026).'
+              : 'Debe adjuntar los 3 requisitos en PDF: 1) F.U.T. de Solicitud de Fecha de Sustentación, 2) Comprobante / Voucher TUPA N° 401 y 3) Constancia de Similitud / Antiplagio.'
           });
         }
         archivosFinalesTramite.push({ ...futSust, tipo_documento: 'FUT_FECHA_SUSTENTACION' });
-        if (aptitudDoc) archivosFinalesTramite.push(aptitudDoc);
+        archivosFinalesTramite.push({ ...voucherDoc, tipo_documento: 'VOUCHER_TUPA_401' });
+        archivosFinalesTramite.push({ ...similitudDoc, tipo_documento: 'CONSTANCIA_SIMILITUD' });
+        if (suneduDoc) {
+          archivosFinalesTramite.push({ ...suneduDoc, tipo_documento: 'CONSTANCIA_BACHILLER_SUNEDU' });
+        }
       }
 
       // Emitir correlativo atómico STD-2026-XXXXX desde secuencias_std_interno
@@ -656,6 +670,7 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
                 e.escuela_profesional,
                 e.turno_rol,
                 e.estado_eleccion_jurado,
+                e.datos_adicionales->>'modalidad_titulacion' AS modalidad_titulacion,
                 u.nombres_apellidos AS remitente_nombre,
                 u.email AS remitente_email,
                 u.celular AS remitente_celular
@@ -720,6 +735,35 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
         });
       }
 
+      // Validación obligatoria de documentos completos antes de derivar a Unidad de Investigación
+      const archivosAdj = Array.isArray(tr.archivos_json) ? tr.archivos_json : [];
+      const hasDoc = (tipo: string) =>
+        archivosAdj.some((a: any) => String(a?.tipo_documento || '').toUpperCase() === tipo && Boolean(a?.archivo_url));
+
+      const faltantes: string[] = [];
+      if (tr.tipo_tramite === 'FUT_DESIGNACION_ASESOR') {
+        if (!hasDoc('FUT_DESIGNACION_ASESOR')) faltantes.push('F.U.T. firmado');
+        if (!hasDoc('FORMATO_01_FIRMADO')) faltantes.push('Formato N° 1');
+        if (!hasDoc('BACHILLER_O_HISTORIAL')) faltantes.push('Bachiller o Historial Académico');
+      } else if (tr.tipo_tramite === 'FUT_DESIGNACION_JURADO') {
+        if (!hasDoc('FUT_DESIGNACION_JURADO')) faltantes.push('F.U.T. de Designación de Jurado');
+      } else if (tr.tipo_tramite === 'FUT_FECHA_SUSTENTACION') {
+        if (!hasDoc('FUT_FECHA_SUSTENTACION')) faltantes.push('F.U.T. de Fecha y Hora de Sustentación');
+        if (!hasDoc('VOUCHER_TUPA_401') && !hasDoc('COMPROBANTE_PAGO')) faltantes.push('Comprobante TUPA N° 401');
+        if (!hasDoc('CONSTANCIA_SIMILITUD') && !hasDoc('REPORTE_ANTIPLAGIO') && !hasDoc('CERTIFICADO_ANTIPLAGIO')) {
+          faltantes.push('Constancia de Similitud / Antiplagio');
+        }
+      }
+
+      if (faltantes.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          ok: false,
+          faltantes,
+          error: `No se puede derivar a la Unidad de Investigación: faltan documentos obligatorios (${faltantes.join(', ')}). Observe el trámite para que el tesista lo subsane.`
+        });
+      }
+
       const nowIso = new Date().toISOString();
       await client.query(
         `UPDATE tramites_mesa_partes
@@ -758,7 +802,7 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
           [expId, turnoDesc, JSON.stringify(patch)]
         );
       } else if (tr.tipo_tramite === 'FUT_DESIGNACION_JURADO') {
-        turnoDesc = `Recepcionar FUT de Jurado (${tr.codigo_std}) y elevar expediente al Comité de Investigación para elección de terna.`;
+        turnoDesc = `Recepcionar FUT de Jurado (${tr.codigo_std}) y designar la terna de Jurado Evaluador para remitir a Decanato.`;
         const existingFutData = tr.exp_meta?.solicitud_jurado_fut_data || {};
         const patchJur = {
           estado_eleccion_jurado: 'EN_UI',
@@ -785,7 +829,7 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
           [expId, turnoDesc, JSON.stringify(patchJur)]
         );
       } else {
-        turnoDesc = `Atender solicitud de programación de sustentación (${tr.codigo_std}).`;
+        turnoDesc = `Expediente completo (${tr.codigo_std}) derivado por Mesa de Partes. Programar fecha, hora y auditorio de sustentación y elevar a Decanato.`;
         await client.query(
           `UPDATE expedientes_titulacion
            SET estado_general = 'EN_TRAMITE',
@@ -794,7 +838,16 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
                datos_adicionales = datos_adicionales || $3::jsonb,
                updated_at = NOW()
            WHERE id = $1`,
-          [expId, turnoDesc, JSON.stringify({ turno_rol: 'Unidad de Investigación', turno_descripcion: turnoDesc })]
+          [
+            expId,
+            turnoDesc,
+            JSON.stringify({
+              turno_rol: 'Unidad de Investigación',
+              turno_descripcion: turnoDesc,
+              fut_sustentacion_derivado_ui: true,
+              codigo_fut_sustentacion: tr.codigo_std
+            })
+          ]
         );
       }
 
@@ -906,10 +959,11 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
         `UPDATE tramites_mesa_partes
          SET estado_std = 'OBSERVADO',
              motivo_observacion = $2,
+             tipos_observados = $4::jsonb,
              atendido_por_usuario_id = $3,
              updated_at = NOW()
          WHERE id = $1`,
-        [tr.id, cleanMotivo, actor.usuarioId]
+        [tr.id, cleanMotivo, actor.usuarioId, JSON.stringify(tiposObservados)]
       );
 
       const expId = tr.expediente_id;
@@ -1025,6 +1079,104 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
   });
 
   // =========================================================================
+  // 4b. POST /api/mesa-partes/:tramiteId/recordar-observacion (Rol: Mesa de Partes STD)
+  // =========================================================================
+  router.post('/mesa-partes/:tramiteId/recordar-observacion', verifyMutationAuthMiddleware, async (req: Request, res: Response) => {
+    const actor = (req as any).auditActor;
+    if (!matchesRolStrict(['Mesa de Partes (STD)', 'SISTEMA'], actor.rol)) {
+      return res.status(403).json({
+        ok: false,
+        error: `Permiso denegado (${actor.rol}): Solo [Mesa de Partes (STD)] puede enviar recordatorios de subsanación.`
+      });
+    }
+
+    const tramiteId = String(req.params.tramiteId || '').trim();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const trRes = await client.query(
+        `SELECT t.*, e.tesista_id
+         FROM tramites_mesa_partes t
+         JOIN expedientes_titulacion e ON e.id = t.expediente_id
+         WHERE t.id = $1 OR t.codigo_std = $1
+         LIMIT 1`,
+        [tramiteId]
+      );
+      if (trRes.rowCount === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ ok: false, error: 'Trámite de Mesa de Partes no encontrado.' });
+      }
+      const tr = trRes.rows[0];
+      if (String(tr.estado_std) !== 'OBSERVADO') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          ok: false,
+          error: `Solo se puede reenviar aviso a trámites en estado OBSERVADO (actual: ${tr.estado_std}).`
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const motivoActual = String(tr.motivo_observacion || 'Adjunte o corrija los documentos faltantes en Mesa de Partes Virtual.');
+      const notifId = `notif-mp-rec-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+      const notifObj = {
+        id: notifId,
+        expediente_id: tr.expediente_id,
+        codigo_std: tr.codigo_std,
+        origen_rol: 'Mesa de Partes (STD)',
+        origen_nombre: actor.email || 'Mesa de Partes (STD)',
+        destino_rol: 'Tesista',
+        destinatario_usuario_id: tr.tesista_id || tr.remitente_usuario_id,
+        asunto: `Recordatorio de Subsanación — Trámite ${tr.codigo_std}`,
+        mensaje: `Mesa de Partes (STD) le recuerda subsanar su trámite ${tr.codigo_std} antes de su derivación a la Unidad de Investigación. Observación pendiente: ${motivoActual}`,
+        tipo_documento: 'NOTIFICACION',
+        canal: 'STD',
+        fecha_hora: nowIso,
+        leido: false
+      };
+
+      await client.query(
+        `INSERT INTO tramites_std_notificaciones (
+           id, expediente_id, codigo_tramite_std, asunto, mensaje, remitente_rol, destinatario_rol, destinatario_usuario_id, leido, datos_adicionales
+         ) VALUES ($1, $2, $3, $4, $5, 'Mesa de Partes (STD)', 'Tesista', $6, FALSE, $7::jsonb)`,
+        [
+          notifId,
+          tr.expediente_id,
+          tr.codigo_std,
+          notifObj.asunto,
+          notifObj.mensaje,
+          tr.tesista_id || tr.remitente_usuario_id,
+          JSON.stringify(notifObj)
+        ]
+      );
+
+      await client.query(
+        `INSERT INTO bitacora_auditoria_oti (usuario_id, rol_activo, accion, entidad_afectada, registro_id, hash_integridad, detalles)
+         VALUES ($1, $2, 'RECORDAR_OBSERVACION_MESA_PARTES', 'tramites_mesa_partes', $3, $4, $5::jsonb)`,
+        [
+          actor.usuarioId,
+          actor.rol,
+          tr.id,
+          auditSha256({ id: tr.id, nowIso }),
+          JSON.stringify({ codigo_std: tr.codigo_std, motivo_observacion: motivoActual })
+        ]
+      );
+
+      await client.query('COMMIT');
+      return res.json({
+        ok: true,
+        tramite_id: tr.id,
+        codigo_std: tr.codigo_std,
+        mensaje: `Se reenvió la notificación de subsanación al tesista para el trámite ${tr.codigo_std}.`
+      });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
+      return res.status(500).json({ ok: false, error: err.message });
+    } finally {
+      client.release();
+    }
+  });
+
+  // =========================================================================
   // 5. POST /api/mesa-partes/:tramiteId/subsanar (Rol: Tesista)
   // =========================================================================
   router.post('/mesa-partes/:tramiteId/subsanar', verifyMutationAuthMiddleware, async (req: Request, res: Response) => {
@@ -1092,6 +1244,7 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
       await client.query(
         `UPDATE tramites_mesa_partes
          SET estado_std = 'SUBSANADO',
+             tipos_observados = '[]'::jsonb,
              archivos_json = $2::jsonb,
              updated_at = NOW()
          WHERE id = $1`,
@@ -1402,11 +1555,11 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
     verifyMutationAuthMiddleware,
     async (req: Request, res: Response) => {
       const actor = (req as any).auditActor;
-      if (!matchesRolStrict(['Comité de Investigación', 'SISTEMA'], actor.rol)) {
+      if (!matchesRolStrict(['Unidad de Investigación', 'Comité de Investigación', 'SISTEMA'], actor.rol)) {
         return res.status(403).json({
           ok: false,
-          rolEsperado: 'Comité de Investigación',
-          error: `Permiso denegado (${actor.rol}): Solo el [Comité de Investigación] está facultado para elegir la terna de Jurado Evaluador.`
+          rolEsperado: 'Unidad de Investigación',
+          error: `Permiso denegado (${actor.rol}): Solo la [Unidad de Investigación] está facultada para registrar la terna de Jurado Evaluador.`
         });
       }
 
@@ -1451,12 +1604,17 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
         const codigoProy = expRow.codigo_proyecto_institucional || expId;
         const meta = expRow.datos_adicionales || {};
 
-        if (!['EN_COMITE_INVESTIGACION', 'EN_DECANATO_RD'].includes(String(expRow.estado_eleccion_jurado || ''))) {
+        const estadoJurActual = String(expRow.estado_eleccion_jurado || '');
+        const futDerivadoAUi = Boolean(meta?.solicitud_jurado_fut_data?.derivado_a_ui);
+        if (
+          !['EN_UI', 'EN_COMITE_INVESTIGACION', 'EN_DECANATO_RD'].includes(estadoJurActual) &&
+          !futDerivadoAUi
+        ) {
           await client.query('ROLLBACK');
           return res.status(409).json({
             ok: false,
-            rolEsperado: 'Unidad de Investigación',
-            error: `Candado de Jurado: La Unidad de Investigación debe elevar previamente el expediente al Comité de Investigación (estado actual: ${expRow.estado_eleccion_jurado || 'NO_INICIADO'}).`
+            rolEsperado: 'Mesa de Partes (STD)',
+            error: `Candado de Jurado: Mesa de Partes debe derivar previamente el FUT de Solicitud de Jurado a la Unidad de Investigación (estado actual: ${estadoJurActual || 'NO_INICIADO'}).`
           });
         }
 
@@ -1823,8 +1981,8 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
           presidenteNombre: jd.presidente_nombre || jurRow.presidente_id || 'Presidente Designado',
           secretarioNombre: jd.secretario_nombre || jurRow.secretario_id || 'Secretario Designado',
           vocalNombre: jd.vocal_nombre || jurRow.vocal_id || 'Vocal Designado',
-          accesitario1Nombre: jd.accesitario_nombre || jd.accesitario1_nombre || 'Accesitario 1 Designado',
-          accesitario2Nombre: jd.accesitario2_nombre || 'Accesitario 2 Designado'
+          accesitario1Nombre: jd.accesitario_1_nombre || jd.accesitario1_nombre || jd.accesitario_nombre || '',
+          accesitario2Nombre: jd.accesitario_2_nombre || jd.accesitario2_nombre || ''
         });
 
         const safeBase = `RD_Jurado_${numeroResolucion.replace(/[^a-zA-Z0-9_-]/g, '_')}`;

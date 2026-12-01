@@ -410,7 +410,7 @@ export function validarPermisoYPrecondicion(
       if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'enviar el Formato A1 a Mesa de Partes (STD)');
       const estadoBot = String(exp.validacion_bot_duplicidad?.estado || '');
       if (estadoBot === 'ALERTA_SIMILITUD' || estadoBot === 'OBSERVADO_DUPLICIDAD') {
-        return denyLock('El título presenta alerta de duplicidad en el BOT GEDIPI. Reformule el tema antes de enviar a STD.', 'Tesista');
+        return denyLock('El título presenta alerta de duplicidad en el BOT INGENIA UNDC. Reformule el tema antes de enviar a STD.', 'Tesista');
       }
       return { permitido: true };
     }
@@ -524,14 +524,27 @@ export function validarPermisoYPrecondicion(
     case 'E2_SUBIR_PROYECTO': {
       const allowed: RolUsuario[] = ['Tesista'];
       if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'subir el PDF del Proyecto de Tesis');
-      if (exp.etapa_actual < 2 && !rdAsesor) {
-        return denyLock('El expediente debe contar con Resolución Decanal de Asesor y haber pasado a Etapa 2.', 'Decanato / Unidad de Investigación');
+      const rdNotificada =
+        Boolean(rdAsesor) &&
+        (Boolean(exp.resolucion_asesor_data?.recepcionada_ui) ||
+          exp.subactividad_etapa1 === 'RD_ASESOR_RECEPCIONADA_UI' ||
+          exp.etapa_actual >= 3);
+      if (!rdNotificada && !exp.proyecto_url) {
+        return denyLock(
+          'El expediente debe contar con la Resolución Decanal de Asesor notificada por la Unidad de Investigación para habilitar la Presentación de Anteproyecto.',
+          'Unidad de Investigación'
+        );
       }
       return { permitido: true };
     }
     case 'E2_VBO_ASESOR': {
       const allowed: RolUsuario[] = ['Asesor / Coasesor'];
-      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'otorgar Visto Bueno (V°B°) al Proyecto de Tesis');
+      const currentUsr = typeof window !== 'undefined' ? dbService?.getCurrentUser?.() : null;
+      const esDocenteAsesorAsignado =
+        rolActual === 'Jurado Evaluador' && Boolean(currentUsr) && dbService.esAsesorDelExpediente(currentUsr!, exp);
+      if (!hasRoleAllowed(rolActual, allowed) && !esDocenteAsesorAsignado) {
+        return denyRole(rolActual, allowed, 'otorgar Visto Bueno (V°B°) al Proyecto de Tesis');
+      }
       if (!exp.proyecto_url) {
         return denyLock('El Tesista debe subir primero el borrador PDF del Proyecto de Tesis.', 'Tesista');
       }
@@ -585,13 +598,10 @@ export function validarPermisoYPrecondicion(
       return { permitido: true };
     }
     case 'E2_PROPONER_TERNA_COMITE': {
-      const allowed: RolUsuario[] = ['Comité de Investigación'];
+      const allowed: RolUsuario[] = ['Unidad de Investigación', 'Comité de Investigación'];
       if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'proponer la terna de Jurados Evaluadores');
       if (exp.estado_eleccion_jurado === 'EN_MESA_PARTES') {
         return denyLock('Mesa de Partes (STD) debe validar y derivar primero el FUT de Designación de Jurado a la Unidad de Investigación.', 'Mesa de Partes (STD)');
-      }
-      if (exp.estado_eleccion_jurado === 'EN_UI') {
-        return denyLock('La Unidad de Investigación debe recepcionar el trámite y elevarlo formalmente al Comité de Investigación.', 'Unidad de Investigación');
       }
       if (!exp.vbo_asesor_proyecto?.emitido) {
         return denyLock('El proyecto requiere V°B° previo del Asesor antes de proponer Jurado.', 'Asesor / Coasesor');
@@ -688,7 +698,16 @@ export function validarPermisoYPrecondicion(
     // --- ETAPA 3 ---
     case 'E3_EMITIR_DICTAMEN_JURADO': {
       const allowed: RolUsuario[] = ['Jurado Evaluador'];
-      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'emitir dictamen de evaluación de proyecto');
+      const currentUsr = typeof window !== 'undefined' ? dbService?.getCurrentUser?.() : null;
+      const jurRec = extra?.jurado || (typeof window !== 'undefined' ? dbService?.getJuradoByExpedienteId?.(exp.id) : undefined);
+      const esDocenteJuradoAsignado =
+        rolActual === 'Asesor / Coasesor' &&
+        Boolean(currentUsr) &&
+        !dbService.esAsesorDelExpediente(currentUsr!, exp) &&
+        Boolean(dbService.obtenerCargoJuradoUsuario(currentUsr!, exp, jurRec));
+      if (!hasRoleAllowed(rolActual, allowed) && !esDocenteJuradoAsignado) {
+        return denyRole(rolActual, allowed, 'emitir dictamen de evaluación de proyecto');
+      }
       if (exp.etapa_actual < 3 || !rdJurado) {
         return denyLock('Requiere Resolución Decanal de Jurados y pase oficial a Etapa 3.', 'Decanato / Unidad de Investigación');
       }
@@ -723,6 +742,9 @@ export function validarPermisoYPrecondicion(
       const observados = votos.filter(v => v === 'OBSERVADO').length;
       if (!todosVotaron || aprobados < 2 || observados > 0) {
         return denyLock('Requiere que los 3 jurados hayan votado sin observaciones pendientes y con al menos 2/3 votos APROBADO.', 'Jurado Evaluador');
+      }
+      if (!(exp as any).elevado_decanato_aprobacion_proyecto) {
+        return denyLock('La Unidad de Investigación debe verificar los dictámenes aprobados y elevar el expediente a Decanato primero.', 'Unidad de Investigación');
       }
       if (pctSimilitud > 20) {
         return denyLock(`Similitud (${pctSimilitud}%) excede el límite de 20% requerido para aprobar proyecto.`, 'Tesista');
@@ -762,7 +784,12 @@ export function validarPermisoYPrecondicion(
     }
     case 'E4_EVALUAR_INFORME_PARCIAL': {
       const allowed: RolUsuario[] = ['Asesor / Coasesor', 'Comité de Investigación'];
-      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'evaluar y dar conformidad a un Informe Parcial');
+      const currentUsr = typeof window !== 'undefined' ? dbService?.getCurrentUser?.() : null;
+      const esDocenteAsesorAsignado =
+        rolActual === 'Jurado Evaluador' && Boolean(currentUsr) && dbService.esAsesorDelExpediente(currentUsr!, exp);
+      if (!hasRoleAllowed(rolActual, allowed) && !esDocenteAsesorAsignado) {
+        return denyRole(rolActual, allowed, 'evaluar y dar conformidad a un Informe Parcial');
+      }
       if (exp.etapa_actual < 4) {
         return denyLock('El expediente debe estar en Etapa 4 (Ejecución).', 'Unidad de Investigación');
       }
@@ -788,7 +815,12 @@ export function validarPermisoYPrecondicion(
     // --- ETAPA 5 ---
     case 'E5_VBO_ASESOR_INFORME_FINAL': {
       const allowed: RolUsuario[] = ['Asesor / Coasesor'];
-      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'otorgar V°B° al Informe Final de Tesis');
+      const currentUsr = typeof window !== 'undefined' ? dbService?.getCurrentUser?.() : null;
+      const esDocenteAsesorAsignado =
+        rolActual === 'Jurado Evaluador' && Boolean(currentUsr) && dbService.esAsesorDelExpediente(currentUsr!, exp);
+      if (!hasRoleAllowed(rolActual, allowed) && !esDocenteAsesorAsignado) {
+        return denyRole(rolActual, allowed, 'otorgar V°B° al Informe Final de Tesis');
+      }
       if (exp.etapa_actual < 5 && !exp.habilitado_informe_final) {
         return denyLock('Requiere culminar los 3 Informes Parciales y habilitar Etapa 5.', 'Unidad de Investigación');
       }
@@ -799,6 +831,19 @@ export function validarPermisoYPrecondicion(
       if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'subir el Informe Final de Tesis');
       if (exp.etapa_actual < 5 && !exp.habilitado_informe_final) {
         return denyLock('Debe aprobar los 3 informes parciales de Etapa 4 antes de subir el Informe Final.', 'Asesor / Coasesor');
+      }
+      const dictsApt = (exp as any).dictamenes_aptitud_detallados;
+      const tieneObsJurado =
+        extra?.sust?.aptitud_jurado === 'NO_APTO' ||
+        exp.subactividad_etapa5 === 'SUBSANACION_INFORME_FINAL' ||
+        dictsApt?.presidente?.sentido === 'OBSERVADO' ||
+        dictsApt?.secretario?.sentido === 'OBSERVADO' ||
+        dictsApt?.vocal?.sentido === 'OBSERVADO';
+      if (exp.informe_final_url && exp.vbo_asesor_informe_final?.emitido && !tieneObsJurado) {
+        if (extra?.sust?.aptitud_jurado === 'APTO') {
+          return denyLock('El Informe Final ya fue aprobado (APTO) por el Jurado Evaluador y es inmutable.', 'Unidad de Investigación');
+        }
+        return denyLock('El Informe Final ya cuenta con firma del Asesor y se encuentra en evaluación inmutable del Jurado Evaluador.', 'Jurado Evaluador');
       }
       return { permitido: true };
     }
@@ -815,7 +860,16 @@ export function validarPermisoYPrecondicion(
     }
     case 'E5_DICTAMINAR_APTITUD_JURADO': {
       const allowed: RolUsuario[] = ['Jurado Evaluador'];
-      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'emitir el Dictamen de Aptitud para Sustentación');
+      const currentUsr = typeof window !== 'undefined' ? dbService?.getCurrentUser?.() : null;
+      const jurRec = extra?.jurado || (typeof window !== 'undefined' ? dbService?.getJuradoByExpedienteId?.(exp.id) : undefined);
+      const esDocenteJuradoAsignado =
+        rolActual === 'Asesor / Coasesor' &&
+        Boolean(currentUsr) &&
+        !dbService.esAsesorDelExpediente(currentUsr!, exp) &&
+        Boolean(dbService.obtenerCargoJuradoUsuario(currentUsr!, exp, jurRec));
+      if (!hasRoleAllowed(rolActual, allowed) && !esDocenteJuradoAsignado) {
+        return denyRole(rolActual, allowed, 'emitir el Dictamen de Aptitud para Sustentación');
+      }
       if (!exp.informe_final_url) {
         return denyLock('El Tesista debe cargar el Informe Final de Tesis primero.', 'Tesista');
       }
@@ -843,8 +897,12 @@ export function validarPermisoYPrecondicion(
     case 'E5_EMITIR_RD_SUSTENTACION': {
       const allowed: RolUsuario[] = ['Decanato'];
       if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'emitir la Resolución Decanal de Programación de Sustentación');
-      if (extra?.sust?.aptitud_jurado !== 'APTO' || !extra?.sust?.pago_tasas_validado) {
-        return denyLock('Requiere Dictamen APTO del Jurado y Voucher TUPA validado antes de emitir la RD de Sustentación.', 'Jurado Evaluador / Mesa de Partes (STD)');
+      const pagoOTra =
+        Boolean(extra?.sust?.pago_tasas_validado) ||
+        Boolean((extra?.sust as any)?.solicitud_sustentacion_enviada) ||
+        Boolean((extra?.sust as any)?.fecha_confirmada_ui);
+      if (extra?.sust?.aptitud_jurado !== 'APTO' || !pagoOTra) {
+        return denyLock('Requiere Dictamen APTO del Jurado y expediente de sustentación derivado/elevado por Unidad de Investigación antes de emitir la RD de Sustentación.', 'Jurado Evaluador / Mesa de Partes (STD)');
       }
       return { permitido: true };
     }
@@ -860,15 +918,39 @@ export function validarPermisoYPrecondicion(
     // --- ETAPA 6 ---
     case 'E6_CALIFICAR_SUSTENTACION': {
       const allowed: RolUsuario[] = ['Jurado Evaluador'];
-      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'calificar el Acto de Sustentación y suscribir el Acta');
+      const currentUsr = typeof window !== 'undefined' ? dbService?.getCurrentUser?.() : null;
+      const jurRec = extra?.jurado || (typeof window !== 'undefined' ? dbService?.getJuradoByExpedienteId?.(exp.id) : undefined);
+      const esDocenteJuradoAsignado =
+        rolActual === 'Asesor / Coasesor' &&
+        Boolean(currentUsr) &&
+        !dbService.esAsesorDelExpediente(currentUsr!, exp) &&
+        Boolean(dbService.obtenerCargoJuradoUsuario(currentUsr!, exp, jurRec));
+      if (!hasRoleAllowed(rolActual, allowed) && !esDocenteJuradoAsignado) {
+        return denyRole(rolActual, allowed, 'calificar el Acto de Sustentación y suscribir el Acta');
+      }
       if (exp.etapa_actual < 6 || !rdSust) {
         return denyLock('El Acto de Sustentación requiere Resolución Decanal de Sustentación y pase a Etapa 6.', 'Decanato / Unidad de Investigación');
+      }
+      const rdSustNotificada =
+        Boolean(exp.resolucion_sustentacion_data?.recepcionada_ui) ||
+        Boolean((extra?.sust as any)?.resolucion_sustentacion_data?.recepcionada_ui);
+      if (!rdSustNotificada) {
+        return denyLock('La Unidad de Investigación debe notificar oficialmente la Resolución Decanal de Sustentación antes de iniciar la calificación.', 'Unidad de Investigación');
       }
       return { permitido: true };
     }
     case 'E6_FIRMAR_HOJA_CONFORMIDAD': {
       const allowed: RolUsuario[] = ['Jurado Evaluador'];
-      if (!hasRoleAllowed(rolActual, allowed)) return denyRole(rolActual, allowed, 'firmar la Hoja de Conformidad post-sustentación');
+      const currentUsr = typeof window !== 'undefined' ? dbService?.getCurrentUser?.() : null;
+      const jurRec = extra?.jurado || (typeof window !== 'undefined' ? dbService?.getJuradoByExpedienteId?.(exp.id) : undefined);
+      const esDocenteJuradoAsignado =
+        rolActual === 'Asesor / Coasesor' &&
+        Boolean(currentUsr) &&
+        !dbService.esAsesorDelExpediente(currentUsr!, exp) &&
+        Boolean(dbService.obtenerCargoJuradoUsuario(currentUsr!, exp, jurRec));
+      if (!hasRoleAllowed(rolActual, allowed) && !esDocenteJuradoAsignado) {
+        return denyRole(rolActual, allowed, 'firmar la Hoja de Conformidad post-sustentación');
+      }
       if (!exp.acta_sustentacion_data && !extra?.sust?.acta_sustentacion_data) {
         return denyLock('Debe emitirse primero el Acta de Sustentación con la calificación del Jurado.', 'Jurado Evaluador');
       }
@@ -1157,42 +1239,82 @@ export function obtenerEstadoTurnoExpediente(
     }
   } else if (exp.etapa_actual === 5) {
     const sust = extra?.sust;
-    if (!exp.vbo_asesor_informe_final?.emitido && !exp.informe_final_url) {
+    if (!exp.vbo_asesor_informe_final?.emitido) {
       rolEnTurno = 'Asesor / Coasesor';
-      accionPendiente = 'Otorgar Visto Bueno (V°B°) al Informe Final de Tesis';
+      accionPendiente = 'Revisar Informe Final de Tesis y emitir Visto Bueno (V°B°) con firma digital';
     } else if (!exp.informe_final_url) {
       rolEnTurno = 'Tesista';
-      accionPendiente = 'Subir Informe Final de Tesis y Declaración de Uso de IA';
-    } else if (!exp.constancia_similitud_anexo2_emitida && (exp.validacion_bot_duplicidad?.similitud_porcentaje ?? 0) > getUmbralSimilitudPorModalidad(exp.modalidad_titulacion)) {
-      rolEnTurno = 'Unidad de Investigación';
-      accionPendiente = 'Emitir Constancia de Similitud Anexo 2 (RCO N° 503-2025)';
+      accionPendiente = 'Subir Informe Final de Tesis oficial con el V°B° y firma del Asesor';
     } else if (sust?.aptitud_jurado === 'NO_APTO' || exp.subactividad_etapa5 === 'SUBSANACION_INFORME_FINAL') {
       rolEnTurno = 'Tesista';
-      accionPendiente = 'Subsanar observaciones del Jurado al Informe Final';
-    } else if (!exp.constancia_similitud_anexo2_emitida && sust?.aptitud_jurado !== 'APTO') {
-      rolEnTurno = 'Unidad de Investigación';
-      accionPendiente = 'Validar similitud y emitir Constancia Anexo 2 previa al dictamen del Jurado';
+      accionPendiente = 'Subsanar observaciones del Jurado Evaluador al Informe Final';
     } else if (sust?.aptitud_jurado !== 'APTO') {
       rolEnTurno = 'Jurado Evaluador';
-      accionPendiente = 'Evaluar Informe Final y emitir Dictamen de Aptitud (APTO)';
-    } else if (!sust?.pago_tasas_validado) {
-      rolEnTurno = 'Mesa de Partes (STD)';
-      accionPendiente = 'Registrar y validar voucher único de pago de tasas TUPA (S/ 450)';
-    } else if (!exp.resolucion_sustentacion_nro && !exp.resolucion_sustentacion_data?.numero_resolucion && !sust?.resolucion_sustentacion) {
-      rolEnTurno = 'Decanato';
-      accionPendiente = 'Emitir Resolución Decanal de Programación de Sustentación';
+      accionPendiente = 'Evaluar Informe Final de Tesis y dictaminar Declaración de Aptitud (Art. 42)';
     } else {
-      rolEnTurno = 'Unidad de Investigación';
-      accionPendiente = 'Notificar Cédulas de Citación Protocolar y pasar a Etapa 6';
+      const futSustDerivado5 =
+        typeof window !== 'undefined' &&
+        dbService
+          .getTramitesMesaPartes()
+          .some(t => t.expediente_id === exp.id && t.tipo_tramite === 'FUT_FECHA_SUSTENTACION' && t.estado_std === 'DERIVADO_A_UI');
+      const futSustPresentado5 =
+        typeof window !== 'undefined' &&
+        dbService
+          .getTramitesMesaPartes()
+          .some(t => t.expediente_id === exp.id && t.tipo_tramite === 'FUT_FECHA_SUSTENTACION');
+      if (futSustDerivado5 || (exp as any).fut_sustentacion_derivado_ui) {
+        rolEnTurno = 'Unidad de Investigación';
+        accionPendiente = 'Programar fecha, hora y lugar de sustentación y elevar Informe a Decanato';
+      } else if (futSustPresentado5) {
+        rolEnTurno = 'Mesa de Partes (STD)';
+        accionPendiente = 'Validar F.U.T., Comprobante TUPA N° 401 y Constancia de Similitud y derivar a UI';
+      } else {
+        rolEnTurno = 'Tesista';
+        accionPendiente = 'Presentar F.U.T. de Sustentación, Voucher TUPA N° 401 y Constancia de Similitud en Mesa de Partes (STD)';
+      }
     }
   } else if (exp.etapa_actual === 6) {
     const sust = extra?.sust;
-    if (!exp.acta_sustentacion_data && !sust?.acta_sustentacion_data) {
+    const solSustEnviada =
+      Boolean((sust as any)?.solicitud_sustentacion_enviada) ||
+      exp.subactividad_etapa5 === 'RESOLUCION_PROGRAMACION_SUSTENTACION';
+    const futSustDerivado =
+      typeof window !== 'undefined' &&
+      dbService
+        .getTramitesMesaPartes()
+        .some(t => t.expediente_id === exp.id && t.tipo_tramite === 'FUT_FECHA_SUSTENTACION' && t.estado_std === 'DERIVADO_A_UI');
+    const futSustPresentado =
+      typeof window !== 'undefined' &&
+      dbService
+        .getTramitesMesaPartes()
+        .some(t => t.expediente_id === exp.id && t.tipo_tramite === 'FUT_FECHA_SUSTENTACION');
+
+    if (!solSustEnviada) {
+      if (futSustDerivado || (exp as any).fut_sustentacion_derivado_ui) {
+        rolEnTurno = 'Unidad de Investigación';
+        accionPendiente = 'Programar fecha, hora y lugar de sustentación y elevar Informe a Decanato';
+      } else if (futSustPresentado) {
+        rolEnTurno = 'Mesa de Partes (STD)';
+        accionPendiente = 'Validar F.U.T., Comprobante TUPA N° 401 y Constancia de Similitud y derivar a UI';
+      } else {
+        rolEnTurno = 'Tesista';
+        accionPendiente = 'Presentar F.U.T., Voucher TUPA N° 401 y Constancia de Similitud en Mesa de Partes (STD)';
+      }
+    } else if (!exp.resolucion_sustentacion_nro && !exp.resolucion_sustentacion_data?.numero_resolucion && !sust?.resolucion_sustentacion) {
+      rolEnTurno = 'Decanato';
+      accionPendiente = 'Emitir Resolución Decanal de Autorización y Programación de Sustentación';
+    } else if (!exp.resolucion_sustentacion_data?.recepcionada_ui) {
+      rolEnTurno = 'Unidad de Investigación';
+      accionPendiente = 'Recepcionar RD de Sustentación y notificar a Tesista, Asesor y Jurados';
+    } else if (!exp.acta_sustentacion_data && !sust?.acta_sustentacion_data) {
       rolEnTurno = 'Jurado Evaluador';
-      accionPendiente = 'Calificar acto de sustentación pública y suscribir Acta';
+      accionPendiente = 'Calificar acto de sustentación pública (3 jurados) y suscribir Acta';
+    } else if (exp.observacion_post_sustentacion && !exp.observacion_post_sustentacion.subsanado) {
+      rolEnTurno = 'Tesista';
+      accionPendiente = 'Subsanar observaciones post-sustentación del Jurado (plazo máx. 15 días calendario)';
     } else if (!exp.hoja_conformidad_data?.firmada && !sust?.hoja_conformidad_firmada) {
       rolEnTurno = 'Jurado Evaluador';
-      accionPendiente = 'Firmar Hoja de Conformidad y levantamiento de observaciones finales';
+      accionPendiente = 'Firmar Hoja de Conformidad y levantamiento de observaciones finales (3 jurados)';
     } else {
       rolEnTurno = 'Unidad de Investigación';
       accionPendiente = 'Formalizar pase a Etapa 7: Repositorio Institucional';
@@ -1448,11 +1570,13 @@ class DBService {
           });
           if (!res.ok) continue;
           const data = await res.json().catch(() => null);
-          if (data?.token && typeof sessionStorage !== 'undefined') {
-            sessionStorage.setItem('gedipi_auth_token', data.token);
+          if (data?.token) {
+            try {
+              if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('gedipi_auth_token', data.token);
+              if (typeof localStorage !== 'undefined') localStorage.setItem('gedipi_auth_token', data.token);
+            } catch { /* ignore */ }
             return String(data.token);
           }
-          if (data?.token) return String(data.token);
         }
         return null;
       } catch {
@@ -1466,8 +1590,15 @@ class DBService {
   }
 
   public async ensureBackendAuthToken(): Promise<void> {
-    if (typeof sessionStorage === 'undefined') return;
-    if (sessionStorage.getItem('gedipi_auth_token')) return;
+    const existing =
+      (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('gedipi_auth_token') : null) ||
+      (typeof localStorage !== 'undefined' ? localStorage.getItem('gedipi_auth_token') : null);
+    if (existing) {
+      if (typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('gedipi_auth_token')) {
+        try { sessionStorage.setItem('gedipi_auth_token', existing); } catch { /* ignore */ }
+      }
+      return;
+    }
     await this.authenticateSessionWithBackend();
   }
 
@@ -1476,7 +1607,9 @@ class DBService {
       'Content-Type': 'application/json'
     };
     try {
-      const token = sessionStorage.getItem('gedipi_auth_token');
+      const token =
+        (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('gedipi_auth_token') : null) ||
+        (typeof localStorage !== 'undefined' ? localStorage.getItem('gedipi_auth_token') : null);
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
       }
@@ -2515,6 +2648,17 @@ class DBService {
 
   public esAsesorDelExpediente(user: Usuario, exp: ExpedienteTitulacion): boolean {
     if (!user || !exp) return false;
+    const expAny = exp as any;
+    // Un docente solo propuesto por el tesista (aún no autorizado por Unidad de Investigación ni con RD)
+    // no figura todavía como asesor oficial del proyecto.
+    if (
+      expAny.estado_asesor === 'PROPUESTO_TESISTA' &&
+      !expAny.asesor_autorizado_ui &&
+      !expAny.asesor_asignado_ui &&
+      !exp.resolucion_asesor_nro
+    ) {
+      return false;
+    }
     const ident = this.resolverIdentidadDocente(user);
     const candidateIds = [user.id, ident.canonicalUserId, ident.canonicalDocId].filter(Boolean) as string[];
     if (exp.asesor_id && candidateIds.includes(exp.asesor_id)) return true;
@@ -2735,7 +2879,7 @@ class DBService {
             tipo_documento: 'NOTIFICACION',
             canal: 'Ambos',
             asunto: `Requisito Documental Observado (${updated.tipo_documento}) — ${exp.codigo_std}`,
-            mensaje: `Se observó el documento "${updated.titulo_requisito || updated.tipo_documento}": ${observacion?.trim()}. Ingrese a GEDIPI para cargar el PDF subsanado.`,
+            mensaje: `Se observó el documento "${updated.titulo_requisito || updated.tipo_documento}": ${observacion?.trim()}. Ingrese a INGENIA UNDC para cargar el PDF subsanado.`,
             leido: false,
             prioridad: 'ALTA'
           });
@@ -2755,15 +2899,26 @@ class DBService {
   }
 
   public getCurrentUser(): Usuario {
-    return this.safeParse<Usuario>(STORAGE_KEYS.CURRENT_USER, INITIAL_USERS[0]);
+    const u = this.safeParse<Usuario>(STORAGE_KEYS.CURRENT_USER, INITIAL_USERS[0]);
+    if (!u || typeof u !== 'object') return INITIAL_USERS[0];
+    return {
+      ...INITIAL_USERS[0],
+      ...u,
+      nombre: String(u.nombre || (u as any).nombres_apellidos || u.email || 'Usuario UNDC'),
+      rol: u.rol || INITIAL_USERS[0].rol
+    };
   }
 
-  public setCurrentUser(user: Usuario) {
+  public setCurrentUser(user: Usuario, authToken?: string) {
     try {
-      if (typeof sessionStorage !== 'undefined') {
+      if (authToken) {
+        if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('gedipi_auth_token', authToken);
+        if (typeof localStorage !== 'undefined') localStorage.setItem('gedipi_auth_token', authToken);
+      } else {
         const prev = this.getCurrentUser();
         if (prev?.id !== user.id || prev?.rol !== user.rol) {
-          sessionStorage.removeItem('gedipi_auth_token');
+          if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('gedipi_auth_token');
+          if (typeof localStorage !== 'undefined') localStorage.removeItem('gedipi_auth_token');
         }
       }
     } catch {
@@ -2794,7 +2949,7 @@ class DBService {
     if (!foundUser) {
       return {
         user: null,
-        error: 'Las credenciales ingresadas no pertenecen a ningún usuario registrado en el padrón GEDIPI-UNDC.'
+        error: 'Las credenciales ingresadas no pertenecen a ningún usuario registrado en el padrón INGENIA UNDC.'
       };
     }
 
@@ -2953,7 +3108,7 @@ class DBService {
       fecha_creacion: new Date().toISOString().substring(0, 10),
       facultad: params.facultad || 'Facultad de Ingeniería',
       escuela_profesional: params.escuela_profesional || 'Ingeniería de Sistemas e Informática',
-      comentarios_recientes: 'Nuevo expediente aperturado formalmente en la plataforma GEDIPI (Etapa 1 — Sin jurados preasignados).'
+      comentarios_recientes: 'Nuevo expediente aperturado formalmente en la plataforma INGENIA UNDC (Etapa 1 — Sin jurados preasignados).'
     };
 
     list.push(newExp);
@@ -3232,19 +3387,27 @@ class DBService {
 
   public getNotificacionesRecibidas(rolActual: RolUsuario, usuarioId?: string): TramiteSTDNotificacion[] {
     const activeUserId = usuarioId || this.getCurrentUser()?.id;
-    return this.getNotificaciones().filter(n => {
-      const roleMatch =
-        matchesRol(n.destinoRol || n.destino_rol, rolActual) &&
-        !matchesRol(n.origenRol || n.origen_rol, rolActual);
-      if (!roleMatch) return false;
-      if (n.destinatario_usuario_id) {
-        return activeUserId ? n.destinatario_usuario_id === activeUserId : false;
-      }
-      if (activeUserId && this.esRolPersonalAislado(rolActual) && n.expediente_id) {
-        return this.usuarioPerteneceAExpedienteSegunRol(n.expediente_id, rolActual, activeUserId);
-      }
-      return true;
-    });
+    return this.getNotificaciones()
+      .filter(n => {
+        // Si la notificación va dirigida explícitamente a este usuario (p. ej. docente con rol base
+        // Jurado Evaluador designado como Asesor en un proyecto), siempre mostrarla al destinatario real.
+        if (n.destinatario_usuario_id && activeUserId) {
+          if (n.remitente_usuario_id && n.remitente_usuario_id === activeUserId) return false;
+          return n.destinatario_usuario_id === activeUserId;
+        }
+        const roleMatch =
+          matchesRol(n.destinoRol || n.destino_rol, rolActual) &&
+          !matchesRol(n.origenRol || n.origen_rol, rolActual);
+        if (!roleMatch) return false;
+        if (n.destinatario_usuario_id) {
+          return false;
+        }
+        if (activeUserId && this.esRolPersonalAislado(rolActual) && n.expediente_id) {
+          return this.usuarioPerteneceAExpedienteSegunRol(n.expediente_id, rolActual, activeUserId);
+        }
+        return true;
+      })
+      .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
   }
 
   public getNotificacionesEnviadas(rolActual: RolUsuario, usuarioId?: string): TramiteSTDNotificacion[] {
@@ -3329,7 +3492,7 @@ class DBService {
       }
     }
 
-    // 2. Solicitudes de acceso GEDIPI pendientes para Mesa de Partes o Unidad de Investigación
+    // 2. Solicitudes de acceso INGENIA UNDC pendientes para Mesa de Partes o Unidad de Investigación
     const sols = this.getSolicitudesUsuario();
     for (const s of sols) {
       const fl = String((s as any).estado_flujo || s.estado || '').toUpperCase();
@@ -3338,8 +3501,8 @@ class DBService {
           id: `alerta-sol-${s.id}`,
           codigo: (s as any).codigo_std || s.id,
           titulo: `Solicitud de usuario pendiente: ${s.tesista_nombre}`,
-          detalle: 'Verificar sustento de acceso GEDIPI y derivar a la Unidad de Investigación.',
-          etapaLabel: 'Acceso GEDIPI'
+          detalle: 'Verificar sustento de acceso INGENIA UNDC y derivar a la Unidad de Investigación.',
+          etapaLabel: 'Acceso INGENIA UNDC'
         });
       } else if (matchesRol('Unidad de Investigación', rolActual) && ['DERIVADO_A_UI', 'PENDIENTE'].includes(fl)) {
         alertas.push({
@@ -3347,7 +3510,7 @@ class DBService {
           codigo: (s as any).codigo_std || s.id,
           titulo: `Cuenta por aprobar: ${s.tesista_nombre}`,
           detalle: 'Revisar solicitud derivada por Mesa de Partes y crear credenciales de acceso.',
-          etapaLabel: 'Acceso GEDIPI'
+          etapaLabel: 'Acceso INGENIA UNDC'
         });
       }
     }
@@ -3904,7 +4067,7 @@ class DBService {
 
     this.notify();
   }
-  // --- Solicitudes de Usuario GEDIPI (Actividad 1) ---
+  // --- Solicitudes de Usuario INGENIA UNDC (Actividad 1) ---
   public getSolicitudesUsuario(): SolicitudUsuarioGEDIPI[] {
     return this.safeParse<SolicitudUsuarioGEDIPI[]>(STORAGE_KEYS.SOLICITUDES_USUARIO, []);
   }
@@ -3942,8 +4105,8 @@ class DBService {
       destino_rol: 'Unidad de Investigación',
       tipo_documento: 'SOLICITUD',
       canal: 'Correo Electrónico',
-      asunto: `Solicitud de Creación de Usuario GEDIPI - ${solicitud.tesista_nombre}`,
-      mensaje: `El egresado ${solicitud.tesista_nombre} (DNI: ${solicitud.tesista_dni}, Cód: ${solicitud.tesista_codigo}) de ${solicitud.escuela_profesional} solicita la habilitación de su cuenta de usuario en GEDIPI para iniciar la Etapa 1 de Titulación.`,
+      asunto: `Solicitud de Creación de Usuario INGENIA UNDC - ${solicitud.tesista_nombre}`,
+      mensaje: `El egresado ${solicitud.tesista_nombre} (DNI: ${solicitud.tesista_dni}, Cód: ${solicitud.tesista_codigo}) de ${solicitud.escuela_profesional} solicita la habilitación de su cuenta de usuario en INGENIA UNDC para iniciar la Etapa 1 de Titulación.`,
       leido: false,
       prioridad: 'ALTA'
     });
@@ -4000,8 +4163,8 @@ class DBService {
       destinatario_usuario_id: existingUser.id,
       tipo_documento: 'NOTIFICACION',
       canal: 'Correo Electrónico',
-      asunto: '¡Tu cuenta en GEDIPI ha sido creada y activada con éxito! — UNDC',
-      mensaje: `Estimado(a) ${item.tesista_nombre}, la Unidad de Investigación ha verificado tus datos académicos y aprobado tu acceso oficial a la Plataforma GEDIPI. Ya puedes iniciar sesión con tu correo institucional ${item.tesista_email} y contraseña temporal: ${tempPass}. Ahora puedes registrar tu propuesta de tesis en la Etapa 1.`,
+      asunto: '¡Tu cuenta en INGENIA UNDC ha sido creada y activada con éxito! — UNDC',
+      mensaje: `Estimado(a) ${item.tesista_nombre}, la Unidad de Investigación ha verificado tus datos académicos y aprobado tu acceso oficial a la Plataforma INGENIA UNDC. Ya puedes iniciar sesión con tu correo institucional ${item.tesista_email} y contraseña temporal: ${tempPass}. Ahora puedes registrar tu propuesta de tesis en la Etapa 1.`,
       leido: false,
       prioridad: 'URGENTE'
     });
@@ -4017,7 +4180,7 @@ class DBService {
   ): SolicitudUsuarioGEDIPI | null {
     const currentUser = this.getCurrentUser();
     if (!hasRoleAllowed(currentUser.rol, ['Unidad de Investigación', 'Mesa de Partes (STD)'])) {
-      throw new Error('Permiso denegado: Solo la Unidad de Investigación puede observar o rechazar solicitudes de usuario GEDIPI.');
+      throw new Error('Permiso denegado: Solo la Unidad de Investigación puede observar o rechazar solicitudes de usuario INGENIA UNDC.');
     }
     if (!motivo || !motivo.trim()) {
       throw new Error('Debe consignar el motivo de la observación o rechazo de la solicitud.');
@@ -4042,8 +4205,8 @@ class DBService {
       destinatario_usuario_id: item.usuario_creado_id || targetSolUser?.id || `solicitud:${item.id}`,
       tipo_documento: 'NOTIFICACION',
       canal: 'Correo Electrónico',
-      asunto: `Solicitud de acceso GEDIPI ${item.estado} — ${item.tesista_nombre}`,
-      mensaje: `Estimado(a) ${item.tesista_nombre}, su solicitud de creación de cuenta GEDIPI presenta estado ${item.estado}. Motivo: "${motivo.trim()}".`,
+      asunto: `Solicitud de acceso INGENIA UNDC ${item.estado} — ${item.tesista_nombre}`,
+      mensaje: `Estimado(a) ${item.tesista_nombre}, su solicitud de creación de cuenta INGENIA UNDC presenta estado ${item.estado}. Motivo: "${motivo.trim()}".`,
       leido: false,
       prioridad: 'ALTA'
     });
@@ -4052,7 +4215,7 @@ class DBService {
     return item;
   }
 
-  // --- Motor de Duplicidad BOT GEDIPI (Actividad 3 — Unificado en src/utils/similitud.ts) ---
+  // --- Motor de Duplicidad BOT INGENIA UNDC (Actividad 3 — Unificado en src/utils/similitud.ts) ---
   public verificarDuplicidadTitulo(titulo: string): {
     similitud: number;
     tesisCoincidente?: TesisRepositorioReferencia;
@@ -4222,7 +4385,7 @@ class DBService {
           tipo_documento: 'INFORME_TECNICO',
           canal: 'Ambos',
           asunto: `Informe Técnico N° ${informe.numero_informe} (${informe.pronunciamiento}) — Subsanación Requerida (${exp.codigo_std})`,
-          mensaje: `La Unidad de Investigación emitió el Informe Técnico N° ${informe.numero_informe} con pronunciamiento ${informe.pronunciamiento}: "${informe.analisis_viabilidad}". Subsane las observaciones en GEDIPI para continuar el trámite.`,
+          mensaje: `La Unidad de Investigación emitió el Informe Técnico N° ${informe.numero_informe} con pronunciamiento ${informe.pronunciamiento}: "${informe.analisis_viabilidad}". Subsane las observaciones en INGENIA UNDC para continuar el trámite.`,
           leido: false,
           prioridad: 'URGENTE'
         });
@@ -4403,7 +4566,7 @@ class DBService {
         tipo_documento: 'RESOLUCION',
         canal: 'Ambos',
         asunto: `Designación Oficial como Asesor (${nroRd}) - ${exp.tesista_nombre}`,
-        mensaje: `Estimado(a) ${exp.asesor_nombre}, mediante ${nroRd} ha sido oficializado como Asesor Principal de la tesis de ${exp.tesista_nombre}. Puede descargar el PDF original de su resolución en su portal GEDIPI.`,
+        mensaje: `Estimado(a) ${exp.asesor_nombre}, mediante ${nroRd} ha sido oficializado como Asesor Principal de la tesis de ${exp.tesista_nombre}. Puede descargar el PDF original de su resolución en su portal INGENIA UNDC.`,
         leido: false,
         prioridad: 'ALTA',
         documento_url: pdfUrl
@@ -5095,7 +5258,7 @@ class DBService {
       tipo_documento: 'RESOLUCION',
       canal: 'Ambos',
       asunto: `Resolución Decanal Oficial N° ${resolucion.numero_resolucion}: Oficialización de Jurado Evaluador`,
-      mensaje: `Se remite la Resolución Decanal para su recepción y notificación a los miembros de la comisión evaluadora en la plataforma GEDIPI.`,
+      mensaje: `Se remite la Resolución Decanal para su recepción y notificación a los miembros de la comisión evaluadora en la plataforma INGENIA UNDC.`,
       leido: false,
       prioridad: 'URGENTE',
       documento_url: resolucion.archivo_pdf_url || undefined,
@@ -5375,13 +5538,19 @@ class DBService {
         exp.estado_expediente = 'APROBADO';
         (exp as any).estado_etapa_3 = 'APROBADO_UNANIMIDAD';
         (exp as any).estado_general = 'APROBADO';
-        exp.comentarios_recientes = `Los 3 miembros del Jurado han emitido Dictamen APROBADO por unanimidad (similitud: ${porcentajeSimilitud}% <= 20%). Expediente apto para emisión de Resolución Decanal de Aprobación de Proyecto.`;
+        (exp as any).elevado_decanato_aprobacion_proyecto = false;
+        exp.turno_rol = 'Unidad de Investigación';
+        exp.turno_descripcion = 'Verificar los 3 dictámenes favorables del Jurado Evaluador y elevar el expediente a Decanato para la RD de Aprobación de Proyecto.';
+        exp.comentarios_recientes = `Los 3 miembros del Jurado han emitido Dictamen APROBADO por unanimidad (similitud: ${porcentajeSimilitud}% <= 20%). Expediente remitido a la Unidad de Investigación para elevación a Decanato.`;
       } else if (aprobadosCount === 2 && desaprobadosCount <= 1 && observadosCount === 0) {
         exp.subactividad_etapa3 = 'RESOLUCION_APROBACION_PROYECTO';
         exp.estado_expediente = 'APROBADO';
         (exp as any).estado_etapa_3 = 'APROBADO_MAYORIA';
         (exp as any).estado_general = 'APROBADO';
-        exp.comentarios_recientes = `Dictamen APROBADO por mayoría reglamentaria de 2/3 (2 de 3 jurados favorables, similitud: ${porcentajeSimilitud}% <= 20%). Expediente apto para emisión de Resolución Decanal de Aprobación de Proyecto.`;
+        (exp as any).elevado_decanato_aprobacion_proyecto = false;
+        exp.turno_rol = 'Unidad de Investigación';
+        exp.turno_descripcion = 'Verificar los dictámenes favorables del Jurado Evaluador (2/3) y elevar el expediente a Decanato para la RD de Aprobación de Proyecto.';
+        exp.comentarios_recientes = `Dictamen APROBADO por mayoría reglamentaria de 2/3 (2 de 3 jurados favorables, similitud: ${porcentajeSimilitud}% <= 20%). Expediente remitido a la Unidad de Investigación para elevación a Decanato.`;
       } else if (desaprobadosCount >= 2) {
         exp.subactividad_etapa3 = 'OBSERVACIONES_SUBSANACION';
         exp.estado_expediente = 'OBSERVADO';
@@ -5519,6 +5688,59 @@ class DBService {
   }
 
   /**
+   * Actividad 3.3b - Unidad de Investigación revisa los dictámenes favorables del Jurado y eleva el expediente a Decanato
+   */
+  public elevarProyectoADecanato(expedienteId: string, notaElevacion?: string): { ok: boolean; error?: string } {
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp) return { ok: false, error: 'Expediente no encontrado.' };
+
+    const jur = this.getJuradoByExpedienteId(expedienteId);
+    const d = exp.dictamenes_detallados;
+    const votos = [
+      d?.presidente?.sentido || jur?.dictamen_presidente || 'PENDIENTE',
+      d?.secretario?.sentido || jur?.dictamen_secretario || 'PENDIENTE',
+      d?.vocal?.sentido || jur?.dictamen_vocal || 'PENDIENTE'
+    ];
+    const aprobados = votos.filter(v => v === 'APROBADO').length;
+    const observados = votos.filter(v => v === 'OBSERVADO').length;
+    if (votos.some(v => v === 'PENDIENTE') || aprobados < 2 || observados > 0) {
+      return { ok: false, error: 'Se requiere que los 3 jurados hayan votado sin observaciones pendientes y con al menos 2/3 votos APROBADO.' };
+    }
+
+    (exp as any).elevado_decanato_aprobacion_proyecto = true;
+    (exp as any).fecha_elevacion_decanato_proyecto = new Date().toISOString();
+    (exp as any).nota_elevacion_decanato_proyecto = (notaElevacion || '').trim() || undefined;
+    exp.subactividad_etapa3 = 'RESOLUCION_APROBACION_PROYECTO';
+    exp.turno_rol = 'Decanato';
+    exp.turno_descripcion = 'Emitir Resolución Decanal de Aprobación de Proyecto de Tesis.';
+    exp.comentarios_recientes =
+      (notaElevacion || '').trim() ||
+      `La Unidad de Investigación verificó los dictámenes favorables del Jurado Evaluador (${aprobados}/3) y elevó el expediente a Decanato para emisión de la RD de Aprobación de Proyecto.`;
+
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, list);
+
+    this.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: exp.codigo_std,
+      origen_rol: 'Unidad de Investigación',
+      origen_nombre: this.getCurrentUser()?.nombre || 'Unidad de Investigación',
+      destino_rol: 'Decanato',
+      tipo_documento: 'OFICIO',
+      canal: 'Ambos',
+      asunto: `Elevación de Proyecto Aprobado por Jurado (${aprobados}/3) para RD - ${exp.codigo_proyecto_institucional || exp.codigo_std}`,
+      mensaje: `La Unidad de Investigación eleva el Proyecto de Tesis "${exp.titulo}" del tesista ${exp.tesista_nombre}, con dictamen favorable del Jurado Evaluador (${aprobados}/3), solicitando la emisión de la Resolución Decanal de Aprobación de Proyecto.`,
+      leido: false,
+      prioridad: 'ALTA',
+      documento_url: exp.proyecto_subsanado_url || exp.proyecto_url || undefined,
+      documento_nombre: exp.proyecto_subsanado_nombre || exp.proyecto_nombre || undefined
+    });
+
+    this.notify();
+    return { ok: true };
+  }
+
+  /**
    * Actividad 3.4 - Decanato emite Resolución Decanal de Aprobación de Proyecto de Tesis
    */
   public emitirResolucionAprobacionProyecto(
@@ -5533,6 +5755,8 @@ class DBService {
     exp.resolucion_aprobacion_proyecto_data = resolucion;
     exp.resolucion_aprobacion_proyecto = resolucion.numero_resolucion;
     exp.subactividad_etapa3 = 'PASE_ETAPA4';
+    exp.turno_rol = 'Unidad de Investigación';
+    exp.turno_descripcion = `Recepcionar ${resolucion.numero_resolucion} y notificar al tesista y asesor para iniciar Etapa 4.`;
     exp.comentarios_recientes = `Resolución de Decanato ${resolucion.numero_resolucion} emitida: APROBACIÓN OFICIAL DE PROYECTO DE TESIS. Expediente remitido a la Unidad para apertura de periodo de ejecución de 90 días.`;
 
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
@@ -5724,7 +5948,7 @@ class DBService {
       tipo_documento: 'OFICIO',
       canal: 'Ambos',
       asunto: `Nuevo Avance Registrado: Informe Parcial N° ${numeroInforme} (${target.plazo_dias} días) - ${exp.codigo_std}`,
-      mensaje: `Estimado(a) ${exp.asesor_nombre}, el tesista ${exp.tesista_nombre} ha registrado su Informe Parcial N° ${numeroInforme} con un avance reportado del ${payload.avancePorcentaje}%. Ingrese a la plataforma GEDIPI para emitir su visto bueno o formular observaciones.`,
+      mensaje: `Estimado(a) ${exp.asesor_nombre}, el tesista ${exp.tesista_nombre} ha registrado su Informe Parcial N° ${numeroInforme} con un avance reportado del ${payload.avancePorcentaje}%. Ingrese a la plataforma INGENIA UNDC para emitir su visto bueno o formular observaciones.`,
       leido: false,
       prioridad: 'ALTA'
     });
@@ -5756,7 +5980,7 @@ class DBService {
     target.fecha_aprobacion = conformidad === 'APROBADO' ? hoy : undefined;
     target.firma_digital_asesor =
       conformidad === 'APROBADO'
-        ? `Firma Digital: ${exp.asesor_nombre} (Docente Asesor UNDC • Validado GEDIPI)`
+        ? `Firma Digital: ${exp.asesor_nombre} (Docente Asesor UNDC • Validado INGENIA UNDC)`
         : undefined;
     target.estado_envio = conformidad === 'APROBADO' ? 'CONFORMIDAD_EMITIDA' : 'OBSERVADO';
 
@@ -5781,7 +6005,7 @@ class DBService {
         exp.subactividad_etapa4 = 'HABILITADO_INFORME_FINAL';
         exp.turno_rol = 'Tesista';
         exp.turno_descripcion = 'Subir el Informe Final de Tesis (Etapa 5) para revisión del Asesor y Jurado.';
-        exp.comentarios_recientes = `¡Los 3 Informes Parciales de 90 días cuentan con conformidad aprobatoria del Asesor! La Plataforma GEDIPI ha completado la Etapa 4 al 100% y habilitado formalmente la subida del Informe Final de Tesis.`;
+        exp.comentarios_recientes = `¡Los 3 Informes Parciales de 90 días cuentan con conformidad aprobatoria del Asesor! La Plataforma INGENIA UNDC ha completado la Etapa 4 al 100% y habilitado formalmente la subida del Informe Final de Tesis.`;
 
         // Notificación automática al Tesista
         this.agregarNotificacion({
@@ -5793,7 +6017,7 @@ class DBService {
           tipo_documento: 'OFICIO',
           canal: 'Ambos',
           asunto: `¡Habilitación Concedida! Carga de Informe Final de Tesis Desbloqueada (${exp.codigo_std})`,
-          mensaje: `Estimado(a) ${exp.tesista_nombre}, habiendo otorgado mi Visto Bueno final al Informe Parcial 3 (270 días), la Plataforma GEDIPI ha completado su Etapa 4 al 100%. Ya se encuentra habilitado el módulo para subir su Informe Final de Tesis y solicitar fecha de sustentación (Etapa 5).`,
+          mensaje: `Estimado(a) ${exp.tesista_nombre}, habiendo otorgado mi Visto Bueno final al Informe Parcial 3 (270 días), la Plataforma INGENIA UNDC ha completado su Etapa 4 al 100%. Ya se encuentra habilitado el módulo para subir su Informe Final de Tesis y solicitar fecha de sustentación (Etapa 5).`,
           leido: false,
           prioridad: 'URGENTE'
         });
@@ -5827,7 +6051,7 @@ class DBService {
         tipo_documento: 'OFICIO',
         canal: 'Ambos',
         asunto: `Observaciones al Informe Parcial N° ${numeroInforme} (${exp.codigo_std})`,
-        mensaje: `Estimado(a) ${exp.tesista_nombre}, he registrado las siguientes observaciones a su avance: "${comentarios}". Ingrese a la plataforma GEDIPI para realizar los ajustes requeridos.`,
+        mensaje: `Estimado(a) ${exp.tesista_nombre}, he registrado las siguientes observaciones a su avance: "${comentarios}". Ingrese a la plataforma INGENIA UNDC para realizar los ajustes requeridos.`,
         leido: false,
         prioridad: 'ALTA'
       });
@@ -5940,12 +6164,12 @@ class DBService {
     exp.turno_rol = aprobado && exp.informe_final_url ? 'Jurado Evaluador' : 'Tesista';
     exp.turno_descripcion =
       aprobado && exp.informe_final_url
-        ? 'Evaluar el Informe Final de Tesis (con V°B° del Asesor), declarar Aptitud y fijar fecha y hora de sustentación.'
+        ? 'Evaluar el Informe Final de Tesis (con V°B° del Asesor) y dictaminar Declaración de Aptitud (Art. 42).'
         : aprobado
-        ? 'Subir el Informe Final de Tesis definitivo en Etapa 5.'
+        ? 'Subir el Informe Final de Tesis oficial debidamente visado y firmado por el Asesor.'
         : 'Subsanar observaciones del Asesor al Informe Final y volver a cargarlo.';
     exp.comentarios_recientes = aprobado
-      ? `El Asesor ${exp.asesor_nombre} otorgó el Visto Bueno formal al Informe Final de Tesis. Pasa a evaluación de aptitud por el Jurado Evaluador.`
+      ? `El Asesor ${exp.asesor_nombre} otorgó el Visto Bueno formal y Firma Digital al Informe Final de Tesis. Listo para presentación formal ante el Jurado Evaluador.`
       : `El Asesor ${exp.asesor_nombre} formuló observaciones al borrador de Informe Final. Se requiere subsanación previa.`;
 
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
@@ -5962,7 +6186,7 @@ class DBService {
         ? `¡Visto Bueno Otorgado al Informe Final! (${exp.codigo_std})`
         : `Observaciones al Informe Final de Tesis (${exp.codigo_std})`,
       mensaje: aprobado
-        ? `Estimado(a) ${exp.tesista_nombre}, he revisado su Informe Final de Tesis y otorgado mi Visto Bueno formal. Proceda a registrar el archivo completo en GEDIPI para la evaluación de aptitud del jurado.`
+        ? `Estimado(a) ${exp.tesista_nombre}, he revisado su Informe Final de Tesis y otorgado mi Visto Bueno formal. Proceda a registrar el archivo completo en INGENIA UNDC para la evaluación de aptitud del jurado.`
         : `Estimado(a) ${exp.tesista_nombre}, se requieren ajustes al Informe Final: ${comentarios}.`,
       leido: false,
       prioridad: 'ALTA'
@@ -6110,8 +6334,69 @@ class DBService {
       sustList.push(sust);
     }
 
-    if (apto) {
-      sust.aptitud_jurado = 'APTO';
+    if (!(exp as any).dictamenes_aptitud_detallados) {
+      (exp as any).dictamenes_aptitud_detallados = {
+        presidente: { sentido: 'PENDIENTE', fecha: '', jurado_nombre: '' },
+        secretario: { sentido: 'PENDIENTE', fecha: '', jurado_nombre: '' },
+        vocal: { sentido: 'PENDIENTE', fecha: '', jurado_nombre: '' }
+      };
+    }
+
+    const cargoKey = juradoRol.toLowerCase() as 'presidente' | 'secretario' | 'vocal';
+    const votosPrevios = [
+      (exp as any).dictamenes_aptitud_detallados.presidente?.sentido || 'PENDIENTE',
+      (exp as any).dictamenes_aptitud_detallados.secretario?.sentido || 'PENDIENTE',
+      (exp as any).dictamenes_aptitud_detallados.vocal?.sentido || 'PENDIENTE'
+    ];
+    const nAptosPrevios = votosPrevios.filter(v => v === 'APTO').length;
+    const yaAprobadoPorMayoria = sust.aptitud_jurado === 'APTO' && nAptosPrevios >= 2;
+
+    (exp as any).dictamenes_aptitud_detallados[cargoKey] = {
+      sentido: apto ? 'APTO' : 'OBSERVADO',
+      fecha: new Date().toISOString(),
+      jurado_nombre: activeUser?.nombre || juradoRol,
+      observaciones: observaciones || ''
+    };
+
+    const votosApt = [
+      (exp as any).dictamenes_aptitud_detallados.presidente?.sentido || 'PENDIENTE',
+      (exp as any).dictamenes_aptitud_detallados.secretario?.sentido || 'PENDIENTE',
+      (exp as any).dictamenes_aptitud_detallados.vocal?.sentido || 'PENDIENTE'
+    ];
+    const nAptos = votosApt.filter(v => v === 'APTO').length;
+    const nObs = votosApt.filter(v => v === 'OBSERVADO').length;
+    const todosVotaron = votosApt.every(v => v !== 'PENDIENTE');
+
+    if (!apto) {
+      if (yaAprobadoPorMayoria) {
+        sust.aptitud_jurado = 'APTO';
+        const notaObs = `${juradoRol}: ${observaciones || 'Observación menor en acta'}`;
+        sust.observaciones_aptitud = Array.from(new Set([...(sust.observaciones_aptitud || []), notaObs]));
+        exp.comentarios_recientes = `Se registró observación de forma en acta (${juradoRol}). El dictamen global se mantiene APTO PARA SUSTENTAR por mayoría (2/3).`;
+      } else {
+        sust.aptitud_jurado = 'NO_APTO';
+        sust.observaciones_aptitud = [observaciones || 'Se requiere subsanar observaciones antes de autorizar la sustentación.'];
+        exp.subactividad_etapa5 = 'SUBSANACION_INFORME_FINAL';
+        exp.turno_rol = 'Tesista';
+        exp.turno_descripcion = 'Subsanar observaciones del Jurado Evaluador al Informe Final y volver a enviarlo.';
+        exp.comentarios_recientes = `Tesis observada por el Jurado Evaluador (${juradoRol}): "${observaciones}". Tesista debe ingresar subsanación en INGENIA UNDC.`;
+
+        this.agregarNotificacion({
+          expediente_id: exp.id,
+          codigo_std: exp.codigo_std,
+          origen_rol: 'Jurado Evaluador',
+          origen_nombre: `${activeUser?.nombre || juradoRol} (${juradoRol})`,
+          destino_rol: 'Tesista',
+          tipo_documento: 'OFICIO',
+          canal: 'Ambos',
+          asunto: `Pliego de Observaciones al Informe Final de Tesis (${exp.codigo_std})`,
+          mensaje: `Estimado(a) ${exp.tesista_nombre}, el jurado evaluador (${juradoRol}) ha formulado observaciones previas a la sustentación: "${observaciones}". Dispone de 15 días hábiles para presentar la subsanación.`,
+          leido: false,
+          prioridad: 'ALTA'
+        });
+      }
+    } else {
+      const esAptoGlobal = nAptos >= 2;
       if (datosDefensa) {
         sust.fecha_defensa = datosDefensa.fecha;
         sust.hora_defensa = datosDefensa.hora;
@@ -6120,59 +6405,51 @@ class DBService {
         sust.modalidad_defensa = datosDefensa.modalidad;
       }
 
-      exp.subactividad_etapa5 = 'VALIDACION_TASAS_STD';
-      exp.turno_rol = 'Tesista';
-      exp.turno_descripcion = 'Adjuntar comprobante de pago de tasas universitarias y solicitar sustentación en Etapa 5.';
-      exp.comentarios_recientes = `El Jurado Evaluador declaró la Tesis APTA PARA SUSTENTAR. Propuesta de defensa: ${datosDefensa?.fecha || 'Próxima'} ${datosDefensa?.hora || '10:00 AM'}. Habilitado el registro de pago de tasas universitarias.`;
+      if (yaAprobadoPorMayoria) {
+        sust.aptitud_jurado = 'APTO';
+        exp.comentarios_recientes = `Visto bueno completado por ${juradoRol} (${nAptos}/3 votos favorables). Tesis declarada APTA PARA SUSTENTAR.`;
+      } else if (esAptoGlobal || todosVotaron) {
+        sust.aptitud_jurado = 'APTO';
+        exp.subactividad_etapa5 = 'APTO_SUSTENTACION';
+        exp.turno_rol = 'Tesista';
+        exp.turno_descripcion =
+          'Tesis declarada APTA. Descarga tu F.U.T. oficial y presenta F.U.T. + Comprobante TUPA N° 401 + Constancia de Similitud en Mesa de Partes Virtual (STD).';
+        exp.comentarios_recientes = `El Jurado Evaluador declaró la Tesis APTA PARA SUSTENTAR (${nAptos}/3 votos favorables). El tesista ya puede presentar su F.U.T. y requisitos en Mesa de Partes Virtual (STD).`;
 
-      this.agregarNotificacion({
-        expediente_id: exp.id,
-        codigo_std: exp.codigo_std,
-        origen_rol: 'Jurado Evaluador',
-        origen_nombre: `${exp.acta_comite_data?.presidente.nombre || 'Dr. Roberto Carlos Flores Díaz'} (Presidente)`,
-        destino_rol: 'Unidad de Investigación',
-        tipo_documento: 'DICTAMEN',
-        canal: 'Ambos',
-        asunto: `Dictamen de Aptitud Favorable: Tesis Declarada APTA (${exp.codigo_std})`,
-        mensaje: `La comisión evaluadora ha declarado unánimemente APTA la tesis del egresado ${exp.tesista_nombre}. Se remite la propuesta de fecha (${datosDefensa?.fecha}) y lugar (${datosDefensa?.lugar}) para la emisión de la Resolución Decanal.`,
-        leido: false,
-        prioridad: 'ALTA'
-      });
+        this.agregarNotificacion({
+          expediente_id: exp.id,
+          codigo_std: exp.codigo_std,
+          origen_rol: 'Jurado Evaluador',
+          origen_nombre: `${activeUser?.nombre || juradoRol} (${juradoRol})`,
+          destino_rol: 'Unidad de Investigación',
+          tipo_documento: 'DICTAMEN',
+          canal: 'Ambos',
+          asunto: `Dictamen de Aptitud Favorable: Tesis Declarada APTA (${exp.codigo_std})`,
+          mensaje: `La comisión evaluadora ha declarado APTA la tesis del egresado ${exp.tesista_nombre} (${nAptos}/3 votos). El tesista procederá a presentar su F.U.T. y requisitos por Mesa de Partes (STD).`,
+          leido: false,
+          prioridad: 'ALTA'
+        });
 
-      this.agregarNotificacion({
-        expediente_id: exp.id,
-        codigo_std: exp.codigo_std,
-        origen_rol: 'Jurado Evaluador',
-        origen_nombre: 'Comisión Dictaminadora de Tesis',
-        destino_rol: 'Tesista',
-        tipo_documento: 'DICTAMEN',
-        canal: 'Ambos',
-        asunto: `¡Felicitaciones! Tesis Declarada APTA para Sustentación (${exp.codigo_std})`,
-        mensaje: `Estimado(a) ${exp.tesista_nombre}, el jurado evaluador ha declarado APTA su tesis. Proceda a adjuntar el comprobante de pago de derechos de sustentación (TUPA UNDC N° 401: S/. 450.00) en GEDIPI.`,
-        leido: false,
-        prioridad: 'URGENTE'
-      });
-    } else {
-      sust.aptitud_jurado = 'NO_APTO';
-      sust.observaciones_aptitud = [observaciones || 'Se requiere subsanar observaciones antes de autorizar la sustentación.'];
-      exp.subactividad_etapa5 = 'SUBSANACION_INFORME_FINAL';
-      exp.turno_rol = 'Tesista';
-      exp.turno_descripcion = 'Subsanar observaciones del Jurado Evaluador al Informe Final y volver a enviarlo.';
-      exp.comentarios_recientes = `Tesis observada por el Jurado Evaluador: "${observaciones}". Tesista debe ingresar subsanación en GEDIPI.`;
-
-      this.agregarNotificacion({
-        expediente_id: exp.id,
-        codigo_std: exp.codigo_std,
-        origen_rol: 'Jurado Evaluador',
-        origen_nombre: 'Comisión Dictaminadora de Tesis',
-        destino_rol: 'Tesista',
-        tipo_documento: 'OFICIO',
-        canal: 'Ambos',
-        asunto: `Pliego de Observaciones al Informe Final de Tesis (${exp.codigo_std})`,
-        mensaje: `Estimado(a) ${exp.tesista_nombre}, el jurado evaluador ha formulado observaciones previas a la sustentación: "${observaciones}". Dispone de 15 días hábiles para presentar la subsanación.`,
-        leido: false,
-        prioridad: 'ALTA'
-      });
+        this.agregarNotificacion({
+          expediente_id: exp.id,
+          codigo_std: exp.codigo_std,
+          origen_rol: 'Jurado Evaluador',
+          origen_nombre: 'Comisión Dictaminadora de Tesis',
+          destino_rol: 'Tesista',
+          destinatario_usuario_id: exp.tesista_id,
+          tipo_documento: 'DICTAMEN',
+          canal: 'Ambos',
+          asunto: `¡Felicitaciones! Tesis Declarada APTA — Presentar F.U.T. en Mesa de Partes (${exp.codigo_std})`,
+          mensaje: `Estimado(a) ${exp.tesista_nombre}, el jurado evaluador ha declarado su tesis APTA PARA SUSTENTAR. Ingrese a Mesa de Partes Virtual (STD) para presentar su F.U.T. de Fecha de Sustentación, Comprobante TUPA N° 401 y Constancia de Similitud / Antiplagio.`,
+          leido: false,
+          prioridad: 'URGENTE'
+        });
+      } else {
+        sust.aptitud_jurado = 'PENDIENTE';
+        exp.turno_rol = 'Jurado Evaluador';
+        exp.turno_descripcion = `En evaluación de aptitud: ${nAptos}/3 jurados han declarado APTO. Esperando votos restantes.`;
+        exp.comentarios_recientes = `El jurado ${juradoRol} emitió voto favorable de Aptitud (${nAptos}/3 votos registrados).`;
+      }
     }
 
     this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustList));
@@ -6198,9 +6475,18 @@ class DBService {
     const sustList = this.getSustentaciones();
     const sust = sustList.find(s => s.expediente_id === expedienteId);
     if (sust) {
-      sust.aptitud_jurado = 'APTO';
+      sust.aptitud_jurado = 'PENDIENTE';
       sust.observaciones_aptitud = [];
       this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustList));
+    }
+
+    const dictsApt = (exp as any).dictamenes_aptitud_detallados;
+    if (dictsApt) {
+      (['presidente', 'secretario', 'vocal'] as const).forEach(k => {
+        if (dictsApt[k]?.sentido === 'OBSERVADO') {
+          dictsApt[k] = { sentido: 'PENDIENTE', fecha: '', jurado_nombre: '' };
+        }
+      });
     }
 
     if (archivoUrl) {
@@ -6210,8 +6496,10 @@ class DBService {
     }
     exp.informe_final_nombre = archivoNombre;
     if (hashSha256) exp.informe_final_hash_sha256 = hashSha256;
-    exp.subactividad_etapa5 = 'VALIDACION_TASAS_STD';
-    exp.comentarios_recientes = `Subsanación de Informe Final registrada por el tesista ("${descargo}"). Conformidad final otorgada por los evaluadores. Habilitado el pago de tasas.`;
+    exp.subactividad_etapa5 = 'DICTAMEN_APTITUD_JURADO';
+    exp.turno_rol = 'Jurado Evaluador';
+    exp.turno_descripcion = 'Revisar el Informe Final subsanado y emitir Dictamen de Aptitud.';
+    exp.comentarios_recientes = `Subsanación de Informe Final registrada por el tesista ("${descargo}"). Reenviado al Jurado Evaluador para su verificación y visto bueno.`;
 
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
 
@@ -6220,11 +6508,11 @@ class DBService {
       codigo_std: exp.codigo_std,
       origen_rol: 'Tesista',
       origen_nombre: exp.tesista_nombre,
-      destino_rol: 'Unidad de Investigación',
+      destino_rol: 'Jurado Evaluador',
       tipo_documento: 'OFICIO',
       canal: 'Ambos',
-      asunto: `Subsanación de Observaciones de Tesis Registrada (${exp.codigo_std})`,
-      mensaje: `Se ha registrado el documento subsanado con el siguiente descargo: "${descargo}". Jurados validan la conformidad para pase a liquidación.`,
+      asunto: `Subsanación de Informe Final Registrada (${exp.codigo_std})`,
+      mensaje: `El tesista ${exp.tesista_nombre} presentó la versión subsanada del Informe Final ("${descargo}"). Por favor, revise las correcciones y emita su Visto Bueno.`,
       leido: false,
       prioridad: 'ALTA'
     });
@@ -6447,8 +6735,8 @@ class DBService {
         validado_por: 'Contabilidad / Tesorería UNDC (Aprobado)'
       };
       exp.turno_rol = 'Tesista';
-      exp.turno_descripcion = 'Pago TUPA N° 401 aprobado por Tesorería. Ahora puedes enviar tu Solicitud de Sustentación en Fase 5.';
-      exp.comentarios_recientes = `Contabilidad / Tesorería aprobó el pago TUPA N° 401 (Op. ${sust.comprobante_pago.numero_operacion}). El tesista ya puede enviar su Solicitud de Sustentación.`;
+      exp.turno_descripcion = 'Pago TUPA N° 401 aprobado por Tesorería. Presenta tu F.U.T. + Constancia de Aptitud + Voucher en Mesa de Partes Virtual (STD).';
+      exp.comentarios_recientes = `Contabilidad / Tesorería aprobó el pago TUPA N° 401 (Op. ${sust.comprobante_pago.numero_operacion}). El tesista ya puede presentar su F.U.T. y requisitos en Mesa de Partes (STD).`;
 
       this.agregarNotificacion({
         expediente_id: exp.id,
@@ -6459,8 +6747,8 @@ class DBService {
         destinatario_usuario_id: exp.tesista_id,
         tipo_documento: 'CONSTANCIA',
         canal: 'Ambos',
-        asunto: `Pago TUPA N° 401 Aprobado — Solicitud de Sustentación Habilitada (${exp.codigo_proyecto_institucional || exp.codigo_std})`,
-        mensaje: `Tu comprobante de pago Op. N° ${sust.comprobante_pago.numero_operacion} fue aprobado por Contabilidad / Tesorería. Ya puedes enviar tu Solicitud de Sustentación en Fase 5.`,
+        asunto: `Pago TUPA N° 401 Aprobado — Presentar F.U.T. en Mesa de Partes (${exp.codigo_proyecto_institucional || exp.codigo_std})`,
+        mensaje: `Tu comprobante de pago Op. N° ${sust.comprobante_pago.numero_operacion} fue aprobado por Contabilidad / Tesorería. Ingresa a Mesa de Partes Virtual y adjunta: 1) F.U.T., 2) Constancia de Aptitud emitida por UI y 3) Voucher TUPA N° 401.`,
         leido: false,
         prioridad: 'URGENTE'
       });
@@ -6553,6 +6841,185 @@ class DBService {
   }
 
   /**
+   * Paso 2 (Etapa 5 -> Etapa 6): Tras Dictamen APTO del Jurado (>= 2/3), la Unidad de Investigación
+   * emite la Constancia / Documento de Aptitud y notifica los requisitos al Tesista para tramitar
+   * pago TUPA N° 401 y F.U.T. en Mesa de Partes (STD).
+   */
+  public emitirDocumentoAptoYNofificarTesista(
+    expedienteId: string,
+    numeroConstancia?: string
+  ): { ok: boolean; error?: string; numeroConstancia?: string; urlPdf?: string } {
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp) return { ok: false, error: 'Expediente no encontrado.' };
+
+    const activeUser = this.getCurrentUser();
+    const rol: string = activeUser?.rol || '';
+    if (rol !== 'Unidad de Investigación' && rol !== 'SISTEMA') {
+      return {
+        ok: false,
+        error: 'Solo la Unidad de Investigación puede emitir el Documento de Aptitud y notificar al tesista.'
+      };
+    }
+
+    const sustList = this.getSustentaciones();
+    const sust = sustList.find(s => s.expediente_id === expedienteId);
+    if (!sust || sust.aptitud_jurado !== 'APTO') {
+      return {
+        ok: false,
+        error: 'El Jurado Evaluador debe declarar APTA la tesis antes de emitir el Documento de Aptitud.'
+      };
+    }
+
+    const codProy = exp.codigo_proyecto_institucional || exp.codigo_std || exp.id;
+    const corrSeed = String(codProy).replace(/\D/g, '').slice(-3).padStart(3, '0') || '001';
+    const nroConst = numeroConstancia?.trim() || `CA-${new Date().getFullYear()}-${corrSeed}`;
+    const urlPdf = `/api/plantillas/constancia-aptitud?expedienteId=${encodeURIComponent(exp.id)}&inline=1`;
+
+    (sust as any).documento_apto_emitido = true;
+    (sust as any).numero_constancia_aptitud = nroConst;
+    (sust as any).constancia_aptitud_url = urlPdf;
+    (sust as any).fecha_emision_apto = new Date().toISOString().slice(0, 10);
+
+    exp.etapa_actual = (Math.max(exp.etapa_actual || 5, 6) as any);
+    exp.subactividad_etapa5 = 'APTO_SUSTENTACION';
+    exp.subactividad_etapa6 = 'ACTO_SUSTENTACION_CALIFICACION';
+    exp.turno_rol = 'Tesista';
+    exp.turno_descripcion =
+      'Descargar Constancia de Aptitud, pagar TUPA N° 401 (S/. 450) y presentar F.U.T. + Documento de Aptitud + Voucher en Mesa de Partes (STD).';
+    exp.comentarios_recientes = `Unidad de Investigación emitió la Constancia de Aptitud (${nroConst}) y notificó requisitos al tesista para iniciar trámite de sustentación en Mesa de Partes.`;
+
+    this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustList));
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    this.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: exp.codigo_std,
+      origen_rol: 'Unidad de Investigación',
+      origen_nombre: activeUser?.nombre || 'Unidad de Investigación FIA',
+      destino_rol: 'Tesista',
+      destinatario_usuario_id: exp.tesista_id,
+      tipo_documento: 'CONSTANCIA',
+      canal: 'Ambos',
+      asunto: `Tesis APTA (${nroConst}) — Requisitos para Solicitar Fecha de Sustentación`,
+      mensaje: `Estimado(a) ${exp.tesista_nombre}, su Informe Final fue declarado APTO. Descargue su Constancia de Aptitud (${nroConst}) en Fase 6 y presente por Mesa de Partes Virtual (STD): 1) F.U.T. de Fecha y Hora de Sustentación, 2) Constancia de Aptitud y 3) Comprobante de Pago TUPA N° 401 (S/. 450.00) validado por Tesorería.`,
+      leido: false,
+      prioridad: 'URGENTE',
+      documento_url: urlPdf,
+      documento_nombre: `Constancia_Aptitud_${codProy}.pdf`
+    });
+
+    this.notify();
+    return { ok: true, numeroConstancia: nroConst, urlPdf };
+  }
+
+  /**
+   * Paso 5 (Etapa 6): Tras recibir el expediente completo derivado por Mesa de Partes (F.U.T. + Doc. Apto + Pago TUPA validado),
+   * la Unidad de Investigación asigna Fecha, Hora y Auditorio y eleva el Informe a Decanato para la RD de Sustentación.
+   */
+  public confirmarFechaSustentacionYElevarDecanatoUI(
+    expedienteId: string,
+    datos: {
+      fecha: string;
+      hora: string;
+      lugar: string;
+      modalidad: 'PRESENCIAL' | 'VIRTUAL' | 'HIBRIDA';
+    }
+  ): { ok: boolean; error?: string } {
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp) return { ok: false, error: 'Expediente no encontrado.' };
+
+    const activeUser = this.getCurrentUser();
+    const rol: string = activeUser?.rol || '';
+    if (rol !== 'Unidad de Investigación' && rol !== 'SISTEMA') {
+      return {
+        ok: false,
+        error: 'Solo la Unidad de Investigación puede programar la fecha de sustentación y elevar el expediente a Decanato.'
+      };
+    }
+
+    const sustList = this.getSustentaciones();
+    const sust = sustList.find(s => s.expediente_id === expedienteId);
+    if (!sust || sust.aptitud_jurado !== 'APTO') {
+      return {
+        ok: false,
+        error: 'El Informe Final debe contar con Dictamen APTO del Jurado Evaluador.'
+      };
+    }
+
+    const tieneFutMpDerivado =
+      this.getTramitesMesaPartes().some(
+        t => t.expediente_id === expedienteId && t.tipo_tramite === 'FUT_FECHA_SUSTENTACION' && t.estado_std === 'DERIVADO_A_UI'
+      ) || Boolean((exp as any).fut_sustentacion_derivado_ui);
+    if (!tieneFutMpDerivado) {
+      return {
+        ok: false,
+        error: 'Mesa de Partes (STD) debe haber derivado previamente el F.U.T., Voucher TUPA N° 401 y Constancia de Similitud a la Unidad de Investigación.'
+      };
+    }
+
+    const codProy = exp.codigo_proyecto_institucional || exp.codigo_std || exp.id;
+    const corrSeed = String(codProy).replace(/\D/g, '').slice(-3).padStart(3, '0') || '001';
+    const numeroInforme = `INFORME N° ${corrSeed}-${new Date().getFullYear()}-UNDC/VRA/DFI/UIFI`;
+    const informeUrl = `/api/plantillas/informe-sustentacion?expedienteId=${encodeURIComponent(exp.id)}&inline=1`;
+
+    sust.fecha_defensa = datos.fecha;
+    sust.hora_defensa = datos.hora;
+    sust.fecha_hora_defensa = `${datos.fecha} a las ${datos.hora}`;
+    sust.lugar_defensa = datos.lugar;
+    sust.modalidad_defensa = datos.modalidad;
+    sust.pago_tasas_validado = true;
+    (sust as any).fecha_confirmada_ui = true;
+    (sust as any).solicitud_sustentacion_enviada = true;
+    (sust as any).informe_sustentacion_nro = numeroInforme;
+    (sust as any).informe_sustentacion_url = informeUrl;
+
+    exp.etapa_actual = (Math.max(exp.etapa_actual || 5, 6) as any);
+    exp.subactividad_etapa5 = 'RESOLUCION_PROGRAMACION_SUSTENTACION';
+    exp.subactividad_etapa6 = 'ACTO_SUSTENTACION_CALIFICACION';
+    (exp as any).informe_sustentacion_nro = numeroInforme;
+    (exp as any).informe_sustentacion_url = informeUrl;
+    exp.turno_rol = 'Decanato';
+    exp.turno_descripcion = `Emitir Resolución Decanal de Sustentación (${datos.fecha} ${datos.hora} — ${datos.lugar}).`;
+    exp.comentarios_recientes = `Unidad de Investigación programó la sustentación (${datos.fecha}, ${datos.hora} en ${datos.lugar}, modalidad ${datos.modalidad}) y elevó el ${numeroInforme} a Decanato.`;
+
+    this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustList));
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    this.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: exp.codigo_std,
+      origen_rol: 'Unidad de Investigación',
+      origen_nombre: activeUser?.nombre || 'Unidad de Investigación FIA',
+      destino_rol: 'Decanato',
+      tipo_documento: 'INFORME_TECNICO',
+      canal: 'Ambos',
+      asunto: `Informe de Sustentación (${numeroInforme}) — ${exp.codigo_proyecto_institucional || exp.codigo_std}`,
+      mensaje: `La Unidad de Investigación verificó F.U.T., Voucher TUPA N° 401 y Constancia de Similitud derivados por Mesa de Partes; programó la defensa para el ${datos.fecha} a las ${datos.hora} (${datos.lugar}) y eleva el ${numeroInforme} para emisión de la Resolución Decanal.`,
+      leido: false,
+      prioridad: 'URGENTE',
+      documento_url: informeUrl,
+      documento_nombre: `Informe_Sustentacion_${codProy}.pdf`
+    });
+
+    this.notify();
+    return { ok: true };
+  }
+
+  public confirmarFechaSustentacionUI(
+    expedienteId: string,
+    datos: {
+      fecha: string;
+      hora: string;
+      lugar: string;
+      modalidad: 'PRESENCIAL' | 'VIRTUAL' | 'HIBRIDA';
+    }
+  ): { ok: boolean; error?: string } {
+    return this.confirmarFechaSustentacionYElevarDecanatoUI(expedienteId, datos);
+  }
+
+  /**
    * Actividad 5.4 - Emisión de Resolución Decanal de Autorización y Programación de Sustentación (Decanato)
    */
   public emitirResolucionSustentacionDecanato(
@@ -6575,6 +7042,8 @@ class DBService {
     exp.resolucion_sustentacion_data = resolucion;
     exp.resolucion_sustentacion_nro = resolucion.numero_resolucion;
     exp.subactividad_etapa5 = 'NOTIFICACION_PROTOCOLAR_ETAPA6';
+    exp.turno_rol = 'Unidad de Investigación';
+    exp.turno_descripcion = `Recepcionar la Resolución Decanal (${resolucion.numero_resolucion}) y notificar formalmente al Tesista, Asesor y Jurados.`;
     exp.comentarios_recientes = `Resolución Decanal ${resolucion.numero_resolucion} emitida y firmada digitalmente, autorizando el solemne acto de sustentación pública.`;
 
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
@@ -6588,7 +7057,7 @@ class DBService {
       tipo_documento: 'RESOLUCION',
       canal: 'Ambos',
       asunto: `Resolución Decanal Oficial: Autorización de Sustentación (${resolucion.numero_resolucion})`,
-      mensaje: `Se expide la Resolución autorizando la defensa pública de la tesis de ${exp.tesista_nombre}. Proceder con la citación protocolar formal a los evaluadores y al tesista.`,
+      mensaje: `Se expide la Resolución autorizando la defensa pública de la tesis de ${exp.tesista_nombre}. Proceder con la citación protocolar formal al tesista, asesor y jurados.`,
       leido: false,
       prioridad: 'URGENTE',
       documento_url: resolucion.archivo_pdf_url || undefined,
@@ -6599,7 +7068,7 @@ class DBService {
   }
 
   /**
-   * Actividad 5.5 - Notificación Protocolar y Pase a Etapa 6 (Sustentación)
+   * Paso 7 (Etapa 6) - Notificación Protocolar de la RD de Sustentación a Tesista, Asesor y Jurados
    */
   public notificarCitacionProtocolarYPasarEtapa6(expedienteId: string) {
     const list = this.getExpedientes();
@@ -6607,46 +7076,95 @@ class DBService {
     if (!exp) return;
     this.assertPermiso('E5_NOTIFICAR_PASE_ETAPA6', exp);
 
-    exp.etapa_actual = 6; // Transición reglamentaria a Etapa 6
+    exp.etapa_actual = 6;
     exp.subactividad_etapa5 = 'NOTIFICACION_PROTOCOLAR_ETAPA6';
     exp.subactividad_etapa6 = 'ACTO_SUSTENTACION_CALIFICACION';
-    exp.comentarios_recientes = `Cédulas de citación protocolar notificadas. El expediente avanzó a la Etapa 6: Sustentación y Observaciones. Mesa de jurados convocada.`;
+    if (!exp.resolucion_sustentacion_data) {
+      const sustRd = this.getSustentacionByExpediente(expedienteId)?.resolucion_sustentacion_data;
+      if (sustRd) {
+        exp.resolucion_sustentacion_data = { ...sustRd, recepcionada_ui: true };
+      } else {
+        exp.resolucion_sustentacion_data = {
+          numero_resolucion: exp.resolucion_sustentacion_nro || 'RD-SUST',
+          fecha_emision: new Date().toISOString().substring(0, 10),
+          emitida_por: 'Decanato',
+          recepcionada_ui: true
+        } as any;
+      }
+    } else {
+      exp.resolucion_sustentacion_data.recepcionada_ui = true;
+    }
+    const sustListNotif = this.getSustentaciones();
+    const sustItemNotif = sustListNotif.find(s => s.expediente_id === expedienteId);
+    if (sustItemNotif?.resolucion_sustentacion_data) {
+      sustItemNotif.resolucion_sustentacion_data.recepcionada_ui = true;
+      this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustListNotif));
+    }
+    exp.turno_rol = 'Jurado Evaluador';
+    exp.turno_descripcion = 'Calificar acto de sustentación pública y suscribir el Acta Oficial.';
+    exp.comentarios_recientes = `Resolución Decanal y cédulas de citación notificadas al Tesista, Asesor y Jurados. Mesa evaluadora convocada.`;
 
     const sust = this.getSustentacionByExpediente(expedienteId);
-    const fechaDefensa = sust?.fecha_defensa || '28 de Noviembre de 2026';
-    const horaDefensa = sust?.hora_defensa || '10:00 AM';
+    const rdNro = sust?.resolucion_sustentacion || exp.resolucion_sustentacion_nro || 'RD-SUST';
+    const fechaDefensa = sust?.fecha_defensa || 'Fecha programada';
+    const horaDefensa = sust?.hora_defensa || 'Hora programada';
     const lugarDefensa = sust?.lugar_defensa || 'Auditorio de la Facultad de Ingeniería';
+    const docUrl = exp.resolucion_sustentacion_data?.archivo_pdf_url || sust?.resolucion_sustentacion_data?.archivo_pdf_url;
+    const docNom = exp.resolucion_sustentacion_data?.archivo_pdf_nombre || `${rdNro}.pdf`;
 
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
 
-    // Cédula al Tesista
+    // 1. Cédula al Tesista
     this.agregarNotificacion({
       expediente_id: exp.id,
       codigo_std: exp.codigo_std,
       origen_rol: 'Unidad de Investigación',
       origen_nombre: 'Dra. Elizabeth Ramos Huamán (Directora UI)',
       destino_rol: 'Tesista',
-      tipo_documento: 'NOTIFICACION',
+      destinatario_usuario_id: exp.tesista_id,
+      tipo_documento: 'RESOLUCION',
       canal: 'Ambos',
-      asunto: `CÉDULA DE CITACIÓN OFICIAL: Defensa Pública de Tesis (${exp.codigo_std})`,
-      mensaje: `Estimado(a) ${exp.tesista_nombre}, se le cita al solemne acto de sustentación pública de su tesis fijado para el día ${fechaDefensa} a las ${horaDefensa} en el ${lugarDefensa}. Deberá presentarse con vestimenta protocolar formal con 30 minutos de anticipación.`,
+      asunto: `CÉDULA DE CITACIÓN OFICIAL (${rdNro}): Defensa Pública (${exp.codigo_proyecto_institucional || exp.codigo_std})`,
+      mensaje: `Estimado(a) ${exp.tesista_nombre}, se notifica la ${rdNro} y se le cita al acto de sustentación pública fijado para el ${fechaDefensa} a las ${horaDefensa} en ${lugarDefensa}. Presentarse con 30 minutos de anticipación.`,
       leido: false,
-      prioridad: 'URGENTE'
+      prioridad: 'URGENTE',
+      documento_url: docUrl,
+      documento_nombre: docNom
     });
 
-    // Cédula al Jurado
+    // 2. Notificación al Asesor (y Coasesor si hubiera)
+    this.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: exp.codigo_std,
+      origen_rol: 'Unidad de Investigación',
+      origen_nombre: 'Dra. Elizabeth Ramos Huamán (Directora UI)',
+      destino_rol: 'Asesor / Coasesor',
+      destinatario_usuario_id: exp.asesor_id || undefined,
+      tipo_documento: 'RESOLUCION',
+      canal: 'Ambos',
+      asunto: `Notificación de Sustentación (${rdNro}): Tesista ${exp.tesista_nombre}`,
+      mensaje: `Estimado(a) ${exp.asesor_nombre || 'Asesor(a)'}, se notifica la ${rdNro} que programa la sustentación pública de su asesorado(a) ${exp.tesista_nombre} para el ${fechaDefensa} a las ${horaDefensa} en ${lugarDefensa}.`,
+      leido: false,
+      prioridad: 'URGENTE',
+      documento_url: docUrl,
+      documento_nombre: docNom
+    });
+
+    // 3. Cédula al Jurado Evaluador
     this.agregarNotificacion({
       expediente_id: exp.id,
       codigo_std: exp.codigo_std,
       origen_rol: 'Unidad de Investigación',
       origen_nombre: 'Dra. Elizabeth Ramos Huamán (Directora UI)',
       destino_rol: 'Jurado Evaluador',
-      tipo_documento: 'NOTIFICACION',
+      tipo_documento: 'RESOLUCION',
       canal: 'Ambos',
-      asunto: `Cédula de Citación a Mesa de Jurado: Sustentación de ${exp.tesista_nombre}`,
-      mensaje: `Estimados miembros del Jurado: Se les convoca formalmente para la conformación de la mesa evaluadora el día ${fechaDefensa} a las ${horaDefensa} en el ${lugarDefensa}.`,
+      asunto: `Cédula de Citación a Jurado (${rdNro}): Sustentación de ${exp.tesista_nombre}`,
+      mensaje: `Estimados miembros del Jurado Evaluador: Se notifica la ${rdNro} y se les convoca al acto de sustentación pública el día ${fechaDefensa} a las ${horaDefensa} en ${lugarDefensa}.`,
       leido: false,
-      prioridad: 'URGENTE'
+      prioridad: 'URGENTE',
+      documento_url: docUrl,
+      documento_nombre: docNom
     });
 
     this.notify();
@@ -6655,6 +7173,115 @@ class DBService {
   // =========================================================================
   // --- METODOS ETAPA 6: SUSTENTACIÓN PÚBLICA Y CIERRE ---
   // =========================================================================
+
+  private validarAislamientoJuradoTitular(
+    exp: ExpedienteTitulacion,
+    juradoRol: 'Presidente' | 'Secretario' | 'Vocal'
+  ) {
+    const activeUser = this.getCurrentUser();
+    const jExist = this.getJuradoByExpedienteId(exp.id);
+    const soloUnaCuentaJurado =
+      this.getUsers().filter(u => u.rol === 'Jurado Evaluador').length <= 1;
+    if (activeUser && activeUser.rol === 'Jurado Evaluador' && !soloUnaCuentaJurado) {
+      const miCargo = this.obtenerCargoJuradoUsuario(activeUser, exp, jExist);
+      if (!miCargo || miCargo === 'Accesitario') {
+        throw new Error(
+          `Aislamiento de Jurado: Su cuenta (${activeUser.nombre}) no figura como jurado titular asignado en el expediente ${exp.codigo_std}.`
+        );
+      }
+      if (miCargo !== juradoRol) {
+        throw new Error(
+          `Aislamiento de Jurado: Su cargo asignado en este expediente es "${miCargo}" (no "${juradoRol}").`
+        );
+      }
+    }
+    return { activeUser, jExist };
+  }
+
+  /**
+   * Actividad 6.1a - Registro individual de calificación de sustentación por cada jurado (Presidente, Secretario, Vocal).
+   * Cuando los 3 jurados registran su nota, calcula automáticamente el promedio redondeado y emite el Acta Oficial.
+   */
+  public registrarCalificacionJuradoSustentacion(
+    expedienteId: string,
+    juradoRol: 'Presidente' | 'Secretario' | 'Vocal',
+    nota: number,
+    observaciones?: string
+  ): { completado: boolean; registradas: number; promedio?: number } {
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp) return { completado: false, registradas: 0 };
+    this.assertPermiso('E6_CALIFICAR_SUSTENTACION', exp);
+
+    const { activeUser, jExist } = this.validarAislamientoJuradoTitular(exp, juradoRol);
+    const notaNum = Math.max(0, Math.min(20, Math.round(Number(nota))));
+    const cargoKey = juradoRol.toLowerCase() as 'presidente' | 'secretario' | 'vocal';
+    const nombreJurado =
+      juradoRol === 'Presidente'
+        ? jExist?.presidente_nombre || activeUser?.nombre || 'Presidente'
+        : juradoRol === 'Secretario'
+        ? jExist?.secretario_nombre || activeUser?.nombre || 'Secretario'
+        : jExist?.vocal_nombre || activeUser?.nombre || 'Vocal';
+
+    if (!exp.calificaciones_sustentacion_detalladas) {
+      exp.calificaciones_sustentacion_detalladas = {};
+    }
+    exp.calificaciones_sustentacion_detalladas[cargoKey] = {
+      cargo: juradoRol,
+      jurado_id: activeUser?.id,
+      jurado_nombre: nombreJurado,
+      nota: notaNum,
+      aprobado: notaNum >= 11,
+      observaciones: (observaciones || '').trim() || undefined,
+      fecha: new Date().toISOString()
+    };
+
+    const cPres = exp.calificaciones_sustentacion_detalladas.presidente;
+    const cSec = exp.calificaciones_sustentacion_detalladas.secretario;
+    const cVoc = exp.calificaciones_sustentacion_detalladas.vocal;
+    const registradasList = [cPres, cSec, cVoc].filter(Boolean);
+    const registradas = registradasList.length;
+
+    if (registradas < 3 || !cPres || !cSec || !cVoc) {
+      exp.comentarios_recientes = `Calificación de sustentación registrada por ${juradoRol}: ${notaNum}/20 (${registradas}/3 jurados). Pendiente calificación de los demás miembros.`;
+      this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+      this.notify();
+      return { completado: false, registradas };
+    }
+
+    const promedio = Math.round((cPres.nota + cSec.nota + cVoc.nota) / 3);
+    const aprobadosCount = [cPres, cSec, cVoc].filter(c => c.nota >= 11).length;
+    const calificacionCualitativa: ActaSustentacionData['calificacion_cualitativa'] =
+      promedio < 11 || aprobadosCount < 2
+        ? 'DESAPROBADO'
+        : promedio >= 18 && aprobadosCount === 3
+        ? 'APROBADO_CON_EXCELENCIA'
+        : aprobadosCount === 3
+        ? 'APROBADO_POR_UNANIMIDAD'
+        : 'APROBADO_POR_MAYORIA';
+
+    const acuerdos = [cPres, cSec, cVoc]
+      .filter(c => c.observaciones)
+      .map(c => `${c.cargo}: ${c.observaciones}`);
+    if (acuerdos.length === 0) {
+      acuerdos.push(
+        calificacionCualitativa === 'DESAPROBADO'
+          ? 'Acto de sustentación desaprobado por el Jurado Evaluador.'
+          : 'Acto de sustentación aprobado. El sustentante procederá a suscribir/recabar la Hoja de Conformidad.'
+      );
+    }
+
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    this.calificarActoSustentacion(expedienteId, {
+      notaCuantitativa: promedio,
+      calificacionCualitativa,
+      numeroActa: `ACTA-SUST-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`,
+      acuerdos
+    });
+
+    return { completado: true, registradas: 3, promedio };
+  }
 
   /**
    * Actividad 6.1 - Calificación del Acto de Sustentación y Generación de Acta Oficial
@@ -6685,10 +7312,11 @@ class DBService {
       sustList.push(sust);
     }
 
-    const terna = exp.acta_comite_data || {
-      presidente: { nombre: 'Dr. Roberto Carlos Flores Díaz' },
-      secretario: { nombre: 'Mg. Ana Belén Solano Vera' },
-      vocal: { nombre: 'Dr. Jorge Luis Carrión Prado' }
+    const jur = this.getJuradoByExpedienteId(expedienteId);
+    const terna = {
+      presidente: { nombre: jur?.presidente_nombre || exp.acta_comite_data?.presidente?.nombre || 'Dr. Roberto Carlos Flores Díaz' },
+      secretario: { nombre: jur?.secretario_nombre || exp.acta_comite_data?.secretario?.nombre || 'Mg. Ana Belén Solano Vera' },
+      vocal: { nombre: jur?.vocal_nombre || exp.acta_comite_data?.vocal?.nombre || 'Dr. Jorge Luis Carrión Prado' }
     };
 
     const actaData: ActaSustentacionData = {
@@ -6708,7 +7336,10 @@ class DBService {
       titulo_tesis: exp.titulo,
       facultad: exp.facultad,
       escuela: exp.escuela_profesional,
-      grado_optado: 'Título Profesional de Ingeniero de Sistemas e Informática',
+      grado_optado:
+        exp.modalidad_titulacion === 'Trabajo de Investigación (Bachiller)'
+          ? `Grado Académico de Bachiller (${exp.escuela_profesional})`
+          : `Título Profesional (${exp.escuela_profesional})`,
       acuerdos: payload.acuerdos,
       firma_presidente: `Firma Digital: ${terna.presidente.nombre} (Presidente de Jurado)`,
       firma_secretario: `Firma Digital: ${terna.secretario.nombre} (Secretario de Jurado)`,
@@ -6721,9 +7352,16 @@ class DBService {
     sust.acta_sustentacion_data = actaData;
 
     exp.acta_sustentacion_data = actaData;
-    exp.estado_expediente = 'SUSTENTADO';
-    exp.subactividad_etapa6 = 'HOJA_CONFORMIDAD_FIRMADA';
-    exp.comentarios_recientes = `Acta de Sustentación N° ${payload.numeroActa} suscrita. Calificación: ${payload.notaCuantitativa}/20 (${payload.calificacionCualitativa}). Jurados convocados para firma de Hoja de Conformidad.`;
+    const esDesaprobado = payload.calificacionCualitativa === 'DESAPROBADO' || payload.notaCuantitativa < 11;
+    exp.estado_expediente = esDesaprobado ? 'OBSERVADO' : 'SUSTENTADO';
+    exp.subactividad_etapa6 = 'ACTA_SUSTENTACION_GENERADA';
+    exp.turno_rol = esDesaprobado ? 'Unidad de Investigación' : 'Jurado Evaluador';
+    exp.turno_descripcion = esDesaprobado
+      ? 'Sustentación desaprobada: gestionar nueva fecha según Reglamento de Grados y Títulos.'
+      : 'Suscribir Hoja de Conformidad (Post-Sustentación) por los 3 miembros del jurado.';
+    exp.comentarios_recientes = esDesaprobado
+      ? `Acta de Sustentación N° ${payload.numeroActa} suscrita con nota ${payload.notaCuantitativa}/20 (DESAPROBADO).`
+      : `Acta de Sustentación N° ${payload.numeroActa} suscrita. Calificación promedio: ${payload.notaCuantitativa}/20 (${payload.calificacionCualitativa.replace(/_/g, ' ')}). Jurados convocados para Hoja de Conformidad.`;
 
     this.safeSetItem(STORAGE_KEYS.SUSTENTACIONES, JSON.stringify(sustList));
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
@@ -6737,10 +7375,177 @@ class DBService {
       destino_rol: 'Tesista',
       tipo_documento: 'ACTA',
       canal: 'Ambos',
-      asunto: `¡Defensa Aprobada! Acta de Sustentación N° ${payload.numeroActa} (${exp.codigo_std})`,
-      mensaje: `Estimado(a) ${exp.tesista_nombre}, felicitaciones: su sustentación ha concluido con la calificación de ${payload.notaCuantitativa} (${payload.calificacionCualitativa}). Proceda a recabar las firmas en la Hoja de Conformidad final.`,
+      asunto: esDesaprobado
+        ? `Resultado de Sustentación: Acta N° ${payload.numeroActa} (${exp.codigo_std})`
+        : `¡Defensa Aprobada! Acta de Sustentación N° ${payload.numeroActa} (${exp.codigo_std})`,
+      mensaje: esDesaprobado
+        ? `Estimado(a) ${exp.tesista_nombre}, el jurado registró el Acta N° ${payload.numeroActa} con calificación ${payload.notaCuantitativa}/20 (DESAPROBADO). Consulte con la Unidad de Investigación para nueva programación.`
+        : `Estimado(a) ${exp.tesista_nombre}, felicitaciones: su sustentación ha concluido con la calificación promedio de ${payload.notaCuantitativa}/20 (${payload.calificacionCualitativa.replace(/_/g, ' ')}). El jurado procederá con la Hoja de Conformidad final.`,
       leido: false,
       prioridad: 'URGENTE'
+    });
+
+    this.notify();
+  }
+
+  /**
+   * Actividad 6.2a - Firma o solicitud de corrección individual por cada jurado en la Hoja de Conformidad (Art. 31° RCU 068-2026).
+   */
+  public registrarFirmaConformidadJurado(
+    expedienteId: string,
+    juradoRol: 'Presidente' | 'Secretario' | 'Vocal',
+    aprobado: boolean,
+    comentarios: string = 'Versión definitiva verificada a satisfacción del Jurado Evaluador.'
+  ): { completado: boolean; observado?: boolean; firmas?: number } {
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp) return { completado: false };
+    this.assertPermiso('E6_FIRMAR_HOJA_CONFORMIDAD', exp);
+
+    const { activeUser, jExist } = this.validarAislamientoJuradoTitular(exp, juradoRol);
+    const cargoKey = juradoRol.toLowerCase() as 'presidente' | 'secretario' | 'vocal';
+    const nombreJurado =
+      juradoRol === 'Presidente'
+        ? jExist?.presidente_nombre || activeUser?.nombre || 'Presidente'
+        : juradoRol === 'Secretario'
+        ? jExist?.secretario_nombre || activeUser?.nombre || 'Secretario'
+        : jExist?.vocal_nombre || activeUser?.nombre || 'Vocal';
+
+    if (!exp.firmas_conformidad_detalladas) {
+      exp.firmas_conformidad_detalladas = {};
+    }
+
+    if (!aprobado) {
+      const motivoTxt = (comentarios || '').trim() || 'Subsanar observaciones de forma/fondo en el documento final.';
+      const plazoLimite = new Date(Date.now() + 15 * 86400000).toISOString().substring(0, 10);
+      exp.firmas_conformidad_detalladas[cargoKey] = {
+        cargo: juradoRol,
+        jurado_id: activeUser?.id,
+        jurado_nombre: nombreJurado,
+        estado: 'OBSERVADO',
+        comentarios: motivoTxt,
+        fecha: new Date().toISOString()
+      };
+      exp.observacion_post_sustentacion = {
+        observador: `${nombreJurado} (${juradoRol})`,
+        motivo: motivoTxt,
+        fecha: new Date().toISOString(),
+        plazo_limite: plazoLimite,
+        subsanado: false
+      };
+      exp.turno_rol = 'Tesista';
+      exp.turno_descripcion = `Subsanar observaciones post-sustentación (plazo máx. 15 días calendario hasta ${plazoLimite}, Art. 31° RCU 068-2026) y subir versión corregida.`;
+      exp.comentarios_recientes = `Correcciones post-sustentación solicitadas por ${juradoRol}: "${motivoTxt}". Plazo hasta ${plazoLimite}.`;
+
+      this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+      this.agregarNotificacion({
+        expediente_id: exp.id,
+        codigo_std: exp.codigo_std,
+        origen_rol: 'Jurado Evaluador',
+        origen_nombre: `${nombreJurado} (${juradoRol})`,
+        destino_rol: 'Tesista',
+        tipo_documento: 'OFICIO',
+        canal: 'Ambos',
+        asunto: `Correcciones Post-Sustentación (Art. 31°) - ${exp.codigo_std}`,
+        mensaje: `Estimado(a) ${exp.tesista_nombre}, el jurado (${juradoRol}) solicita subsanar observaciones en el documento final: "${motivoTxt}". Dispone hasta ${plazoLimite} (15 días calendario) para subir la versión corregida.`,
+        leido: false,
+        prioridad: 'ALTA'
+      });
+
+      this.notify();
+      return { completado: false, observado: true };
+    }
+
+    exp.firmas_conformidad_detalladas[cargoKey] = {
+      cargo: juradoRol,
+      jurado_id: activeUser?.id,
+      jurado_nombre: nombreJurado,
+      estado: 'FIRMADO',
+      comentarios: (comentarios || '').trim() || 'Conforme.',
+      fecha: new Date().toISOString()
+    };
+
+    const estados = [
+      exp.firmas_conformidad_detalladas.presidente?.estado,
+      exp.firmas_conformidad_detalladas.secretario?.estado,
+      exp.firmas_conformidad_detalladas.vocal?.estado
+    ];
+    const nFirmas = estados.filter(e => e === 'FIRMADO').length;
+
+    if (nFirmas < 3) {
+      exp.comentarios_recientes = `Hoja de Conformidad firmada por ${juradoRol} (${nFirmas}/3 firmas). Pendiente conformidad de los demás miembros del jurado.`;
+      this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+      this.notify();
+      return { completado: false, firmas: nFirmas };
+    }
+
+    if (exp.observacion_post_sustentacion) {
+      exp.observacion_post_sustentacion.subsanado = true;
+    }
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    const resumenComentarios = [
+      exp.firmas_conformidad_detalladas.presidente,
+      exp.firmas_conformidad_detalladas.secretario,
+      exp.firmas_conformidad_detalladas.vocal
+    ]
+      .filter(f => f?.comentarios)
+      .map(f => `${f!.cargo}: ${f!.comentarios}`)
+      .join(' | ');
+
+    this.firmarHojaConformidadJurados(expedienteId, resumenComentarios || comentarios);
+    return { completado: true, firmas: 3 };
+  }
+
+  /**
+   * Actividad 6.2b - Subsanación por el Tesista del documento final tras observaciones post-sustentación (Art. 31°).
+   */
+  public subsanarObservacionPostSustentacion(
+    expedienteId: string,
+    archivoUrl: string,
+    archivoNombre: string
+  ) {
+    const list = this.getExpedientes();
+    const exp = list.find(e => e.id === expedienteId);
+    if (!exp) return;
+
+    exp.informe_final_url = archivoUrl;
+    exp.informe_final_nombre = archivoNombre;
+    if (exp.observacion_post_sustentacion) {
+      exp.observacion_post_sustentacion.subsanado = true;
+      exp.observacion_post_sustentacion.archivo_corregido_url = archivoUrl;
+      exp.observacion_post_sustentacion.archivo_corregido_nombre = archivoNombre;
+      exp.observacion_post_sustentacion.fecha_subsanacion = new Date().toISOString();
+    }
+    if (exp.firmas_conformidad_detalladas) {
+      for (const k of ['presidente', 'secretario', 'vocal'] as const) {
+        if (exp.firmas_conformidad_detalladas[k]?.estado === 'OBSERVADO') {
+          exp.firmas_conformidad_detalladas[k] = {
+            ...exp.firmas_conformidad_detalladas[k]!,
+            estado: 'PENDIENTE'
+          };
+        }
+      }
+    }
+    exp.turno_rol = 'Jurado Evaluador';
+    exp.turno_descripcion = 'Revisar subsanación post-sustentación y firmar Hoja de Conformidad.';
+    exp.comentarios_recientes = `Tesista subsanó observaciones post-sustentación con el archivo "${archivoNombre}". Habilitado para firma de Hoja de Conformidad.`;
+
+    this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
+
+    this.agregarNotificacion({
+      expediente_id: exp.id,
+      codigo_std: exp.codigo_std,
+      origen_rol: 'Tesista',
+      origen_nombre: exp.tesista_nombre,
+      destino_rol: 'Jurado Evaluador',
+      tipo_documento: 'NOTIFICACION',
+      canal: 'Ambos',
+      asunto: `Subsanación Post-Sustentación Cargada (${exp.codigo_std})`,
+      mensaje: `El tesista ${exp.tesista_nombre} subió la versión final corregida (${archivoNombre}). Proceder con la revisión y firma de la Hoja de Conformidad.`,
+      leido: false,
+      prioridad: 'ALTA'
     });
 
     this.notify();
@@ -6768,10 +7573,11 @@ class DBService {
     exp.turno_rol = 'Tesista';
     exp.turno_descripcion = 'Ingresar ORCID y solicitar publicación de tesis en el Repositorio Institucional (Fase 7).';
 
-    const terna = exp.acta_comite_data || {
-      presidente: { nombre: 'Dr. Roberto Carlos Flores Díaz' },
-      secretario: { nombre: 'Mg. Ana Belén Solano Vera' },
-      vocal: { nombre: 'Dr. Jorge Luis Carrión Prado' }
+    const jur = this.getJuradoByExpedienteId(expedienteId);
+    const terna = {
+      presidente: { nombre: jur?.presidente_nombre || exp.acta_comite_data?.presidente?.nombre || 'Dr. Roberto Carlos Flores Díaz' },
+      secretario: { nombre: jur?.secretario_nombre || exp.acta_comite_data?.secretario?.nombre || 'Mg. Ana Belén Solano Vera' },
+      vocal: { nombre: jur?.vocal_nombre || exp.acta_comite_data?.vocal?.nombre || 'Dr. Jorge Luis Carrión Prado' }
     };
 
     exp.hoja_conformidad_data = {
@@ -6784,7 +7590,7 @@ class DBService {
     };
 
     exp.subactividad_etapa6 = 'PASE_ETAPA7_REPOSITORIO';
-    exp.comentarios_recientes = `Hoja de Conformidad y Levantamiento de Observaciones firmada digitalmente por el Jurado Evaluador. Expediente expedito para depósito en Biblioteca Central (Etapa 7).`;
+    exp.comentarios_recientes = `Hoja de Conformidad y Levantamiento de Observaciones firmada digitalmente por el Jurado Evaluador (3/3). Expediente expedito para depósito en Biblioteca Central (Etapa 7).`;
 
     this.safeSetItem(STORAGE_KEYS.EXPEDIENTES, JSON.stringify(list));
 
@@ -7218,7 +8024,7 @@ class DBService {
       tipo_documento: 'OFICIO',
       canal: 'Ambos',
       asunto: `PROMOCIÓN AUTOMÁTICA DE ACCESITARIO POR INHIBICIÓN DE JURADO (${rolMiembro.toUpperCase()})`,
-      mensaje: `En cumplimiento del Art. 25 del Reglamento UNDC (plazo de 5 días hábiles), ante la inhibición de ${salienteNombre} (${rolMiembro}) por motivo: "${motivoInhibicion}", el sistema GEDIPI ha promovido automáticamente al Accesitario 1 (${accesitarioNombre}) como nuevo ${rolMiembro} titular.`,
+      mensaje: `En cumplimiento del Art. 25 del Reglamento UNDC (plazo de 5 días hábiles), ante la inhibición de ${salienteNombre} (${rolMiembro}) por motivo: "${motivoInhibicion}", el sistema INGENIA UNDC ha promovido automáticamente al Accesitario 1 (${accesitarioNombre}) como nuevo ${rolMiembro} titular.`,
       leido: false,
       prioridad: 'ALTA'
     });
@@ -7271,7 +8077,7 @@ class DBService {
         expediente_id: exp.id,
         codigo_std: exp.codigo_std,
         origen_rol: 'Unidad de Investigación',
-        origen_nombre: 'Detector Automático SLA GEDIPI (Art. 25)',
+        origen_nombre: 'Detector Automático SLA INGENIA UNDC (Art. 25)',
         destino_rol: 'Unidad de Investigación',
         tipo_documento: 'NOTIFICACION',
         canal: 'Ambos',
@@ -7489,7 +8295,7 @@ class DBService {
     this.agregarNotificacion({
       codigo_std: 'STD-2026-DEMO-E2E',
       origen_rol: 'Unidad de Investigación',
-      origen_nombre: 'Simulador E2E GEDIPI — UNDC',
+      origen_nombre: 'Simulador E2E INGENIA UNDC — UNDC',
       destino_rol: 'Unidad de Investigación',
       tipo_documento: 'CONSTANCIA',
       canal: 'Ambos',
@@ -7704,7 +8510,7 @@ class DBService {
       exp.resolucion_aprobacion_proyecto_data?.fecha_emision ||
       exp.fecha_creacion ||
       '2026-06-15';
-    const baseDate = new Date(fechaBase.substring(0, 10));
+    const baseDate = new Date(String(fechaBase || '2026-06-15').substring(0, 10));
     const safeBase = Number.isNaN(baseDate.getTime()) ? new Date('2026-06-15') : baseDate;
 
     const limiteDate = new Date(safeBase);
