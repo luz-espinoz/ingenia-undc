@@ -1966,7 +1966,7 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
           numeroResolucion,
           fechaStr: fechaLargaRd,
           decanoNombre: decanoLimpio,
-          directorUiNombre: String(body.director_ui || 'Dra. Elizabeth Ramos Huamán'),
+          directorUiNombre: String(body.director_ui || meta?.director_ui_nombre || 'Dra. Elizabeth Ramos Huamán'),
           informeTecnicoNro: meta?.informe_tecnico_asesor?.numero || `084-${anio}-UNDC/VRA/DFI/UIFI`,
           informeComiteNro: jd.numero_acta_comite || `028-${anio}-UNDC/VRA/DFI/UIFI-CI`,
           rdAsesorNro: expRow.resolucion_asesor_nro || meta?.resolucion_asesor_nro || `078-${anio}-UNDC/VRA/DFI`,
@@ -1982,7 +1982,7 @@ export function createMesaPartesYJuradoRouter(deps: MesaPartesYJuradoRouterDeps)
           secretarioNombre: jd.secretario_nombre || jurRow.secretario_id || 'Secretario Designado',
           vocalNombre: jd.vocal_nombre || jurRow.vocal_id || 'Vocal Designado',
           accesitario1Nombre: jd.accesitario_1_nombre || jd.accesitario1_nombre || jd.accesitario_nombre || '',
-          accesitario2Nombre: jd.accesitario_2_nombre || jd.accesitario2_nombre || ''
+          accesitario2Nombre: jd.accesitario_2_nombre || jd.accesitario2_nombre || undefined
         });
 
         const safeBase = `RD_Jurado_${numeroResolucion.replace(/[^a-zA-Z0-9_-]/g, '_')}`;

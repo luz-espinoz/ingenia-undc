@@ -1,4 +1,4 @@
-const BACKEND_ORIGIN = 'http://localhost:4000';
+import { buildApiUrl } from '../services/apiConfig';
 
 /**
  * Determina si una URL corresponde a un archivo binario real (backend /api/files, HTTP/S, data: o blob:)
@@ -44,7 +44,7 @@ function normalizeBackendFileUrl(url: string): string {
     if (isLocalProxy) {
       return url;
     }
-    return `${BACKEND_ORIGIN}${url}`;
+    return buildApiUrl(url);
   }
   return url;
 }

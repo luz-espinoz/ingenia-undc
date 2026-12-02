@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { Usuario, ExpedienteTitulacion, FeriaFinfoLogistica } from '../../types';
 import { dbService } from '../../services/db';
+import { buildApiUrl } from '../../services/apiConfig';
 import { DocumentViewerModal, TipoDocumentoOficial } from '../common/DocumentViewerModal';
 import { BottleneckBarChartSVG, DashboardKpiGrid } from '../common/AnalyticsCharts';
 
@@ -65,7 +66,7 @@ export const AuditoriaProcesosView: React.FC<AuditoriaProcesosViewProps> = ({
   useEffect(() => {
     if (activeTab !== 'BITACORA_OTI') return;
     setOtiLoading(true);
-    fetch('http://localhost:4000/api/auditoria-oti')
+    fetch(buildApiUrl('/api/auditoria-oti'))
       .then(r => (r.ok ? r.json() : null))
       .then(data => {
         if (data?.ok && Array.isArray(data.eventos)) {

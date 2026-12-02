@@ -45,6 +45,9 @@ export const app = express();
 const PORT = parseInt(process.env.PORT || '4000', 10);
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';
 const JWT_SECRET = process.env.JWT_SECRET || 'undc-gedipi-institutional-hmac-secret-2026';
+if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
+  console.warn('[Seguridad] JWT_SECRET no está definido: se usa un secreto por defecto público. Defínalo en las variables de entorno.');
+}
 const UPLOADS_DIR = path.resolve(__dirname, '../uploads');
 
 try {
@@ -370,7 +373,8 @@ async function buildEnrichedDocentesCatalog(queryable: { query: (sql: string, pa
 
 app.use(cors({
   origin: [
-    FRONTEND_URL,
+    // FRONTEND_URL admite varios dominios separados por coma
+    ...FRONTEND_URL.split(',').map(u => u.trim().replace(/\/+$/, '')).filter(Boolean),
     'http://localhost:3000',
     'http://127.0.0.1:3000',
     'http://localhost:5173',

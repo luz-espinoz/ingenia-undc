@@ -18,6 +18,7 @@ import {
   Clock
 } from 'lucide-react';
 import { dbService } from '../../services/db';
+import { buildApiUrl } from '../../services/apiConfig';
 import { TESIS_REPOSITORIO_UNDC } from '../../data/initialData';
 import { CATALOGO_DOCENTES_UNDC } from '../../data/docentesCatalog';
 import { MANUALES_OFICIALES_GEDIPI, ManualOficialGEDIPI } from '../../data/undcCatalogos';
@@ -84,7 +85,7 @@ export const PublicPortalPanel: React.FC<PublicPortalPanelProps> = ({
     setResultadoVerificacion(null);
 
     try {
-      const res = await fetch(`http://localhost:4000/api/verificar-documento/${encodeURIComponent(code)}`);
+      const res = await fetch(buildApiUrl(`/api/verificar-documento/${encodeURIComponent(code)}`));
       const data = await res.json();
       if (res.ok && data?.verificado) {
         setResultadoVerificacion({ ok: true, documento: data.documento });
@@ -156,7 +157,7 @@ export const PublicPortalPanel: React.FC<PublicPortalPanelProps> = ({
 
   useEffect(() => {
     // Intento no bloqueante de hidratación en vivo desde PostgreSQL público
-    fetch('http://localhost:4000/api/public/portal')
+    fetch(buildApiUrl('/api/public/portal'))
       .then(r => (r.ok ? r.json() : null))
       .then(data => {
         if (!data?.ok) return;
